@@ -7,7 +7,39 @@ import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton'
 import { useFamilyDashboard } from '@/features/family/hooks'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Wallet, Target, Users } from '@phosphor-icons/react'
-import { accountTypeLabelKey } from '@/lib/constants'
+import { AccountCard } from '@/components/shared/AccountCard'
+import { ClosedAccountsSection } from '@/components/shared/ClosedAccountsSection'
+import type { SharedAccountInfo } from '@/features/family/api'
+
+/** The card of the accounts page, for a part held by another member. */
+function SharedAccountCard({ account }: { account: SharedAccountInfo }) {
+  const { t } = useTranslation()
+  const money = useMoney()
+  const isLoan = account.type === 'LOAN'
+  const notes = [
+    account.sharePercent < 100 &&
+      t('family.dashboard.ofTotal', { amount: money.amount(Math.abs(account.fullBalance)) }),
+    account.currency !== money.currency && money.amount(account.balance, account.currency),
+  ].filter(Boolean)
+  return (
+    <AccountCard
+      account={{
+        ...account,
+        logoUrl: account.logoUrl ?? null,
+        logoKey: account.logoKey ?? null,
+        provider: account.provider ?? null,
+        lastSyncedAt: account.lastSyncedAt ?? null,
+        // The card shows what the account is worth, not its own currency, and signs a loan itself.
+        currency: undefined,
+        currentBalanceEur: isLoan ? -account.balanceEur : account.balanceEur,
+        sharePercent: account.sharePercent < 100 ? account.sharePercent : undefined,
+      }}
+      holder={account.ownerName}
+      balanceNote={notes.length > 0 ? notes.join(' · ') : undefined}
+      to={account.readable ? `/accounts/${account.id}` : undefined}
+    />
+  )
+}
 
 export function FamilyDashboardPage() {
   const money = useMoney()
@@ -28,6 +60,11 @@ export function FamilyDashboardPage() {
   }
 
   const dashboard = data
+  const open = dashboard.sharedAccounts.filter((account) => account.status !== 'CLOSED')
+  const closed = dashboard.sharedAccounts.filter((account) => account.status === 'CLOSED')
+  const card = (account: SharedAccountInfo) => (
+    <SharedAccountCard key={`${account.ownerName}-${account.id}`} account={account} />
+  )
 
   return (
     <div className="space-y-6">
@@ -68,28 +105,11 @@ export function FamilyDashboardPage() {
             </CardContent>
           </Card>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {dashboard.sharedAccounts.map((account) => (
-              <Card key={`${account.ownerName}-${account.id}`}>
-                <CardHeader className="pb-2">
-                  <div className="flex items-center justify-between">
-                    <CardTitle>{account.name}</CardTitle>
-                    <span className="text-xs text-muted-foreground">{account.ownerName}</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">{t(accountTypeLabelKey(account.type))}</p>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-lg font-bold">
-                    {money.amount(account.balanceEur)}
-                  </p>
-                  {account.currency !== money.currency && (
-                    <p className="text-xs text-foreground tabular-nums">
-                      {money.amount(account.balance, account.currency)}
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {open.map(card)}
+            </div>
+            <ClosedAccountsSection count={closed.length}>{closed.map(card)}</ClosedAccountsSection>
           </div>
         )}
       </div>

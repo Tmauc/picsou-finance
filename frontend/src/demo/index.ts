@@ -2174,7 +2174,10 @@ handlers.set(key('GET', '/family/members'), () => [])
 handlers.set(key('GET', '/family/dashboard'), () => {
   const sharedAccounts = _demoAccounts.filter(a => a.id === 1 || a.id === 2).map(a => ({
     id: a.id, ownerName: 'Demo', name: a.name, type: a.type, currency: a.currency,
-    balance: a.currentBalance, balanceEur: a.currentBalanceEur,
+    color: a.color, logoUrl: a.logoUrl, logoKey: a.logoKey, provider: a.provider,
+    institution: a.institution, isManual: a.isManual, lastSyncedAt: a.lastSyncedAt,
+    status: a.status ?? 'ACTIVE', closedAt: a.closedAt, readable: true, sharePercent: 100,
+    balance: a.currentBalance, balanceEur: a.currentBalanceEur, fullBalance: a.currentBalanceEur,
   }))
   const sharedGoals = mockGoals.filter(g => g.id === 1).map(g => ({
     id: g.id, ownerName: 'Demo', name: g.name, targetAmount: g.targetAmount ?? 0,

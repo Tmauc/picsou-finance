@@ -1,4 +1,5 @@
 import { api } from '@/lib/api-client'
+import type { Account, AccountStatus, AccountType } from '@/types/api'
 
 export interface FamilyMemberItem {
   id: number
@@ -23,10 +24,26 @@ export interface SharedAccountInfo {
   id: number
   ownerName: string
   name: string
-  type: string
+  type: AccountType
   currency: string
+  color: string
+  logoUrl?: string | null
+  logoKey?: string | null
+  provider?: string | null
+  institution?: Account['institution']
+  isManual: boolean
+  lastSyncedAt?: string | null
+  status: AccountStatus
+  closedAt?: string | null
+  /** Whether the viewer can open the account; sharing one shares its balance only. */
+  readable: boolean
+  /** The owner's part. */
+  sharePercent: number
   balance: number
+  /** The balance weighed by the owner's part. */
   balanceEur: number
+  /** The whole account, in euros too. */
+  fullBalance: number
 }
 
 export interface SharedGoalInfo {

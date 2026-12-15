@@ -330,3 +330,87 @@ async fn viewer_co_owned_accounts_appear_under_co_owner_with_their_share_while_p
     );
     assert_eq!(num(&after["totalSharedNetWorth"]), "52500.00000000");
 }
+
+#[tokio::test]
+async fn shared_accounts_tell_their_bank_status_and_whole_balance() {
+    let app = TestApp::with_admin().await;
+    let admin_id = admin_member(&app).await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    let joint = account(&app, admin_id, "Joint", "CHECKING", "5950.02").await;
+    let bobs = account(&app, bob, "Bob's", "SAVINGS", "100").await;
+    let closed = account(&app, bob, "Old", "SAVINGS", "40").await;
+    let archived = account(&app, bob, "Archived", "SAVINGS", "7").await;
+    for (member, share) in [(admin_id, 60), (bob, 40)] {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ($1, $2, $3, now(), now())",
+        )
+        .bind(joint)
+        .bind(member)
+        .bind(rust_decimal::Decimal::from(share))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET institution_name = 'Example Bank', institution_domain = 'bank.example', \
+             color = '#123456', logo_key = 'example', last_synced_at = '2026-01-10T08:00:00Z' \
+             WHERE id IN ({joint}, {bobs})"
+        ),
+    )
+    .await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE account SET status = 'CLOSED', closed_at = '2026-01-02' WHERE id = {closed}"
+        ),
+    )
+    .await;
+    exec(
+        &app,
+        &format!("UPDATE account SET status = 'ARCHIVED' WHERE id = {archived}"),
+    )
+    .await;
+    share_level(&app, bob, "ACCOUNT", "MANUAL").await;
+    for id in [bobs, closed, archived] {
+        share_resource(&app, bob, "ACCOUNT", id).await;
+    }
+    let admin = app.login_admin().await;
+
+    let body = admin.get("/api/family/dashboard").send().await.json();
+    assert_eq!(ids(&body["sharedAccounts"]), [bobs, closed, joint]);
+    let shared = body["sharedAccounts"].as_array().unwrap();
+    let common = |a: &Value| {
+        json!([
+            a["color"],
+            a["logoKey"],
+            a["institution"]["name"],
+            a["lastSyncedAt"],
+            a["status"]
+        ])
+    };
+    let expected = json!([
+        "#123456",
+        "example",
+        "Example Bank",
+        "2026-01-10T08:00:00Z",
+        "ACTIVE"
+    ]);
+    assert_eq!(common(&shared[2]), expected);
+    assert_eq!(common(&shared[0]), expected);
+    // The joint account opens; the one Bob only shares the balance of does not.
+    assert_eq!(shared[2]["readable"], true);
+    assert_eq!(shared[2]["institution"]["hasLogo"], true);
+    assert_eq!(shared[0]["readable"], false);
+    assert_eq!(shared[0]["institution"]["hasLogo"], false);
+    assert_eq!(num(&shared[2]["sharePercent"]), "40");
+    assert_eq!(num(&shared[2]["fullBalance"]), "5950.02000000");
+    assert_eq!(num(&shared[2]["balanceEur"]), "2380.00800000");
+    assert_eq!(num(&shared[0]["sharePercent"]), "100");
+    assert_eq!(shared[1]["status"], "CLOSED");
+    assert_eq!(shared[1]["closedAt"], "2026-01-02");
+    // What is closed no longer counts.
+    assert_eq!(num(&body["totalSharedNetWorth"]), "2480.00800000");
+}

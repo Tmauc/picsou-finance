@@ -76,6 +76,13 @@ worth leaves out a Revolut pocket whose parent wallet is also listed, since the 
 balance already carries it (see `revolut-sidecar.md`, pocket nesting); the pocket keeps its
 own card. A pocket shared without its wallet still counts.
 
+Each shared account carries what the card of the accounts page needs (colour, logo, bank, last sync,
+status), the owner's part (`sharePercent`), the balance weighed by it (`balanceEur`) and the whole one
+(`fullBalance`). `readable` says whether the viewer can open the account: theirs, or co-owned. Sharing
+an account shares its balance, not its transactions, so the card of the others is not a link.
+A closed account is listed, folded under the open ones, and leaves the shared net worth; an archived
+one is never listed.
+
 ### Profile activation flow
 
 1. Admin creates a managed profile (no login). From the **Admin → Members** section

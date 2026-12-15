@@ -28,8 +28,19 @@ import { logoKeyUrl, providerLogoUrl } from '@/lib/provider-logos'
 import { PROPERTY_KIND_ICONS } from '@/lib/property-icons'
 import { useInstitutionLogoUrl } from '@/features/accounts/hooks'
 
+/** What the card shows of an account; the family page has no more than this to give. */
+export type AccountCardData = Pick<
+  Account,
+  | 'id' | 'name' | 'type' | 'color' | 'logoKey' | 'logoUrl' | 'provider' | 'institution'
+  | 'isManual' | 'lastSyncedAt' | 'status' | 'closedAt' | 'sharePercent' | 'currentBalanceEur'
+> & Partial<Pick<Account, 'currency' | 'debt' | 'realEstate' | 'excludeFromNetWorth'>>
+
 interface AccountCardProps {
-  account: Account
+  account: AccountCardData
+  /** Whose part the balance is, next to the share. */
+  holder?: string
+  /** A quiet line under the balance. */
+  balanceNote?: ReactNode
   /** A closed peer loan: still in the list under Receivables, but no longer active. */
   closed?: boolean
   /** Optional in-flow action bar (e.g. reorder/collapse controls), never overlapping the header. */
@@ -92,7 +103,7 @@ function PropertyAvatar({ kind, color }: { kind: PropertyKind; color: string }) 
   )
 }
 
-export function AccountCard({ account, closed = false, footer, to, onClick }: AccountCardProps) {
+export function AccountCard({ account, holder, balanceNote, closed = false, footer, to, onClick }: AccountCardProps) {
   const { t } = useTranslation()
   const money = useMoney()
   const institutionLogoUrl = useInstitutionLogoUrl()
@@ -181,9 +192,13 @@ export function AccountCard({ account, closed = false, footer, to, onClick }: Ac
               <Badge variant="secondary">{t('accounts.budgetOnlyBadge')}</Badge>
             )}
             {/* Present only below 100%, so the balance above is knowingly a shared figure. */}
-            {account.sharePercent != null && (
+            {(account.sharePercent != null || holder) && (
               <Badge variant="secondary">
-                {formatPercent(Number(account.sharePercent), { fractionDigits: 0 })}
+                {[
+                  account.sharePercent != null &&
+                    formatPercent(Number(account.sharePercent), { fractionDigits: 0 }),
+                  holder,
+                ].filter(Boolean).join(' · ')}
               </Badge>
             )}
           </div>
@@ -197,6 +212,7 @@ export function AccountCard({ account, closed = false, footer, to, onClick }: Ac
               className={cn('text-lg font-semibold', isLoan && NEGATIVE_AMOUNT_CLASS)}
             />
           </div>
+          {balanceNote && <p className="text-xs text-muted-foreground">{balanceNote}</p>}
           {isLoan && account.debt && (
             <p className="mt-1 text-xs text-muted-foreground">
               {t('common.labelColon', { label: t('debt.borrowedAmount') })}{' '}

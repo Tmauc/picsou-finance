@@ -3675,7 +3675,8 @@
       "noSharedAccounts": "Aucun compte partagé pour l'instant.",
       "sharedGoals": "Objectifs partagés",
       "noSharedGoals": "Aucun objectif partagé pour l'instant.",
-      "contributions": "Contributions"
+      "contributions": "Contributions",
+      "ofTotal": "sur {{amount}} au total"
     },
     "settings": {
       "title": "Famille",

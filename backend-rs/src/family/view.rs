@@ -4,16 +4,18 @@
 use std::collections::{BTreeSet, HashMap};
 
 use axum::extract::State;
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::Serialize;
 
 use super::sharing::{self, ACCOUNT, GOAL, SharingLevel};
 use crate::AppState;
+use crate::accounts::dto::InstitutionResponse;
 use crate::auth::Auth;
 use crate::db::{self, DbFromRow, DbHandle};
 use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
-use crate::ledger::model::{ACCOUNT_COLUMNS, Account, FamilyMember};
+use crate::ledger::model::{ACCOUNT_COLUMNS, Account, AccountStatus, FamilyMember};
 use crate::ledger::{access, accounts, members, valuation};
 use crate::routes::Routes;
 
@@ -43,10 +45,29 @@ pub struct SharedAccountInfo {
     #[serde(rename = "type")]
     account_type: String,
     currency: String,
+    color: String,
+    logo_url: Option<String>,
+    logo_key: Option<String>,
+    provider: Option<String>,
+    institution: Option<InstitutionResponse>,
+    is_manual: bool,
+    last_synced_at: Option<DateTime<Utc>>,
+    status: AccountStatus,
+    closed_at: Option<NaiveDate>,
+    /// Whether the viewer can open the account: theirs or co-owned. Sharing one shares its balance
+    /// only.
+    readable: bool,
+    /// The owner's part.
+    #[serde(with = "crate::accounts::jdecimal")]
+    share_percent: Decimal,
     #[serde(with = "crate::accounts::jdecimal")]
     balance: Decimal,
+    /// The balance weighed by the owner's part.
     #[serde(with = "crate::accounts::jdecimal")]
     balance_eur: Decimal,
+    /// The whole account, in euros too.
+    #[serde(with = "crate::accounts::jdecimal")]
+    full_balance: Decimal,
 }
 
 #[serde_with::skip_serializing_none]
@@ -285,7 +306,8 @@ pub async fn dashboard(
             shared_goals(&mut conn, &owners).await?,
         ),
     };
-    accounts.retain(|a| !a.exclude_from_net_worth);
+    accounts.retain(|a| !a.exclude_from_net_worth && a.status != AccountStatus::Archived);
+    let viewer_shares = access::shares_for(&mut conn, &accounts, auth.member_id).await?;
 
     // Viewer's own visible accounts co-owned with another family member (share_percent > 0):
     // list each partner's slice under that partner so joint assets held under one member still
@@ -371,21 +393,24 @@ pub async fn dashboard(
     // Keep the original member order and evaluate pocket inclusion per owner.
     for member in all_members.iter().filter(|m| m.id != auth.member_id) {
         let accounts = by_owner.remove(&member.id).unwrap_or_default();
-        let listed: BTreeSet<i64> = accounts.iter().map(|a| a.id).collect();
+        let listed: BTreeSet<i64> = accounts
+            .iter()
+            .filter(|a| a.status.is_open())
+            .map(|a| a.id)
+            .collect();
         for account in &accounts {
             let signed = balances.get(&account.id).copied().unwrap_or_default();
-            let balance_eur = access::weigh(
-                signed,
-                shares_by_pair
-                    .get(&(member.id, account.id))
-                    .copied()
-                    .unwrap_or_default(),
-            );
+            let share_percent = shares_by_pair
+                .get(&(member.id, account.id))
+                .copied()
+                .unwrap_or_default();
+            let balance_eur = access::weigh(signed, share_percent);
             // A pocket is inside its parent wallet's balance; it counts only when the parent
-            // is not listed to carry it.
-            if account
-                .parent_account_id
-                .is_none_or(|p| !listed.contains(&p))
+            // is not listed to carry it. A closed account is listed but no longer counts.
+            if account.status.is_open()
+                && account
+                    .parent_account_id
+                    .is_none_or(|p| !listed.contains(&p))
             {
                 total += balance_eur;
             }
@@ -395,8 +420,29 @@ pub async fn dashboard(
                 name: account.name.clone(),
                 account_type: account.account_type.as_str().to_owned(),
                 currency: account.currency.clone(),
+                color: account.color.clone(),
+                logo_url: account.logo_url.clone(),
+                logo_key: account.logo_key.clone(),
+                provider: account.provider.clone(),
+                // The logo is served to the owner only.
+                institution: InstitutionResponse::from_account(account).map(|i| {
+                    InstitutionResponse {
+                        has_logo: i.has_logo && account.member_id == auth.member_id,
+                        ..i
+                    }
+                }),
+                is_manual: account.is_manual,
+                last_synced_at: account.last_synced_at,
+                status: account.status,
+                closed_at: account.closed_at,
+                readable: account.member_id == auth.member_id
+                    || viewer_shares
+                        .get(&account.id)
+                        .is_some_and(|share| *share > Decimal::ZERO),
+                share_percent: share_percent.normalize(),
                 balance: account.current_balance,
                 balance_eur,
+                full_balance: signed,
             });
         }
 

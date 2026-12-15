@@ -179,7 +179,7 @@ pub struct InstitutionResponse {
 }
 
 impl InstitutionResponse {
-    fn from_account(a: &Account) -> Option<Self> {
+    pub fn from_account(a: &Account) -> Option<Self> {
         let name = a
             .institution_name
             .as_deref()
