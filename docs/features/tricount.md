@@ -43,8 +43,8 @@ single transaction, for the entries above 25 EUR that are still unmatched:
 - The best pair must stand out from the next one; otherwise the entry stays in review.
 
 Both transactions get the same share, `(voucher + bank - other share) / (voucher + bank)`.
-`matched_transaction_id` is the voucher and `split_transaction_id` the bank debit (migration V176 /
-SQLite V22): the next sync needs both to compute the same share again. Unlinking, ignoring or
+`matched_transaction_id` is the voucher and `split_transaction_id` the bank debit (migration V9176 /
+SQLite V9022): the next sync needs both to compute the same share again. Unlinking, ignoring or
 matching the entry by hand releases both.
 
 ### The other entries

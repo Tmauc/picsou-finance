@@ -7,10 +7,10 @@ production database.
 
 | Reference | Value |
 |---|---|
-| Upstream base of the fork | `222d2121`, just after release 1.3.11 |
+| Upstream base of the fork | `3faa5222`, release 1.3.12 |
 | Delivered branch | `mauc` |
 | Images | `ghcr.io/tmauc/picsou-finance:mauc`, `ghcr.io/tmauc/picsou-finance/amundi-auth:mauc` |
-| Added migrations | PostgreSQL `V171` to `V176`, SQLite `V18` to `V22` |
+| Added migrations | PostgreSQL `V9171` to `V9177`, SQLite `V9018` to `V9023` |
 | New dependencies | none, neither Cargo nor npm |
 | Sent upstream | never: no push, no pull request |
 
@@ -36,21 +36,26 @@ to the fork goes in both places.
   the full amount in `rawAmount`.
 - **Sharing current and savings accounts.** The ownership block, so far kept for real estate, also
   shows on a current or savings account (`OwnershipEditor.tsx`), with a 50 / 50 shortcut.
-- **Family view.** Shared wealth includes co-owned accounts, counted once.
-- **Scope selector** `Me | Joint | Household` (`ScopeBar.tsx`, `budget/lens.rs`), kept from tab to tab
+- **Family view.** Shared wealth includes co-owned accounts, counted once. Each shared account shows
+  the card of the accounts page: logo, bank, status, last sync, the holder's part and the whole
+  balance. The card opens the accounts you own or co-own. Closed accounts are folded and leave the
+  total (`family/view.rs`, `FamilyDashboardPage.tsx`).
+- **Scope selector** `Me | Joint | Household` (`BudgetToolbar.tsx`, `budget/lens.rs`), kept from tab to tab
   for the session, with a switch for the accounts excluded from net worth. Writes always answer with
   the member's own view, whatever the scope on screen.
 - **Couple balance** (`/budget/couple`, `budget/couple.rs`): joint balance, monthly spending rate over
   3, 6 and 12 cycles, provisions for quarterly and yearly charges, runway, money received against the
   need, and the top-up per person. A simulator compares `50/50` with a split by income. Each Tricount
   balance is there too. The partner's income stays in the browser and is cleared at sign-out.
+- **Shared spending by category** for the whole couple, the joint account or the Tricounts, which have
+  their own monthly average. An expense that is on both counts once.
 
 Notes: [ownership shares](docs/features/account-ownership-shares.md), [budget](docs/features/budget.md).
 
 ## 2. Tricount connector
 
 Code: `backend-rs/src/connectors/tricount/`, `frontend/src/pages/sync/TricountTab.tsx`. Migrations
-`V173` and `V176`. Note: [docs/features/tricount.md](docs/features/tricount.md).
+`V9173` and `V9176`. Note: [docs/features/tricount.md](docs/features/tricount.md).
 
 - **Read from a sharing link**, no password. The key of the link is never logged.
 - **Matching in 4 passes**: exact amount; close amount and same merchant or kind of shop; ranked
@@ -61,12 +66,15 @@ Code: `backend-rs/src/connectors/tricount/`, `frontend/src/pages/sync/TricountTa
   category).
 - **Full audit by tab**: to review, linked, paid by others, reimbursements, ignored, with unlink, pick
   another transaction, and a **Breakdown** of what a reimbursement settles.
-- **Entries edited or removed in Tricount**: their effects are undone at the next sync.
+- **Entries edited or removed in Tricount**: their effects are undone at the next sync. A corrected
+  amount also updates the share of an expense linked by hand.
+- **Amount gaps**: an expense 0.05 EUR or more away from its bank transaction is listed in its own tab,
+  with the effect on the balance and the total.
 - A share or a category chosen by hand is never overwritten.
 
 ## 3. Swile connector
 
-Code: `backend-rs/src/connectors/swile/`, `frontend/src/pages/sync/SwileTab.tsx`. Migration `V175`.
+Code: `backend-rs/src/connectors/swile/`, `frontend/src/pages/sync/SwileTab.tsx`. Migration `V9175`.
 Note: [docs/features/swile.md](docs/features/swile.md).
 
 - **Meal voucher account, budget only** (`exclude_from_net_worth`).
@@ -81,15 +89,18 @@ Note: [docs/features/swile.md](docs/features/swile.md).
 
 Note: [docs/features/budget.md](docs/features/budget.md).
 
+- **One toolbar** for the tabs, the scope and the period (`BudgetToolbar.tsx`, `BudgetLayout.tsx`), on one
+  row on a desktop and without sideways scrolling on a phone.
+- **Envelopes per scope** (`V9177`, `budget.scope`): me, joint and household each have their own.
 - **All-time and custom periods**, kept while browsing and in a category's detail.
-- **Personal share per transaction** (`V172`), set from its detail, with a badge in the list.
+- **Personal share per transaction** (`V9172`), set from its detail, with a badge in the list.
 - **Search in the category pickers** (`CategorySelect.tsx`): several letters or words, accents
   ignored, parent name included, keyboard navigation. Used wherever a category is picked.
 - **Ignored recurring payments** folded under the active ones.
 - **Calendar view** of due dates (`RecurringCalendarView.tsx`).
-- **Merchant logos**: French brands added (`V174`), and a switch in Settings.
+- **Merchant logos**: French brands added (`V9174`), and a switch in Settings.
 - **Real left to spend** per day, **two savings rates** (liquid and wealth) and the **8 largest
-  merchants** (`budget/insights.rs`).
+  merchants** (`budget/insights.rs`). A rate under -100%, common before payday, is capped and explained.
 - **Price-rise radar**, upcoming yearly renewals and charges smoothed by month
   (`budget/recurring.rs`, `SmoothedChargesCard.tsx`).
 - **12-month balance forecast** with a safety threshold (`budget/forecast.rs`).
@@ -98,7 +109,14 @@ Note: [docs/features/budget.md](docs/features/budget.md).
 
 - **Amundi-TC**: the `epargnant.amundi-tc.com` portal next to `amundi-ee.com`. The sidecar accepts only
   these two addresses. It needs the fork's `amundi-auth` image.
-- **Accounts outside net worth** (`V171`, `account.exclude_from_net_worth`): left out of net worth, its
+- **Account status** (`V9177`, `account.status` and `closed_at`): active, paused, closed or archived. A
+  closed account keeps its history and leaves today's totals, forecasts and selectors. An archived
+  one is hidden everywhere.
+- **Debts card**: the principal, interest and insurance of each monthly payment, what the loan has cost
+  so far, and a link to its account.
+- **Property snapshots record the cost** (price, fees and works) as the invested amount, and the monthly
+  valuation writes its snapshot right away. Snapshots already written are not rewritten.
+- **Accounts outside net worth** (`V9171`, `account.exclude_from_net_worth`): left out of net worth, its
   history, the allocation and the family view, but visible in the budget.
 - **Real estate gain before the purchase**: the chart no longer shows a loss before the purchase date.
 
@@ -124,74 +142,61 @@ but only to an image that knows every migration already applied.
 
 ### Migration inventory
 
-They are **deployed in production**: never change their content, not even a comment, because the
-checksum is verified at startup.
+`V9171` to `V9176` are **deployed in production**, under their former numbers `V171` to `V176`, and
+`V9177` ships with the next image: never change their content, not even a comment, because the checksum
+is verified at startup.
 
 | PostgreSQL | SQLite | Content | Flyway checksum |
 |---|---|---|---|
-| `V171__add_exclude_from_net_worth` | `V18` | `account.exclude_from_net_worth` | `475299717` |
-| `V172__add_transaction_personal_share` | `V19` | `transaction.personal_share_percent`, `personal_share_manual` | `727308554` |
-| `V173__create_tricount_connector` | `V20` | `tricount_connection`, `tricount_entry` | `-524149376` |
-| `V174__enrich_merchant_brands` | none (`src/db/sqlite/seed.rs`) | merchant brands and aliases | `-2136227407` |
-| `V175__create_swile_connector` | `V21` | `swile_connection` | `-1237654041` |
-| `V176__add_tricount_split_transaction` | `V22` | `tricount_entry.split_transaction_id` | `-233450575` |
+| `V9171__add_exclude_from_net_worth` | `V9018` | `account.exclude_from_net_worth` | `475299717` |
+| `V9172__add_transaction_personal_share` | `V9019` | `transaction.personal_share_percent`, `personal_share_manual` | `727308554` |
+| `V9173__create_tricount_connector` | `V9020` | `tricount_connection`, `tricount_entry` | `-524149376` |
+| `V9174__enrich_merchant_brands` | none (`src/db/sqlite/seed.rs`) | merchant brands and aliases | `-2136227407` |
+| `V9175__create_swile_connector` | `V9021` | `swile_connection` | `-1237654041` |
+| `V9176__add_tricount_split_transaction` | `V9022` | `tricount_entry.split_transaction_id` | `-233450575` |
+| `V9177__account_status_and_envelope_scope` | `V9023` | `account.status`, `account.closed_at`, `budget.scope` | `741542862` |
 
-### The collision is already there
+### The V171 collision, solved
 
-Upstream 1.3.12 ships `V171__last_successful_sidecar_sync.sql` and, for SQLite, a `V18` of the same
-name. The fork already uses these numbers. Merging as is would block the startup: two scripts for one
-version, or a checksum that differs from the one in the database.
+Upstream 1.3.12 shipped `V171__last_successful_sidecar_sync.sql` and, for SQLite, a `V18` of the same
+name, two numbers the fork already used. The fork gave them back: its migrations moved, content
+unchanged, to a range upstream will not reach.
 
-The way out is to give the numbers back: the fork's migrations move to a range upstream will not
-reach, `V9171` to `V9176`. The engine already knows how, with the `RENUMBERINGS` table of
-`backend-rs/src/db/flyway.rs`. At startup it rewrites the history rows whose version, description and
-checksum match, without running the SQL again. It then applies upstream's `V171`, although its number
-is lower.
+- **PostgreSQL needs nothing.** At startup the `RENUMBERINGS` table of `backend-rs/src/db/flyway.rs`
+  rewrites the six history rows whose version, description and checksum match, without running the SQL
+  again. Upstream's `V171` then runs, although its number is lower, and `V9177` after it.
+- **SQLite has no such table.** A SQLite database that already ran the fork is refused at startup with a
+  checksum error and stays untouched. With the app stopped and the file copied:
 
-This was tried on a copy of the code and a throwaway PostgreSQL 16 database, with the fork's current
-history and upstream's `V171`: six rows renumbered, a single migration applied, nothing to do at the
-next startup.
+  ```sql
+  UPDATE picsou_sqlite_migrations SET version = '90' || version
+  WHERE version IN ('18', '19', '20', '21', '22');
+  ```
+
+Both paths were run from a database made by the fork's previous build, on PostgreSQL 16 and on SQLite:
+the fork's migrations keep their data, only upstream's and `V9177` are applied, and a second start has
+nothing to do. The deployed image must be this one or a later one from then on: an older image does not
+know the new numbers.
 
 ### Sync procedure
 
 1. **Back up**: `pg_dump` of the production database, then `git tag backup/mauc-<date>`.
 2. **Fetch**: `git fetch upstream`, then `git rebase upstream/main` on a work branch. The fork's commits
    are grouped by theme, in migration order.
-3. **Renumber PostgreSQL**, once:
-   - `git mv` each `V17x__….sql` of the fork to `V917x__….sql`, content unchanged;
-   - at the top of `RENUMBERINGS`:
-
-     ```rust
-     moved("171", "9171", "add exclude from net worth", 475299717),
-     moved("172", "9172", "add transaction personal share", 727308554),
-     moved("173", "9173", "create tricount connector", -524149376),
-     moved("174", "9174", "enrich merchant brands", -2136227407),
-     moved("175", "9175", "create swile connector", -1237654041),
-     moved("176", "9176", "add tricount split transaction", -233450575),
-     ```
-
-   - update `tests/integration/fixtures/java_flyway_history.tsv` and `src/db/schema.tsv`.
-4. **Renumber SQLite** in `src/db/sqlite/migrate.rs`: `V18` to `V22` become `V9018` to `V9022`, after the
-   upstream migrations in the list. SQLite has no renumbering table: a SQLite database already on the
-   fork needs, with the app stopped and the file copied,
-   `UPDATE picsou_sqlite_migrations SET version = '90' || version WHERE version IN ('18','19','20','21','22')`.
-   Production runs on PostgreSQL and is not concerned. This step has not been tried.
-5. **Check**: `make test-repo`, the Rust tests on PostgreSQL and on SQLite, `npm run build`,
+3. **Check**: `make test-repo`, the Rust tests on PostgreSQL and on SQLite, `npm run build`,
    `npm run lint`, `npx vitest run`.
-6. **Try it on a copy** of the production database before deploying: the log must report six renumbered
-   rows and only upstream's migrations applied.
+4. **Try it on a copy** of the production database before deploying: the log must report only
+   upstream's new migrations.
+5. **Publish**: a rebased branch needs `git push --force-with-lease origin mauc`.
 
-Later syncs have nothing left to renumber. A new migration of the fork takes the next number of the
-range, `V9177`.
+There is nothing left to renumber. A new migration of the fork takes the next number of the range:
+`V9178` for PostgreSQL, `V9024` for SQLite, which `make new-migration NAME=…` picks by itself.
 
-### Conflicts to expect with upstream 1.3.12
+### Where the fork meets upstream 1.3.12
 
-| Area | What to do |
-|---|---|
-| `RecurringTab.tsx`, `SubscriptionCard.tsx` and their tests | Upstream lets a recurring payment be edited from its menu (#1282). Its form is filled from `expectedAmount`, which the fork returns weighted. Use `rawAmount ?? expectedAmount`, otherwise saving halves a joint payment. Use `CategorySelect` there too. |
-| `src/db/sqlite/migrate.rs`, `java_flyway_history.tsv` | See the renumbering above |
-| `sync/member_sync.rs` (tests), `connectors/amundi.rs` (tests) | Keep both additions |
-| `docs/INDEX.md`, `docs/features/budget.md` | Keep both additions |
+Upstream lets a recurring payment be edited from its menu (#1282). Its form is filled from
+`rawAmount ?? expectedAmount`: the fork returns `expectedAmount` weighted, and saving that would halve a
+joint payment.
 
 Upstream files the fork changes the most, to read again at each sync:
 `budget/{recurring,repo,flow,cashflow,allocation}.rs`, `BudgetPeriodContext.tsx`, `CategorizeTab.tsx`,
