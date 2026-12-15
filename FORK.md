@@ -90,6 +90,8 @@ Code: `backend-rs/src/connectors/tricount/`, `frontend/src/pages/sync/TricountTa
 - **Correct a gap on the real Tricount**: an expense takes the sum of its bank transactions, alone or
   with every gap up to a chosen limit, after a preview. Each member keeps their proportion, and the
   rest of the entry is sent back untouched. Never an income, a reimbursement or a foreign currency.
+- **Join a Tricount of the household**: when a partner who shares an account connected one, the other
+  picks their name and joins in one click. The sharing key stays on the server.
 - A share or a category chosen by hand is never overwritten.
 
 ## 3. Swile connector
@@ -271,6 +273,7 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F25 | Net worth attribution and FIRE simulator | Fork-only | Low | none | Keep the fork's |
 | F26 | Joint bank account synced by both partners without a duplicate | Fork-only | Medium: upstream may guard it in the connectors | none | Keep the fork's |
 | F27 | Joint account read by its co-owner, categories, transfers and envelopes shared | [`#1284`](https://github.com/Cloeille/picsou-finance/issues/1284) | High: upstream plans shared expenses | none | Keep the fork's, read `ledger/transfers.rs` and `budget/repo.rs` again |
+| F28 | Join a Tricount a partner already connected | Fork-only | Low | none | Keep the fork's |
 
 Before each sync, read the state of the issues above and the release notes. Then:
 

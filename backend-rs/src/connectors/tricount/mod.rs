@@ -43,6 +43,8 @@ pub fn register(routes: &mut Routes) {
         .post("/api/tricount/preview", preview)
         .get("/api/tricount/connections", list_connections)
         .post("/api/tricount/connections", create_connection)
+        .get("/api/tricount/household-available", household_available)
+        .post("/api/tricount/join-household", join_household)
         .post(
             "/api/tricount/connections/{id}/sync",
             sync_connection_handler,
@@ -212,6 +214,33 @@ impl Validate for CreateConnectionRequest {
     }
 }
 
+/// A Tricount of the household the member may join: never its key, which opens it to anybody.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HouseholdTricountDto {
+    source_connection_id: i64,
+    title: String,
+    currency: String,
+    /// The participants nobody in the household is yet.
+    participants: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JoinHouseholdRequest {
+    source_connection_id: Option<i64>,
+    self_alias: Option<String>,
+}
+
+impl Validate for JoinHouseholdRequest {
+    fn validate(&self, errors: &mut Errors) {
+        errors
+            .not_null("sourceConnectionId", self.source_connection_id.as_ref())
+            .not_blank("selfAlias", self.self_alias.as_deref())
+            .size("selfAlias", self.self_alias.as_deref(), 1, 120);
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LinkRequest {
@@ -304,7 +333,6 @@ struct BulkCorrectionResponse {
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionDto {
     id: i64,
-    public_key: String,
     title: String,
     currency: String,
     self_alias: String,
@@ -599,7 +627,6 @@ async fn build_connection_dto(
     }
     Ok(ConnectionDto {
         id: row.id,
-        public_key: row.public_key.clone(),
         title: row.title.clone(),
         currency: row.currency.clone(),
         self_alias: row.self_alias.clone(),
@@ -929,24 +956,121 @@ async fn list_connections(
     }
     Ok(axum::Json(out))
 }
+
 async fn create_connection(
     State(state): State<AppState>,
     auth: Auth,
     Json(req): Json<CreateConnectionRequest>,
 ) -> AppResult<(StatusCode, axum::Json<SyncSummaryDto>)> {
-    let raw = req.url_or_key.as_deref().unwrap_or_default();
-    let key = extract_public_key(raw)?;
-    let self_alias = req
-        .self_alias
-        .as_deref()
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
-    let auto_neutralize = req.auto_neutralize_settlements.unwrap_or(true);
-
-    // Fetch registry BEFORE opening any DB write transaction (SQLite one-writer rule).
+    let key = extract_public_key(req.url_or_key.as_deref().unwrap_or_default())?;
     let reg = fetch_registry(tricount_base_url(&state), &key).await?;
-    prefetch_registry_currencies(&state, &reg).await;
+    let summary = connect(
+        &state,
+        auth.member_id,
+        &reg,
+        req.self_alias.as_deref().unwrap_or_default().trim(),
+        req.auto_neutralize_settlements.unwrap_or(true),
+    )
+    .await?;
+    Ok((StatusCode::CREATED, axum::Json(summary)))
+}
+
+/// The Tricounts connected by the members who share an account with this one, oldest first.
+async fn household_connections(state: &AppState, member_id: i64) -> AppResult<Vec<ConnectionRow>> {
+    let mut conn = state.db.pool_handle();
+    let others = access::co_holders(&mut conn, member_id, false).await?;
+    Ok(db::query_as(
+        "SELECT id, member_id, public_key, title, currency, self_alias, budget_account_id, \
+         auto_neutralize_settlements, last_synced_at \
+         FROM tricount_connection WHERE member_id = ANY($1) ORDER BY id",
+    )
+    .bind(&others)
+    .fetch_all(&mut conn)
+    .await?)
+}
+
+/// The participants of a Tricount the household has not claimed, as the Tricount spells them.
+fn unclaimed(reg: &ParsedRegistry, household: &[ConnectionRow], public_key: &str) -> Vec<String> {
+    let claimed: HashSet<String> = household
+        .iter()
+        .filter(|row| row.public_key == public_key)
+        .map(|row| client::normalize_alias(&row.self_alias))
+        .collect();
+    reg.members
+        .iter()
+        .filter(|name| !claimed.contains(&client::normalize_alias(name)))
+        .cloned()
+        .collect()
+}
+
+async fn household_available(
+    State(state): State<AppState>,
+    auth: Auth,
+) -> AppResult<axum::Json<Vec<HouseholdTricountDto>>> {
+    let household = household_connections(&state, auth.member_id).await?;
+    let mut seen: HashSet<String> = db::query_scalar::<String>(
+        "SELECT public_key FROM tricount_connection WHERE member_id = $1",
+    )
+    .bind(auth.member_id)
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .collect();
+    let mut out = Vec::new();
+    for row in &household {
+        if !seen.insert(row.public_key.clone()) {
+            continue;
+        }
+        let reg = match fetch_registry(tricount_base_url(&state), &row.public_key).await {
+            Ok(reg) => reg,
+            Err(_) => {
+                tracing::warn!("Household Tricount {} could not be read, left out", row.id);
+                continue;
+            }
+        };
+        out.push(HouseholdTricountDto {
+            source_connection_id: row.id,
+            title: row.title.clone(),
+            currency: row.currency.clone(),
+            participants: unclaimed(&reg, &household, &row.public_key),
+        });
+    }
+    Ok(axum::Json(out))
+}
+
+async fn join_household(
+    State(state): State<AppState>,
+    auth: Auth,
+    Json(req): Json<JoinHouseholdRequest>,
+) -> AppResult<(StatusCode, axum::Json<SyncSummaryDto>)> {
+    let household = household_connections(&state, auth.member_id).await?;
+    // The same answer whether the Tricount is a stranger's or does not exist.
+    let source = household
+        .iter()
+        .find(|row| Some(row.id) == req.source_connection_id)
+        .ok_or_else(|| AppError::NotFound("Tricount connection not found".to_owned()))?;
+    let reg = fetch_registry(tricount_base_url(&state), &source.public_key).await?;
+    let wanted = client::normalize_alias(req.self_alias.as_deref().unwrap_or_default());
+    let self_alias = unclaimed(&reg, &household, &source.public_key)
+        .into_iter()
+        .find(|name| client::normalize_alias(name) == wanted)
+        .ok_or_else(|| {
+            AppError::BadRequest("This participant is not available in the Tricount".to_owned())
+        })?;
+    let summary = connect(&state, auth.member_id, &reg, &self_alias, true).await?;
+    Ok((StatusCode::CREATED, axum::Json(summary)))
+}
+
+/// Stores the member's connection to a Tricount with its budget-only account, then syncs it. The
+/// registry comes in already read: no request goes out while a transaction is open.
+async fn connect(
+    state: &AppState,
+    member_id: i64,
+    reg: &ParsedRegistry,
+    self_alias: &str,
+    auto_neutralize: bool,
+) -> AppResult<SyncSummaryDto> {
+    prefetch_registry_currencies(state, reg).await;
 
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
@@ -955,7 +1079,7 @@ async fn create_connection(
     let exists: bool = db::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM tricount_connection WHERE member_id = $1 AND public_key = $2)",
     )
-    .bind(auth.member_id)
+    .bind(member_id)
     .bind(&reg.public_key)
     .fetch_one(&mut tx)
     .await?;
@@ -968,7 +1092,7 @@ async fn create_connection(
 
     // Create dedicated budget-only checking account (`exclude_from_net_worth = true`).
     let mut acct_draft = accounts::NewAccount::new(
-        auth.member_id,
+        member_id,
         format!("Tricount — {}", reg.title),
         AccountType::Checking,
     );
@@ -977,7 +1101,6 @@ async fn create_connection(
     acct_draft.is_manual = false;
     acct_draft.color = TRICOUNT_ACCOUNT_COLOR.to_owned();
     acct_draft.exclude_from_net_worth = true;
-    acct_draft.external_account_id = Some(format!("tricount:{}", reg.public_key));
     let budget_account = accounts::insert(&mut tx, &acct_draft, now).await?;
 
     let conn_row: ConnectionRow = db::query_as(
@@ -987,11 +1110,11 @@ async fn create_connection(
          RETURNING id, member_id, public_key, title, currency, self_alias, budget_account_id, \
          auto_neutralize_settlements, last_synced_at",
     )
-    .bind(auth.member_id)
+    .bind(member_id)
     .bind(&reg.public_key)
     .bind(&reg.title)
     .bind(&reg.currency)
-    .bind(&self_alias)
+    .bind(self_alias)
     .bind(budget_account.id)
     .bind(auto_neutralize)
     .bind(now)
@@ -1000,8 +1123,7 @@ async fn create_connection(
 
     tx.commit().await?;
 
-    let summary = apply_registry_sync(&state, &conn_row, &reg).await?;
-    Ok((StatusCode::CREATED, axum::Json(summary)))
+    apply_registry_sync(state, &conn_row, reg).await
 }
 
 async fn sync_connection_handler(
@@ -1518,7 +1640,6 @@ async fn apply_registry_sync(
             acct_draft.is_manual = false;
             acct_draft.color = TRICOUNT_ACCOUNT_COLOR.to_owned();
             acct_draft.exclude_from_net_worth = true;
-            acct_draft.external_account_id = Some(format!("tricount:{}", conn_row.public_key));
             let created = accounts::insert(&mut tx, &acct_draft, now).await?;
             created.id
         }

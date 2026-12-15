@@ -139,6 +139,22 @@ Once Tricount has taken a correction, the entry and the share of its transaction
 share the member typed is left alone. If that write fails, or Tricount does not answer in time, the next
 sync brings Picsou in line.
 
+### Join a Tricount of the household
+
+A partner who already connected a Tricount saves the other one from pasting the link. The household is
+whoever shares an account with the member (`access::co_holders`), not everybody on the instance.
+
+- `GET /api/tricount/household-available` lists the Tricounts the household connected and the member did
+  not: `sourceConnectionId`, title, currency and the participants nobody in the household is yet. One that
+  cannot be read right now is left out.
+- `POST /api/tricount/join-household` (`sourceConnectionId`, `selfAlias`) copies the sharing key on the
+  server, then goes on as a connection made with the link: own budget account, own matching, first sync.
+  It answers 404 when the source is not the household's, whether it exists or not, 400 for a participant
+  already taken or unknown, and 409 when the member is connected already.
+
+The sharing key opens the Tricount to anybody, so no answer carries it: the connection list does not
+either, and a new budget account no longer keeps it in `external_account_id`.
+
 ## Gotchas / Pitfalls
 
 - The `PUT` of an entry replaces it: a field left out is lost, so `entry_body` gives up on an entry it

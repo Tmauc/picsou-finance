@@ -2286,6 +2286,13 @@
         "exactComplement": "Exact complement",
         "complementAction": "Complement",
         "bankTotal": "Bank total"
+      },
+      "household": {
+        "title": "Household Tricounts available",
+        "description": "Already connected by someone you share an account with. Pick your name to join, no link to paste.",
+        "join": "Join",
+        "joinNamed": "Join {{title}}",
+        "full": "Every participant is already taken."
       }
     },
     "swile": {

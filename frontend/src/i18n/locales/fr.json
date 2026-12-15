@@ -2286,6 +2286,13 @@
         "exactComplement": "Complément exact",
         "complementAction": "Complément",
         "bankTotal": "Total banque"
+      },
+      "household": {
+        "title": "Tricounts du foyer disponibles",
+        "description": "Déjà connectés par une personne avec qui vous partagez un compte. Choisissez votre nom pour le rejoindre, sans lien à coller.",
+        "join": "Rejoindre",
+        "joinNamed": "Rejoindre {{title}}",
+        "full": "Tous les participants sont déjà pris."
       }
     },
     "swile": {

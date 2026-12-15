@@ -79,7 +79,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
   },
   {
     id: 'tricount',
-    upstream: [null, null, null, null, null, null, null, null, null],
+    upstream: [null, null, null, null, null, null, null, null, null, null],
     title: { fr: 'Tricount', en: 'Tricount', de: 'Tricount', es: 'Tricount' },
     items: {
       fr: [
@@ -92,6 +92,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Un lien que vous défaites n’est plus jamais refait par la synchronisation ; virements, prélèvements et retraits ne sont plus liés d’office.',
         'Écarts de montant entre Tricount et la banque, triés entre ceux à vérifier et les achats partagés en partie.',
         'Un écart se corrige directement sur Tricount, un par un ou tous ceux sous un seuil, après un aperçu de ce qui change.',
+        'Un Tricount déjà connecté par votre partenaire se rejoint en un clic : choisissez votre nom, sans recopier le lien.',
       ],
       en: [
         'Connect with a sharing link, no password needed.',
@@ -103,6 +104,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'The sync never makes again a link you undid; transfers, direct debits and cash withdrawals are no longer linked on their own.',
         'Amount gaps between Tricount and the bank, sorted into those to check and purchases shared in part.',
         'A gap can be corrected right on Tricount, one at a time or all those under a limit, after a preview of what changes.',
+        'Join in one click a Tricount your partner already connected: pick your name, no link to copy.',
       ],
       de: [
         'Verbindung über einen Freigabelink, ohne Passwort.',
@@ -114,6 +116,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Eine von Ihnen gelöste Verknüpfung stellt die Synchronisierung nie wieder her; Überweisungen, Lastschriften und Abhebungen werden nicht mehr automatisch verknüpft.',
         'Abweichungen zwischen Tricount und der Bank, getrennt nach zu prüfenden Beträgen und nur teilweise geteilten Einkäufen.',
         'Eine Abweichung lässt sich direkt auf Tricount korrigieren, einzeln oder alle unter einer Grenze, nach einer Vorschau der Änderungen.',
+        'Einem Tricount, den Ihr Partner bereits verbunden hat, mit einem Klick beitreten: Namen wählen, ohne Link.',
       ],
       es: [
         'Conexión con un enlace para compartir, sin contraseña.',
@@ -125,6 +128,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'La sincronización nunca repite un vínculo que usted deshizo; transferencias, adeudos y retiradas de efectivo ya no se vinculan solos.',
         'Diferencias entre Tricount y el banco, separadas entre las que hay que revisar y las compras compartidas en parte.',
         'Una diferencia se corrige directamente en Tricount, de una en una o todas las que no superen un límite, tras ver qué cambia.',
+        'Unirse con un clic a un Tricount que su pareja ya conectó: elija su nombre, sin copiar el enlace.',
       ],
     },
   },

@@ -68,6 +68,8 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/tricount/{}/entries/{}/breakdown"),
     ("POST", "/api/tricount/{}/entries/{}/apply-bank-amount"),
     ("POST", "/api/tricount/{}/discrepancies/apply-bulk"),
+    ("GET", "/api/tricount/household-available"),
+    ("POST", "/api/tricount/join-household"),
     ("GET", "/api/tricount/entries/{}/candidates"),
     ("POST", "/api/tricount/entries/{}/match"),
     ("POST", "/api/tricount/entries/{}/transactions"),

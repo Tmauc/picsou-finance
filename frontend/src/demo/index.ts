@@ -1452,6 +1452,7 @@ handlers.set(key('POST', '/swile/connect/verify'), () => ({
   status: { connected: false, excludeFromNetWorth: true, transactionCount: 0, hasStoredToken: false, wallets: [] },
 }))
 handlers.set(key('GET', '/tricount/connections'), () => [])
+handlers.set(key('GET', '/tricount/household-available'), () => [])
 handlers.set(key('GET', '/tricount/connections/:id/review'), () => [])
 handlers.set(key('GET', '/tricount/connections/:id/entries'), () => ({
   counts: { all: 0, needsReview: 0, matched: 0, coPayerImported: 0, settlement: 0, ignored: 0, gaps: 0 },

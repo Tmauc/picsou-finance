@@ -3024,9 +3024,22 @@ export interface TricountCreateRequest {
   autoNeutralizeSettlements?: boolean
 }
 
+/** A Tricount a member who shares an account with this one connected. The server never sends its key. */
+export interface TricountHouseholdAvailable {
+  sourceConnectionId: number
+  title: string
+  currency: string
+  /** The participants nobody in the household is yet. */
+  participants: string[]
+}
+
+export interface TricountJoinHouseholdRequest {
+  sourceConnectionId: number
+  selfAlias: string
+}
+
 export interface TricountConnection {
   id: number
-  publicKey: string
   title: string
   currency: string
   selfAlias: string

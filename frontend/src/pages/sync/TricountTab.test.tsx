@@ -8,6 +8,7 @@ import type {
   TricountEntriesResponse,
   TricountEntryDetail,
   TricountEntryStatusFilter,
+  TricountHouseholdAvailable,
   TricountReviewCandidate,
   TricountSettlementBreakdown,
 } from '@/types/api'
@@ -29,10 +30,13 @@ beforeAll(() => {
   })
 })
 
+Element.prototype.scrollIntoView = () => {}
 vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
 
 const mocks = vi.hoisted(() => ({
   connections: [] as TricountConnection[],
+  household: [] as TricountHouseholdAvailable[],
+  joinMutate: vi.fn(),
   entriesByStatus: {} as Partial<Record<TricountEntryStatusFilter, TricountEntriesResponse>>,
   candidates: [] as TricountReviewCandidate[],
   breakdown: null as TricountSettlementBreakdown | null,
@@ -79,6 +83,8 @@ vi.mock('@/features/tricount/hooks', () => ({
     mutateAsync: mocks.createMutateAsync,
     isPending: false,
   }),
+  useHouseholdTricounts: () => ({ data: mocks.household }),
+  useJoinHouseholdTricount: () => ({ mutate: mocks.joinMutate, isPending: false, error: null }),
   useSyncTricountConnection: () => ({
     mutateAsync: mocks.syncMutateAsync,
     isPending: false,
@@ -142,6 +148,8 @@ const NO_GAPS = { ...NONE, tricountAboveBank: NONE, bankAboveTricount: NONE }
 describe('TricountTab', () => {
   beforeEach(() => {
     mocks.connections = []
+    mocks.household = []
+    mocks.joinMutate.mockReset()
     mocks.entriesByStatus = {}
     mocks.candidates = []
     mocks.breakdown = null
@@ -156,6 +164,32 @@ describe('TricountTab', () => {
     mocks.deleteMutateAsync.mockReset().mockResolvedValue(undefined)
   })
 
+  it('joins a household Tricount under the chosen name, without any link', () => {
+    mocks.household = [
+      { sourceConnectionId: 4, title: 'Home', currency: 'EUR', participants: ['Bob', 'Guest'] },
+      { sourceConnectionId: 5, title: 'Trip', currency: 'EUR', participants: [] },
+    ]
+    render(<TricountTab />)
+
+    expect(screen.getByText('sync.tricount.household.title')).toBeInTheDocument()
+    // Nobody is left to be in the second one: no button to join it.
+    expect(screen.getByText('sync.tricount.household.full')).toBeInTheDocument()
+    const join = screen.getAllByRole('button', { name: 'sync.tricount.household.joinNamed' })
+    expect(join).toHaveLength(1)
+    fireEvent.keyDown(screen.getByLabelText('sync.tricount.whoAreYou'), { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('option', { name: 'Guest' }))
+    fireEvent.click(join[0])
+    expect(mocks.joinMutate).toHaveBeenCalledWith(
+      { sourceConnectionId: 4, selfAlias: 'Guest' },
+      expect.anything(),
+    )
+  })
+
+  it('offers no household Tricount when there is none', () => {
+    render(<TricountTab />)
+    expect(screen.queryByText('sync.tricount.household.title')).not.toBeInTheDocument()
+  })
+
   it('verifies a Tricount link, lets the user pick their alias, and connects', async () => {
     mocks.previewMutateAsync.mockResolvedValueOnce({
       publicKey: 'SyntheticKey12345',
@@ -167,7 +201,6 @@ describe('TricountTab', () => {
     mocks.createMutateAsync.mockResolvedValueOnce({
       connection: {
         id: 1,
-        publicKey: 'SyntheticKey12345',
         title: 'Shared Household',
         currency: 'EUR',
         selfAlias: 'Alice',
@@ -216,7 +249,6 @@ describe('TricountTab', () => {
     mocks.connections = [
       {
         id: 7,
-        publicKey: 'SyntheticKey12345',
         title: 'Shared Household',
         currency: 'EUR',
         selfAlias: 'Alice',
@@ -460,7 +492,6 @@ describe('TricountTab', () => {
     mocks.connections = [
       {
         id: 7,
-        publicKey: 'SyntheticKey12345',
         title: 'Shared Household',
         currency: 'EUR',
         selfAlias: 'Alice',
@@ -582,7 +613,6 @@ describe('TricountTab', () => {
       mocks.connections = [
         {
           id: 7,
-          publicKey: 'SyntheticKey12345',
           title: 'Shared Household',
           currency: 'EUR',
           selfAlias: 'Alice',
@@ -695,7 +725,6 @@ describe('TricountTab', () => {
     mocks.connections = [
       {
         id: 11,
-        publicKey: 'SyntheticKey12345',
         title: 'Shared flat',
         currency: 'EUR',
         selfAlias: 'Alice',

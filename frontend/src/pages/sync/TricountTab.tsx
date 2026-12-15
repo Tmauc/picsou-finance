@@ -50,6 +50,8 @@ import {
 } from '@/features/tricount/gaps'
 import {
   useCreateTricountConnection,
+  useHouseholdTricounts,
+  useJoinHouseholdTricount,
   useDeleteTricountConnection,
   useIgnoreTricountEntry,
   useMatchTricountEntry,
@@ -75,6 +77,7 @@ import type {
   TricountGapTotals,
   TricountMatchedTransaction,
   TricountMatchStatus,
+  TricountHouseholdAvailable,
   TricountPreviewResponse,
   TricountReviewCandidate,
   TricountSettlementBreakdownItem,
@@ -1412,6 +1415,86 @@ function ConnectionCard({ conn }: { conn: TricountConnection }) {
   )
 }
 
+function HouseholdTricountRow({ tricount }: { tricount: TricountHouseholdAvailable }) {
+  const { t } = useTranslation()
+  const joinMutation = useJoinHouseholdTricount()
+  const [selfAlias, setSelfAlias] = useState(tricount.participants[0] ?? '')
+  const aliasId = `tricount-household-${tricount.sourceConnectionId}`
+
+  function handleJoin() {
+    joinMutation.mutate(
+      { sourceConnectionId: tricount.sourceConnectionId, selfAlias },
+      {
+        onSuccess: (summary) =>
+          toast.success(t('sync.tricount.connected', { title: summary.connection.title })),
+      },
+    )
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold">{tricount.title}</p>
+          <p className="text-xs text-muted-foreground">{tricount.currency}</p>
+        </div>
+        {tricount.participants.length > 0 ? (
+          <>
+            <div className="space-y-2 sm:w-56">
+              <Label htmlFor={aliasId}>{t('sync.tricount.whoAreYou')}</Label>
+              <NativeSelect
+                id={aliasId}
+                value={selfAlias}
+                onChange={(e) => setSelfAlias(e.target.value)}
+              >
+                {tricount.participants.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+            <Button
+              type="button"
+              aria-label={t('sync.tricount.household.joinNamed', { title: tricount.title })}
+              disabled={joinMutation.isPending}
+              onClick={handleJoin}
+            >
+              {joinMutation.isPending ? t('common.loading') : t('sync.tricount.household.join')}
+            </Button>
+          </>
+        ) : (
+          <p className="text-sm text-muted-foreground">{t('sync.tricount.household.full')}</p>
+        )}
+      </div>
+      {joinMutation.error && (
+        <AlertBanner role="alert">{formatApiError(joinMutation.error, t)}</AlertBanner>
+      )}
+    </div>
+  )
+}
+
+/** What a partner already connected, offered without asking for its link. Nothing when there is none. */
+function HouseholdTricounts() {
+  const { t } = useTranslation()
+  const { data: available } = useHouseholdTricounts()
+  if (!available?.length) return null
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('sync.tricount.household.title')}</CardTitle>
+        <CardDescription>{t('sync.tricount.household.description')}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {available.map((tricount) => (
+          <HouseholdTricountRow key={tricount.sourceConnectionId} tricount={tricount} />
+        ))}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function TricountTab() {
   const { t } = useTranslation()
   const { data: connections, isLoading, isError, refetch } = useTricountConnections()
@@ -1462,6 +1545,8 @@ export function TricountTab() {
 
   return (
     <div className="space-y-6">
+      <HouseholdTricounts />
+
       <Card>
         <CardHeader>
           <CardTitle>{t('sync.tricount.title')}</CardTitle>

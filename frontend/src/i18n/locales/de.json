@@ -1752,6 +1752,13 @@
         "exactComplement": "Genauer Restbetrag",
         "complementAction": "Ergänzen",
         "bankTotal": "Summe Bank"
+      },
+      "household": {
+        "title": "Verfügbare Tricounts des Haushalts",
+        "description": "Bereits von jemandem verbunden, mit dem du ein Konto teilst. Wähle deinen Namen, um beizutreten, ohne einen Link einzufügen.",
+        "join": "Beitreten",
+        "joinNamed": "{{title}} beitreten",
+        "full": "Alle Teilnehmer sind bereits vergeben."
       }
     },
     "swile": {

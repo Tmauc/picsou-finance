@@ -6,6 +6,8 @@ import type {
   TricountCreateRequest,
   TricountEntriesResponse,
   TricountEntryStatusFilter,
+  TricountHouseholdAvailable,
+  TricountJoinHouseholdRequest,
   TricountPreviewResponse,
   TricountReviewCandidate,
   TricountSettlementBreakdown,
@@ -19,6 +21,10 @@ export const tricountApi = {
     api.get<TricountConnection[]>('/tricount/connections').then((r) => r.data),
   createConnection: (data: TricountCreateRequest) =>
     api.post<TricountSyncSummary>('/tricount/connections', data).then((r) => r.data),
+  listHouseholdAvailable: () =>
+    api.get<TricountHouseholdAvailable[]>('/tricount/household-available').then((r) => r.data),
+  joinHousehold: (data: TricountJoinHouseholdRequest) =>
+    api.post<TricountSyncSummary>('/tricount/join-household', data).then((r) => r.data),
   syncConnection: (id: number) =>
     api.post<TricountSyncSummary>(`/tricount/connections/${id}/sync`).then((r) => r.data),
   listEntries: (id: number, status: TricountEntryStatusFilter, q?: string) =>

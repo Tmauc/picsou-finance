@@ -4,12 +4,14 @@ import type {
   TricountBulkCorrection,
   TricountCreateRequest,
   TricountEntryStatusFilter,
+  TricountJoinHouseholdRequest,
 } from '@/types/api'
 import { tricountApi } from './api'
 
 export const tricountKeys = {
   all: ['tricount'] as const,
   connections: () => ['tricount', 'connections'] as const,
+  householdAvailable: () => ['tricount', 'household-available'] as const,
   entries: (connectionId: number, status: TricountEntryStatusFilter, q: string) =>
     ['tricount', 'entries', connectionId, status, q] as const,
   candidates: (entryId: number, q: string, covered?: number) =>
@@ -34,6 +36,22 @@ export function useTricountPreview() {
 export function useCreateTricountConnection() {
   return useInvalidatingMutation({
     mutationFn: (data: TricountCreateRequest) => tricountApi.createConnection(data),
+    invalidates: [tricountKeys.all, ['accounts'], ['budget']],
+    awaitRefresh: true,
+  })
+}
+
+/** The Tricounts of the members who share an account with this one, not joined yet. */
+export function useHouseholdTricounts() {
+  return useQuery({
+    queryKey: tricountKeys.householdAvailable(),
+    queryFn: tricountApi.listHouseholdAvailable,
+  })
+}
+
+export function useJoinHouseholdTricount() {
+  return useInvalidatingMutation({
+    mutationFn: (data: TricountJoinHouseholdRequest) => tricountApi.joinHousehold(data),
     invalidates: [tricountKeys.all, ['accounts'], ['budget']],
     awaitRefresh: true,
   })

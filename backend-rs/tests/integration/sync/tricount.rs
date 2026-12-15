@@ -2646,3 +2646,98 @@ async fn a_batch_stops_when_tricount_asks_to_slow_down() {
     assert_eq!(done.json()["failed"].as_array().unwrap().len(), 2);
     assert_eq!(sent(&t, "PUT").await.len(), 1);
 }
+
+#[tokio::test]
+async fn a_partner_joins_the_household_tricount_without_ever_seeing_its_key() {
+    let mock = MockServer::start().await;
+    mount_tricount_mocks(&mock, sample_registry_payload()).await;
+    let app = TestApp::builder()
+        .env("TRICOUNT_API_URL", mock.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    let (_, alice_id) = app.create_member("alice", "password-1234").await;
+    let (_, bob_id) = app.create_member("bob", "password-1234").await;
+    app.create_member("carol", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+    let bob = app.login("bob", "password-1234").await;
+    let carol = app.login("carol", "password-1234").await;
+    let connected = alice
+        .post("/api/tricount/connections")
+        .json(&json!({"urlOrKey": PUBLIC_KEY, "selfAlias": "Alice"}))
+        .send()
+        .await;
+    assert_eq!(connected.status, 201, "{}", connected.text());
+    let source = connected.json()["connection"]["id"].clone();
+
+    let available = "/api/tricount/household-available";
+    let join = async |client: &Client, alias: &str| {
+        client
+            .post("/api/tricount/join-household")
+            .json(&json!({"sourceConnectionId": source, "selfAlias": alias}))
+            .send()
+            .await
+    };
+    // Sharing nothing with Alice, Bob is told nothing and joins nothing.
+    assert_eq!(bob.get(available).send().await.json(), json!([]));
+    assert_eq!(join(&bob, "Partner").await.status, 404);
+
+    let joint = NewAccount::new(alice_id, "Joint", AccountType::Checking);
+    let joint = accounts::insert(&app.state.db, &joint, epoch())
+        .await
+        .unwrap();
+    for member_id in [alice_id, bob_id] {
+        db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, \
+             updated_at) VALUES ($1, $2, 50, $3, $3)",
+        )
+        .bind(joint.id)
+        .bind(member_id)
+        .bind(epoch())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+
+    let offered = bob.get(available).send().await;
+    assert_eq!(
+        offered.json(),
+        json!([{
+            "sourceConnectionId": source, "title": "Shared Household", "currency": "EUR",
+            "participants": ["Partner"]
+        }])
+    );
+    assert_eq!(carol.get(available).send().await.json(), json!([]));
+    assert_eq!(join(&carol, "Partner").await.status, 404);
+    assert_eq!(join(&bob, "Alice").await.status, 400, "already somebody");
+    assert_eq!(join(&bob, "Nobody").await.status, 400);
+
+    let joined = join(&bob, " partner ").await;
+    assert_eq!(joined.status, 201, "{}", joined.text());
+    assert_eq!(joined.json()["connection"]["selfAlias"], "Partner");
+    // The sync ran: what Alice paid is in.
+    assert_ne!(joined.json()["coPayerImported"], 0, "{}", joined.text());
+    assert_eq!(join(&bob, "Partner").await.status, 409);
+    assert_eq!(bob.get(available).send().await.json(), json!([]));
+
+    let connections = bob.get("/api/tricount/connections").send().await;
+    let accounts = bob.get("/api/accounts").send().await;
+    let budget_id = &joined.json()["connection"]["budgetAccountId"];
+    let budget = accounts
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == *budget_id)
+        .cloned()
+        .expect("budget account");
+    assert_eq!(budget["excludeFromNetWorth"], true);
+    for answer in [&offered, &joined, &connections, &accounts, &connected] {
+        assert!(!answer.text().contains(PUBLIC_KEY), "{}", answer.text());
+    }
+    let stored: Vec<Option<String>> = db::query_scalar("SELECT external_account_id FROM account")
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap();
+    assert!(stored.iter().flatten().all(|id| !id.contains(PUBLIC_KEY)));
+}
