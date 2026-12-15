@@ -2347,7 +2347,8 @@ handlers.set(key('POST', '/budgets'), (config) => {
     categoryKind: cat?.kind ?? 'EXPENSE', categoryColor: cat?.color ?? null, categoryIcon: null,
     monthlyLimit: limit, spent: 0, remaining: limit, percent: 0, overBudget: false, rollup: false,
     cycleStart: mockBudgetSettings.currentCycleStart, cycleEnd: mockBudgetSettings.currentCycleEnd,
-    scope: body.scope ?? 'me',
+    scope: body.scope ?? 'me', kind: body.kind ?? 'FLEX', rolloverEnabled: body.rolloverEnabled ?? false,
+    rolloverAmount: 0, effectiveLimit: limit, cycleProgressPercent: mockBudgets[0].cycleProgressPercent,
   }
 })
 for (const b of mockBudgets) {
@@ -2355,8 +2356,13 @@ for (const b of mockBudgets) {
     const body = JSON.parse(config.data || '{}')
     const current = mockBudgetSummaries().find((budget) => budget.id === b.id)!
     const limit = body.monthlyLimit ?? current.monthlyLimit
-    return { ...current, monthlyLimit: limit, remaining: Math.round((limit - current.spent) * 100) / 100,
-      percent: limit > 0 ? Math.round((current.spent / limit) * 100) : 0, overBudget: current.spent > limit }
+    const rolloverEnabled = body.rolloverEnabled ?? current.rolloverEnabled
+    const rolloverAmount = rolloverEnabled ? current.rolloverAmount : 0
+    const effectiveLimit = limit + rolloverAmount
+    return { ...current, kind: body.kind ?? current.kind, rolloverEnabled, rolloverAmount, effectiveLimit,
+      monthlyLimit: limit, remaining: Math.round((effectiveLimit - current.spent) * 100) / 100,
+      percent: effectiveLimit > 0 ? Math.round((current.spent / effectiveLimit) * 100) : 0,
+      overBudget: current.spent > effectiveLimit }
   })
   handlers.set(key('DELETE', `/budgets/${b.id}`), () => ({}))
 }

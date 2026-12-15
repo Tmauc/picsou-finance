@@ -2,11 +2,14 @@ import { useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { CategorySelect } from '@/components/budget/CategorySelect'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { DotsThree, PencilSimple, Plus, Trash, Wallet } from '@phosphor-icons/react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,10 +41,25 @@ import {
 import { useBudgetLens } from '@/features/budget/lens'
 import { buildBackState } from '@/lib/back-navigation'
 import { formatApiError } from '@/lib/errors'
-import { cn, formatPercent, parseAmount } from '@/lib/utils'
+import { capitalizeFirst, cn, formatPercent, parseAmount } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
-import type { Budget } from '@/types/api'
+import type { Budget, EnvelopeKind } from '@/types/api'
 import { ColorDot } from './budget-utils'
+
+const KINDS: EnvelopeKind[] = ['FIXED', 'FLEX']
+
+/**
+ * ponytail: paid from 90% of the limit, since a charge rarely lands on it to the cent. Read the
+ * linked recurring payment instead if an envelope ever gets one.
+ */
+const PAID_FROM_PERCENT = 90
+
+const FIXED_BADGE = { overspent: 'destructive', paid: 'secondary', pending: 'outline' } as const
+
+function fixedStatus(budget: Budget): keyof typeof FIXED_BADGE {
+  if (budget.overBudget) return 'overspent'
+  return budget.percent >= PAID_FROM_PERCENT ? 'paid' : 'pending'
+}
 
 function EnvelopeForm({
   open,
@@ -63,6 +81,8 @@ function EnvelopeForm({
   // Lazy init keeps these correct on (re)open via the key-remount below.
   const [categoryId, setCategoryId] = useState<number | ''>(editing?.categoryId ?? '')
   const [limit, setLimit] = useState<string>(editing ? String(editing.monthlyLimit) : '')
+  const [kind, setKind] = useState<EnvelopeKind>(editing?.kind ?? 'FLEX')
+  const [rollover, setRollover] = useState(editing?.rolloverEnabled ?? false)
 
   // Only expense categories can hold an envelope, and (when creating) only those
   // not already budgeted.
@@ -78,7 +98,13 @@ function EnvelopeForm({
 
   function submit() {
     if (categoryId === '' || !limitValid) return
-    const payload = { categoryId: Number(categoryId), monthlyLimit: parsedLimit, scope }
+    const payload = {
+      categoryId: Number(categoryId),
+      monthlyLimit: parsedLimit,
+      scope,
+      kind,
+      rolloverEnabled: kind === 'FLEX' && rollover,
+    }
     const onDone = { onSuccess: () => onOpenChange(false) }
     if (editing) updateBudget.mutate({ id: editing.id, data: payload }, onDone)
     else createBudget.mutate(payload, onDone)
@@ -115,6 +141,30 @@ function EnvelopeForm({
               onChange={(e) => setLimit(e.target.value)}
             />
           </div>
+          <div className="space-y-2">
+            <p id="env-kind" className="text-sm font-medium">{t('budget.envelope.kind.label')}</p>
+            <Tabs value={kind} onValueChange={(value) => setKind(value as EnvelopeKind)}>
+              <TabsList aria-labelledby="env-kind">
+                {KINDS.map((value) => (
+                  <TabsTrigger key={value} value={value}>
+                    {t(`budget.envelope.kind.${value}`)}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            <p className="text-sm text-muted-foreground">{t(`budget.envelope.kindHint.${kind}`)}</p>
+          </div>
+          {kind === 'FLEX' && (
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="env-rollover">{t('budget.envelope.rollover.label')}</Label>
+              <Switch
+                id="env-rollover"
+                className="shrink-0"
+                checked={rollover}
+                onCheckedChange={setRollover}
+              />
+            </div>
+          )}
           {mutationError && (
             <p role="alert" className="text-sm text-destructive">
               {formatApiError(mutationError, t, 'common.error')}
@@ -134,6 +184,50 @@ function EnvelopeForm({
   )
 }
 
+function todayLabel(budget: Budget, t: TFunction): string {
+  return t('budget.envelope.today', {
+    percent: formatPercent(budget.cycleProgressPercent, { fractionDigits: 0 }),
+  })
+}
+
+/** The spending bar, with a mark where the cycle stands today. */
+function PacingBar({ budget, percent }: { budget: Budget; percent: string }) {
+  const { t } = useTranslation()
+  const pct = Math.min(budget.percent, 100)
+  const barTone = budget.overBudget
+    ? 'bg-destructive'
+    : budget.percent >= 80
+      ? 'bg-foreground/75'
+      : 'bg-primary'
+  const today = todayLabel(budget, t)
+
+  return (
+    <div className="relative">
+      <div
+        className="h-2 w-full overflow-hidden rounded-full bg-muted"
+        role="progressbar"
+        aria-label={budget.categoryName}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+        aria-valuetext={`${percent}, ${today}`}
+      >
+        <div
+          className={`h-full rounded-full transition-[width] ${barTone}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <span
+        data-testid="today-marker"
+        title={today}
+        aria-hidden="true"
+        className="absolute -top-1 z-10 h-4 w-0.5 -translate-x-1/2 rounded-full bg-foreground ring-2 ring-card"
+        style={{ left: `${budget.cycleProgressPercent}%` }}
+      />
+    </div>
+  )
+}
+
 function EnvelopeRow({
   budget,
   onEdit,
@@ -146,13 +240,8 @@ function EnvelopeRow({
   const { t } = useTranslation()
   const location = useLocation()
   const money = useMoney()
-  const pct = Math.min(budget.percent, 100)
   const percent = formatPercent(budget.percent, { fractionDigits: 0 })
-  const barTone = budget.overBudget
-    ? 'bg-destructive'
-    : budget.percent >= 80
-      ? 'bg-foreground/75'
-      : 'bg-primary'
+  const status = budget.kind === 'FIXED' ? fixedStatus(budget) : null
 
   return (
     <Card className="relative py-3.5 transition-colors hover:border-foreground/20 hover:bg-muted/20">
@@ -199,27 +288,14 @@ function EnvelopeRow({
           </div>
         </div>
 
-        <div
-          className="h-2 w-full overflow-hidden rounded-full bg-muted"
-          role="progressbar"
-          aria-label={budget.categoryName}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct}
-          aria-valuetext={percent}
-        >
-          <div
-            className={`h-full rounded-full transition-[width] ${barTone}`}
-            style={{ width: `${pct}%` }}
-          />
-        </div>
+        {!status && <PacingBar budget={budget} percent={percent} />}
 
         {/* Side by side only when the card is wide enough for the longest pair ("1 100,00 € /
             1 100,00 €" and an overspend line, about 23rem). Below that every card stacks the two
             lines, so cards in one grid row share the same layout instead of wrapping one by one. */}
         <div className="flex flex-col items-start gap-1 text-sm @[23rem]:flex-row @[23rem]:items-center @[23rem]:justify-between @[23rem]:gap-3">
           <span className="text-muted-foreground tabular-nums">
-            <CurrencyDisplay value={budget.spent} className="text-foreground" /> / <CurrencyDisplay value={budget.monthlyLimit} className="text-foreground" />
+            <CurrencyDisplay value={budget.spent} className="text-foreground" /> / <CurrencyDisplay value={budget.effectiveLimit} className="text-foreground" />
           </span>
           <span
             className={cn(
@@ -233,10 +309,22 @@ function EnvelopeRow({
             })}
           </span>
         </div>
-        {budget.rollup && (
-          <Badge variant="secondary" className="text-xs font-normal">
-            {t('budget.envelope.includesSubcategories')}
-          </Badge>
+        {(budget.rolloverAmount > 0 || budget.rollup || status) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {budget.rolloverAmount > 0 && (
+              <Badge variant="secondary" className="font-normal tabular-nums">
+                {t('budget.envelope.rollover.carried', { amount: money.amount(budget.rolloverAmount) })}
+              </Badge>
+            )}
+            {budget.rollup && (
+              <Badge variant="secondary" className="text-xs font-normal">
+                {t('budget.envelope.includesSubcategories')}
+              </Badge>
+            )}
+            {status && (
+              <Badge variant={FIXED_BADGE[status]}>{t(`budget.envelope.status.${status}`)}</Badge>
+            )}
+          </div>
         )}
       </CardContent>
     </Card>
@@ -277,6 +365,11 @@ export function EnvelopesTab() {
     }
   }
 
+  const groups = KINDS.map((kind) => ({
+    kind,
+    envelopes: (budgets ?? []).filter((b) => b.kind === kind),
+  })).filter((group) => group.envelopes.length > 0)
+
   return (
     <div className="@container space-y-4">
       <div className="flex items-center justify-between gap-3">
@@ -309,21 +402,34 @@ export function EnvelopesTab() {
         </Card>
       )}
 
-      {budgets && budgets.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
-          {budgets.map((b) => (
-            <EnvelopeRow
-              key={b.id}
-              budget={b}
-              onEdit={() => openEdit(b)}
-              onDelete={() => {
-                setDeleteError(null)
-                setDeleting(b)
-              }}
-            />
-          ))}
-        </div>
-      )}
+      {groups.map(({ kind, envelopes }) => (
+        <section key={kind} className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-muted-foreground">
+            {groups.length > 1 && (
+              <h3 className="text-sm font-medium">{t(`budget.envelope.group.${kind}`)}</h3>
+            )}
+            {kind === 'FLEX' && (
+              <p className="flex items-center gap-2 text-xs">
+                <span aria-hidden="true" className="h-3 w-0.5 rounded-full bg-foreground" />
+                {capitalizeFirst(todayLabel(envelopes[0], t))}
+              </p>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
+            {envelopes.map((b) => (
+              <EnvelopeRow
+                key={b.id}
+                budget={b}
+                onEdit={() => openEdit(b)}
+                onDelete={() => {
+                  setDeleteError(null)
+                  setDeleting(b)
+                }}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
 
       <EnvelopeForm
         key={formKey}

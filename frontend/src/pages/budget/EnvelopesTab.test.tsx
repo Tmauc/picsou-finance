@@ -7,7 +7,7 @@ import type { Budget } from '@/types/api'
 
 const deleteMutateAsync = vi.fn()
 const createMutate = vi.fn()
-const budgetsData: Budget[] = [
+let budgetsData: Budget[] = [
   {
     id: 1,
     categoryId: 10,
@@ -24,6 +24,11 @@ const budgetsData: Budget[] = [
     scope: 'me',
     cycleStart: '2026-11-01',
     cycleEnd: '2026-11-30',
+    kind: 'FLEX',
+    rolloverEnabled: false,
+    rolloverAmount: 0,
+    effectiveLimit: 100,
+    cycleProgressPercent: 40,
   },
 ]
 
@@ -92,11 +97,44 @@ describe('EnvelopesTab', () => {
     expect(screen.getByText(/budget\.scope\.joint/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'pick Courses' }))
     fireEvent.change(screen.getByLabelText('budget.envelope.monthlyLimit'), { target: { value: '300' } })
+    fireEvent.click(screen.getByRole('switch', { name: 'budget.envelope.rollover.label' }))
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
     expect(createMutate).toHaveBeenCalledWith(
-      { categoryId: 11, monthlyLimit: 300, scope: 'joint' },
+      { categoryId: 11, monthlyLimit: 300, scope: 'joint', kind: 'FLEX', rolloverEnabled: true },
       expect.anything(),
     )
+  })
+
+  it('follows a fixed charge by status and a flexible one against the day of the cycle', () => {
+    const [flex] = budgetsData
+    const fixed = { ...flex, kind: 'FIXED' as const, overBudget: false }
+    budgetsData = [
+      { ...flex, rolloverEnabled: true, rolloverAmount: 35.5, effectiveLimit: 135.5 },
+      { ...fixed, id: 2, categoryName: 'Loyer', percent: 98 },
+      { ...fixed, id: 3, categoryName: 'Assurance', percent: 0 },
+      { ...fixed, id: 4, categoryName: 'Eau', percent: 130, overBudget: true },
+    ]
+    renderTab()
+    budgetsData = [flex]
+
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'budget.envelope.group.FIXED',
+      'budget.envelope.group.FLEX',
+    ])
+    for (const status of ['paid', 'pending', 'overspent']) {
+      expect(screen.getByText(`budget.envelope.status.${status}`)).toBeInTheDocument()
+    }
+    // One bar only: a fixed charge has none.
+    expect(screen.getByRole('progressbar', { name: 'Abonnements' })).toBeInTheDocument()
+    expect(screen.getAllByRole('progressbar')).toHaveLength(1)
+    expect(screen.getByTestId('today-marker')).toHaveStyle({ left: '40%' })
+    expect(screen.getByText('budget.envelope.rollover.carried')).toBeInTheDocument()
+    expect(screen.getByText('135.5 EUR')).toBeInTheDocument()
+  })
+
+  it('shows no group heading while every envelope is of one kind', () => {
+    renderTab()
+    expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument()
   })
 
   it('links each envelope card to category spending and exposes Edit / Delete in its actions menu', async () => {

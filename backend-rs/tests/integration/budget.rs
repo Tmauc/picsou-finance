@@ -3758,6 +3758,113 @@ async fn each_scope_has_its_own_envelopes() {
 }
 
 #[tokio::test]
+async fn an_envelope_carries_what_the_cycle_before_left_in_its_own_scope() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    share_with(&c, &joint, bob_id).await;
+    let food = c.category("Meals", "EXPENSE", None).await;
+    let snacks = c.category("Snacks", "EXPENSE", Some(food)).await;
+    let rent = c.category("Rent", "EXPENSE", None).await;
+    // The clock is in January 2026: the cycle before is December.
+    c.tx(&joint, "2025-12-10", "-60.25", "Market", Some(food))
+        .await;
+    c.tx(&joint, "2025-12-11", "-40", "Chips", Some(snacks))
+        .await;
+    c.tx(&joint, "2025-11-30", "-999", "Too old", Some(food))
+        .await;
+    c.tx(&joint, "2026-01-05", "-250", "Market", Some(food))
+        .await;
+    c.tx(&joint, "2025-12-02", "-900", "Landlord", Some(rent))
+        .await;
+
+    let create = async |body: Value| {
+        let r = c.client.post("/api/budgets").json(&body).send().await;
+        assert_eq!(r.status, 201, "{}", r.text());
+        r.json()
+    };
+    let plain = create(json!({"categoryId": food, "monthlyLimit": 200})).await;
+    assert_eq!(plain["kind"], "FLEX");
+    assert_eq!(plain["rolloverEnabled"], false);
+    assert_eq!(amount(&plain["effectiveLimit"]), d("200"));
+    let young = create(json!({
+        "categoryId": food, "monthlyLimit": 200, "scope": "joint", "rolloverEnabled": true
+    }))
+    .await;
+    // It did not exist in December: it has nothing to carry.
+    assert_eq!(amount(&young["rolloverAmount"]), d("0"));
+    create(json!({
+        "categoryId": rent, "monthlyLimit": 800, "kind": "FIXED", "rolloverEnabled": true
+    }))
+    .await;
+    let refused = c
+        .client
+        .post("/api/budgets")
+        .json(&json!({"categoryId": rent, "monthlyLimit": 1, "kind": "ODD", "scope": "joint"}))
+        .send()
+        .await;
+    assert_eq!(refused.status, 400);
+    picsou::db::query("UPDATE budget SET created_at = $1")
+        .bind(chrono::DateTime::from_timestamp(1_764_547_200, 0).unwrap()) // 2025-12-01
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+
+    // 200 - 100.25 left by the whole subtree, at 100% of the joint account.
+    let pot = &c.get("/api/budgets?scope=joint").await[0];
+    assert_eq!(amount(&pot["rolloverAmount"]), d("99.75"));
+    assert_eq!(amount(&pot["monthlyLimit"]), d("200"));
+    assert_eq!(amount(&pot["effectiveLimit"]), d("299.75"));
+    assert_eq!(amount(&pot["remaining"]), d("49.75"));
+    assert_eq!(amount(&pot["percent"]), d("83.40"));
+    assert_eq!(pot["overBudget"], false);
+
+    let mine = c.get("/api/budgets").await;
+    let own = |category: i64| {
+        mine.as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["categoryId"] == category)
+            .unwrap()
+            .clone()
+    };
+    // Without the rollover nothing is carried, and the cap stays the limit.
+    assert_eq!(amount(&own(food)["rolloverAmount"]), d("0"));
+    assert_eq!(amount(&own(food)["effectiveLimit"]), d("200"));
+    assert_eq!(own(rent)["kind"], "FIXED");
+    assert_eq!(amount(&own(rent)["rolloverAmount"]), d("350"));
+
+    // An edit that names neither keeps both, and answers as the list does.
+    let id = pot["id"].as_i64().unwrap();
+    let put = async |body: Value| {
+        let r = c
+            .client
+            .put(&format!("/api/budgets/{id}"))
+            .json(&body)
+            .send()
+            .await;
+        assert_eq!(r.status, 200, "{}", r.text());
+        r.json()
+    };
+    let edited = put(json!({"categoryId": food, "monthlyLimit": 100})).await;
+    assert_eq!(edited["rolloverEnabled"], true);
+    // December went over this limit: an overspend is not carried.
+    assert_eq!(amount(&edited["rolloverAmount"]), d("0"));
+    assert_eq!(edited["overBudget"], true);
+    let edited = put(json!({
+        "categoryId": food, "monthlyLimit": 100, "kind": "FIXED", "rolloverEnabled": false
+    }))
+    .await;
+    assert_eq!(edited["kind"], "FIXED");
+    assert_eq!(edited["rolloverEnabled"], false);
+
+    let elapsed = c.app.state.clock.today();
+    let expected =
+        (d(&chrono::Datelike::day(&elapsed).to_string()) * d("100") / d("31")).round_dp(2);
+    assert_eq!(amount(&own(food)["cycleProgressPercent"]), expected);
+}
+
+#[tokio::test]
 async fn a_closed_account_keeps_its_spending_and_leaves_what_is_left_to_live_on() {
     let c = ctx().await;
     let (_, bob_id) = c.app.create_member("bob", "password-1234").await;

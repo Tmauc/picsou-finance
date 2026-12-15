@@ -1273,7 +1273,30 @@
       "deleteTitle": "Supprimer l'enveloppe",
       "remaining": "Il reste {{amount}} ({{percent}})",
       "overspent": "Dépassement de {{amount}} ({{percent}})",
-      "deleteDescription": "Supprimer l'enveloppe « {{name}} » ? Les transactions sont conservées."
+      "deleteDescription": "Supprimer l'enveloppe « {{name}} » ? Les transactions sont conservées.",
+      "kind": {
+        "label": "Type",
+        "FIXED": "Fixe",
+        "FLEX": "Variable (Flex)"
+      },
+      "group": {
+        "FIXED": "Charges fixes",
+        "FLEX": "Dépenses variables"
+      },
+      "kindHint": {
+        "FIXED": "Loyer, assurances, abonnements : payé ou non sur le cycle.",
+        "FLEX": "Courses, loisirs : la dépense est comparée à l'avancement du cycle."
+      },
+      "rollover": {
+        "label": "Reporter le reste au mois suivant (Rollover)",
+        "carried": "+{{amount}} reportés"
+      },
+      "status": {
+        "paid": "Payé",
+        "pending": "En attente",
+        "overspent": "Dépassé"
+      },
+      "today": "aujourd'hui à {{percent}} du cycle"
     },
     "recurring": {
       "detect": "Détecter",

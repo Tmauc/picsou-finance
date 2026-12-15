@@ -167,7 +167,7 @@ export function OverviewTab() {
   const refetchAll = () => coreQueries.forEach((q) => void q.refetch())
 
   const totalSpent = (budgets ?? []).reduce((s, b) => s + b.spent, 0)
-  const totalLimit = (budgets ?? []).reduce((s, b) => s + b.monthlyLimit, 0)
+  const totalLimit = (budgets ?? []).reduce((s, b) => s + b.effectiveLimit, 0)
   const overCount = (budgets ?? []).filter((b) => b.overBudget).length
   const upcomingTotal = (upcoming ?? []).reduce((s, o) => s + o.expectedAmount, 0)
   const topEnvelopes = [...(budgets ?? [])].sort((a, b) => b.percent - a.percent).slice(0, 4)

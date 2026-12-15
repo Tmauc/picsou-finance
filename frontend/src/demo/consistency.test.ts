@@ -361,7 +361,7 @@ describe('demo categorization updates every budget view', () => {
       const rows = cycleExpenses.filter(tx => tx.categoryId === budget.categoryId ||
         (budget.categoryId === 3 && (tx.categoryId === 10 || tx.categoryId === 11)))
       expect(budget.spent).toBe(sum(rows.map(tx => -tx.amount)))
-      expect(budget.remaining).toBe(sum([budget.monthlyLimit, -budget.spent]))
+      expect(budget.remaining).toBe(sum([budget.effectiveLimit, -budget.spent]))
     }
   }, 15_000)
 

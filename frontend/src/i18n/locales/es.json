@@ -4194,7 +4194,30 @@
       "deleteTitle": "Delete envelope",
       "remaining": "{{amount}} restantes · {{percent}}",
       "overspent": "{{amount}} de exceso · {{percent}}",
-      "deleteDescription": "¿Eliminar el presupuesto «{{name}}»? Las transacciones se conservan."
+      "deleteDescription": "¿Eliminar el presupuesto «{{name}}»? Las transacciones se conservan.",
+      "kind": {
+        "label": "Tipo",
+        "FIXED": "Fijo",
+        "FLEX": "Variable (Flex)"
+      },
+      "group": {
+        "FIXED": "Gastos fijos",
+        "FLEX": "Gastos variables"
+      },
+      "kindHint": {
+        "FIXED": "Alquiler, seguros, suscripciones: pagado o no en el ciclo.",
+        "FLEX": "Compras, ocio: el gasto se compara con el avance del ciclo."
+      },
+      "rollover": {
+        "label": "Trasladar lo que queda al mes siguiente (Rollover)",
+        "carried": "+{{amount}} trasladados"
+      },
+      "status": {
+        "paid": "Pagado",
+        "pending": "Pendiente",
+        "overspent": "Superado"
+      },
+      "today": "hoy al {{percent}} del ciclo"
     },
     "recurring": {
       "detect": "Detect",

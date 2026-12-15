@@ -141,6 +141,20 @@ envelopes tabs:
   always the member's own.
 - Other writes answer with the member's own view, whatever the scope on screen.
 
+### Fixed and flexible envelopes, rollover (`budget/envelopes.rs`)
+
+- `budget.kind` (`V9179`) is `FLEX` by default. A `FLEX` envelope shows its bar with a mark at
+  `cycleProgressPercent`, the share of the cycle gone by, today included. A `FIXED` one, a rent or an
+  insurance, shows a status and no bar: overspent above its limit, paid from 90% of it, else pending.
+  The page groups the two kinds once both exist.
+- `rollover_enabled` carries the leftover of the cycle just before, in the envelope's own scope:
+  `rolloverAmount = max(0, monthlyLimit - spent)`. It is computed on read from today's limit and does
+  not build up over several cycles. An envelope created after that cycle carries nothing.
+- `remaining`, `percent` and `overBudget` read `effectiveLimit`, the limit and the rollover together.
+- `kind` and `rolloverEnabled` are optional in the request: absent, a new envelope takes the defaults
+  and an edited one keeps its own, which is how the MCP tools leave them alone. The form hides the
+  rollover of a fixed envelope and turns it off.
+
 ### Overview insights (`budget/insights.rs`)
 
 `GET /api/budget/insights` takes the period and scope of the other views.

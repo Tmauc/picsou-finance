@@ -19,6 +19,7 @@ import type {
   ChildSpend,
   CoupleBalance,
   CoupleWindow,
+  EnvelopeKind,
   FlowLink,
   FlowNode,
   RecurringActivity,
@@ -127,10 +128,19 @@ const inboxSeed: UncategorizedTransaction[] = [
 
 // `rollup` marks an envelope set on a *parent* category: its `spent` then covers the whole
 // subtree (here Loyer + Énergie under Logement). Leaf envelopes pass false.
-function envelope(id: number, cat: Category, limit: number, spent: number, rollup = false): Budget {
-  const remaining = Math.round((limit - spent) * 100) / 100
-  const percent = limit > 0 ? Math.round((spent / limit) * 100) : 0
+function envelope(
+  id: number, cat: Category, limit: number, spent: number, rollup = false,
+  kind: EnvelopeKind = 'FLEX', rolloverAmount = 0,
+): Budget {
+  const effectiveLimit = limit + rolloverAmount
+  const remaining = Math.round((effectiveLimit - spent) * 100) / 100
+  const percent = effectiveLimit > 0 ? Math.round((spent / effectiveLimit) * 100) : 0
   return {
+    kind,
+    rolloverEnabled: rolloverAmount > 0,
+    rolloverAmount,
+    effectiveLimit,
+    cycleProgressPercent: Math.round((NOW.getDate() / CYCLE_END.getDate()) * 10000) / 100,
     id,
     categoryId: cat.id,
     categoryName: cat.name,
@@ -141,7 +151,7 @@ function envelope(id: number, cat: Category, limit: number, spent: number, rollu
     spent,
     remaining,
     percent,
-    overBudget: spent > limit,
+    overBudget: spent > effectiveLimit,
     rollup,
     scope: 'me',
     cycleStart: isoDate(CYCLE_START),
@@ -150,11 +160,11 @@ function envelope(id: number, cat: Category, limit: number, spent: number, rollu
 }
 
 export const mockBudgets: Budget[] = [
-  envelope(1, mockCategories[1], 500, 412.3), // Courses
-  envelope(2, mockCategories[2], 1100, 1100, true), // Logement (parent — rolls up Loyer + Énergie, at limit)
+  envelope(1, mockCategories[1], 500, 412.3, false, 'FLEX', 35.5), // Courses (35.50 left last cycle)
+  envelope(2, mockCategories[2], 1100, 1100, true, 'FIXED'), // Logement (parent — rolls up Loyer + Énergie, at limit)
   envelope(3, mockCategories[3], 200, 168.5), // Transport
   envelope(4, mockCategories[4], 150, 187.9), // Loisirs (over)
-  envelope(5, mockCategories[5], 90, 53.97), // Abonnements
+  envelope(5, mockCategories[5], 90, 53.97, false, 'FIXED'), // Abonnements
   envelope(6, mockCategories[6], 250, 134.2), // Restaurants
 ]
 
@@ -648,7 +658,7 @@ export function mockBudgetSummaries(): Budget[] {
     const cat = mockCategories.find((category) => category.id === budget.categoryId)!
     const expenses = mockCategoryDetail(cat.id, 'CYCLE').transactions.filter((tx) => tx.amount < 0 && !isTransfer(tx))
     const spent = r2(expenses.reduce((sum, tx) => sum - tx.amount, 0))
-    return envelope(budget.id, cat, budget.monthlyLimit, spent, budget.rollup)
+    return envelope(budget.id, cat, budget.monthlyLimit, spent, budget.rollup, budget.kind, budget.rolloverAmount)
   })
 }
 

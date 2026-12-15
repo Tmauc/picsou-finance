@@ -107,6 +107,9 @@ Note: [docs/features/budget.md](docs/features/budget.md).
 - **One toolbar** for the tabs, the scope and the period (`BudgetToolbar.tsx`, `BudgetLayout.tsx`), on one
   row on a desktop and without sideways scrolling on a phone.
 - **Envelopes per scope** (`V9177`, `budget.scope`): me, joint and household each have their own.
+- **Fixed and flexible envelopes** (`V9179`, `budget.kind`): fixed charges are followed by status, the
+  flexible ones by a bar with a mark for today. `budget.rollover_enabled` carries the leftover of the
+  cycle before into the limit, per envelope and per scope.
 - **All-time and custom periods**, kept while browsing and in a category's detail.
 - **Personal share per transaction** (`V9172`), set from its detail, with a badge in the list.
 - **Search in the category pickers** (`CategorySelect.tsx`): several letters or words, accents

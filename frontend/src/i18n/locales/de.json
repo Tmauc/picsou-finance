@@ -4194,7 +4194,30 @@
       "deleteTitle": "Delete envelope",
       "remaining": "{{amount}} übrig · {{percent}}",
       "overspent": "{{amount}} überzogen · {{percent}}",
-      "deleteDescription": "Budget „{{name}}“ löschen? Die Transaktionen bleiben erhalten."
+      "deleteDescription": "Budget „{{name}}“ löschen? Die Transaktionen bleiben erhalten.",
+      "kind": {
+        "label": "Art",
+        "FIXED": "Fix",
+        "FLEX": "Variabel (Flex)"
+      },
+      "group": {
+        "FIXED": "Fixkosten",
+        "FLEX": "Variable Ausgaben"
+      },
+      "kindHint": {
+        "FIXED": "Miete, Versicherungen, Abos: im Zyklus bezahlt oder nicht.",
+        "FLEX": "Einkäufe, Freizeit: Die Ausgaben werden mit dem Fortschritt des Zyklus verglichen."
+      },
+      "rollover": {
+        "label": "Rest in den nächsten Monat übertragen (Rollover)",
+        "carried": "+{{amount}} übertragen"
+      },
+      "status": {
+        "paid": "Bezahlt",
+        "pending": "Ausstehend",
+        "overspent": "Überschritten"
+      },
+      "today": "heute bei {{percent}} des Zyklus"
     },
     "recurring": {
       "detect": "Detect",

@@ -1273,7 +1273,30 @@
       "deleteTitle": "Delete envelope",
       "remaining": "{{amount}} left · {{percent}}",
       "overspent": "{{amount}} over · {{percent}}",
-      "deleteDescription": "Delete the \"{{name}}\" envelope? Transactions are kept."
+      "deleteDescription": "Delete the \"{{name}}\" envelope? Transactions are kept.",
+      "kind": {
+        "label": "Type",
+        "FIXED": "Fixed",
+        "FLEX": "Flexible (Flex)"
+      },
+      "group": {
+        "FIXED": "Fixed charges",
+        "FLEX": "Flexible spending"
+      },
+      "kindHint": {
+        "FIXED": "Rent, insurance, subscriptions: paid or not over the cycle.",
+        "FLEX": "Groceries, leisure: the spending is compared with how far the cycle has gone."
+      },
+      "rollover": {
+        "label": "Carry the leftover into the next month (Rollover)",
+        "carried": "+{{amount}} carried over"
+      },
+      "status": {
+        "paid": "Paid",
+        "pending": "Pending",
+        "overspent": "Overspent"
+      },
+      "today": "today at {{percent}} of the cycle"
     },
     "recurring": {
       "detect": "Detect",

@@ -2098,7 +2098,18 @@ export interface Budget {
   cycleStart: string
   cycleEnd: string
   scope: BudgetScope
+  kind: EnvelopeKind
+  rolloverEnabled: boolean
+  /** What the cycle before left unspent, never negative; 0 without the rollover. */
+  rolloverAmount: number
+  /** The limit and the rollover together, which `remaining`, `percent` and `overBudget` read. */
+  effectiveLimit: number
+  /** The part of the cycle gone by, today included. */
+  cycleProgressPercent: number
 }
+
+/** FIXED is a charge that is paid or not; FLEX a spending that goes on all cycle. */
+export type EnvelopeKind = 'FIXED' | 'FLEX'
 
 export type BudgetScope = 'me' | 'joint' | 'household'
 
@@ -2107,6 +2118,8 @@ export interface BudgetRequest {
   monthlyLimit: number
   /** Read on creation only: an envelope keeps its scope. */
   scope: BudgetScope
+  kind: EnvelopeKind
+  rolloverEnabled: boolean
 }
 
 /** How an AI category suggestion is applied. Mirrors the backend AiCategorizationMode enum. */

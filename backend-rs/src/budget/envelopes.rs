@@ -1,12 +1,13 @@
 //! BudgetController and BudgetService: one monthly cap per category, scored against the active
 //! payday cycle. Spent is derived on read (outflows are negative, so spent = -sum), and a parent
-//! envelope covers its whole subtree. Each scope has its own envelopes.
+//! envelope covers its whole subtree. Each scope has its own envelopes. An envelope can carry what the
+//! cycle before left unspent.
 
 use std::collections::HashMap;
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -32,18 +33,64 @@ pub fn register(routes: &mut Routes) {
         .delete("/api/budgets/{id}", delete);
 }
 
+/// How an envelope is followed: a charge that is paid or not, or a spending that goes on all cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum EnvelopeKind {
+    Fixed,
+    #[default]
+    Flex,
+}
+
+impl EnvelopeKind {
+    /// The name in the `budget.kind` column.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixed => "FIXED",
+            Self::Flex => "FLEX",
+        }
+    }
+}
+
+const COLUMNS: &str = "id, category_id, monthly_limit, scope, kind, rollover_enabled, created_at";
+
 #[derive(Debug, Clone, DbFromRow)]
 struct BudgetRow {
     id: i64,
     category_id: i64,
     monthly_limit: Decimal,
     scope: String,
+    kind: String,
+    rollover_enabled: bool,
+    created_at: DateTime<Utc>,
 }
 
 impl BudgetRow {
     fn scope(&self) -> Scope {
         self.scope.parse().unwrap_or_default()
     }
+
+    fn kind(&self) -> EnvelopeKind {
+        if self.kind == EnvelopeKind::Fixed.as_str() {
+            EnvelopeKind::Fixed
+        } else {
+            EnvelopeKind::Flex
+        }
+    }
+
+    /// Whether the envelope carries what `previous` left: one made since then had no limit to leave
+    /// anything of.
+    fn carries(&self, previous: CycleRange) -> bool {
+        self.rollover_enabled && self.created_at.date_naive() <= previous.end
+    }
+}
+
+/// The signed sums of an envelope's rows, over the cycle under way and, when it carries its
+/// leftover, over the one before.
+#[derive(Clone, Copy)]
+struct Signed {
+    current: Decimal,
+    previous: Option<Decimal>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -67,6 +114,17 @@ pub struct BudgetResponse {
     pub over_budget: bool,
     pub rollup: bool,
     pub scope: Scope,
+    pub kind: EnvelopeKind,
+    pub rollover_enabled: bool,
+    /// What the cycle before left unspent, never negative; zero without the rollover.
+    #[serde(with = "jdec")]
+    pub rollover_amount: Decimal,
+    /// The limit and the rollover together, which `remaining`, `percent` and `over_budget` read.
+    #[serde(with = "jdec")]
+    pub effective_limit: Decimal,
+    /// The part of the cycle gone by, today included.
+    #[serde(with = "jdec")]
+    pub cycle_progress_percent: Decimal,
     pub cycle_start: NaiveDate,
     pub cycle_end: NaiveDate,
 }
@@ -79,6 +137,9 @@ pub struct BudgetRequest {
     /// The scope a new envelope belongs to, the member's own by default. An edit keeps its own.
     #[serde(default)]
     scope: Scope,
+    /// Absent, a new envelope is FLEX without rollover and an edited one keeps what it has.
+    kind: Option<EnvelopeKind>,
+    rollover_enabled: Option<bool>,
 }
 
 impl Validate for BudgetRequest {
@@ -95,23 +156,44 @@ async fn current_cycle(state: &AppState, member_id: i64) -> AppResult<CycleRange
     Ok(cycle::cycle_for(state.clock.today(), day))
 }
 
+fn previous_cycle(cycle: CycleRange) -> CycleRange {
+    let end = cycle.start.pred_opt().unwrap_or(cycle.start);
+    cycle::cycle_for(end, chrono::Datelike::day(&cycle.start))
+}
+
+fn cycle_progress(cycle: CycleRange, today: NaiveDate) -> Decimal {
+    let days = |to: NaiveDate| Decimal::from((to - cycle.start).num_days() + 1);
+    divide(
+        days(today) * Decimal::ONE_HUNDRED,
+        days(cycle.end),
+        2,
+        HALF_UP,
+    )
+}
+
 fn build_response(
-    id: i64,
+    row: &BudgetRow,
     category: &Category,
-    limit: Decimal,
     rollup: bool,
-    signed: Decimal,
-    scope: Scope,
+    signed: Signed,
     cycle: CycleRange,
+    today: NaiveDate,
 ) -> BudgetResponse {
-    let spent = jdec::negate(signed);
-    let percent = if limit > Decimal::ZERO {
-        jdec::multiply(divide(spent, limit, 4, HALF_UP), Decimal::ONE_HUNDRED)
+    let limit = row.monthly_limit;
+    let spent = jdec::negate(signed.current);
+    let rollover = signed.previous.map(|previous| {
+        // Refunds above the spending are income, not a larger leftover.
+        let spent = jdec::negate(previous).max(Decimal::ZERO);
+        (limit - spent).max(Decimal::ZERO)
+    });
+    let effective = rollover.map_or(limit, |rollover| limit + rollover);
+    let percent = if effective > Decimal::ZERO {
+        jdec::multiply(divide(spent, effective, 4, HALF_UP), Decimal::ONE_HUNDRED)
     } else {
         Decimal::ZERO
     };
     BudgetResponse {
-        id,
+        id: row.id,
         category_id: category.id,
         category_name: category.name.clone(),
         category_kind: category.kind,
@@ -119,11 +201,16 @@ fn build_response(
         category_icon: category.icon.clone(),
         monthly_limit: limit,
         spent,
-        remaining: limit - spent,
+        remaining: effective - spent,
         percent,
-        over_budget: spent > limit,
+        over_budget: spent > effective,
         rollup,
-        scope,
+        scope: row.scope(),
+        kind: row.kind(),
+        rollover_enabled: row.rollover_enabled,
+        rollover_amount: rollover.unwrap_or_default(),
+        effective_limit: effective,
+        cycle_progress_percent: cycle_progress(cycle, today),
         cycle_start: cycle.start,
         cycle_end: cycle.end,
     }
@@ -131,32 +218,41 @@ fn build_response(
 
 async fn response(
     state: &AppState,
-    id: i64,
+    row: &BudgetRow,
     category: &Category,
-    limit: Decimal,
     member_id: i64,
-    scope: Scope,
 ) -> AppResult<BudgetResponse> {
     let cycle = current_cycle(state, member_id).await?;
     let children = repo::children(&state.db, member_id, category.id).await?;
     let rollup = !children.is_empty();
     let mut ids = vec![category.id];
     ids.extend(children.iter().map(|c| c.id));
-    let sums = repo::sums_by_categories_between(
-        state,
-        member_id,
-        Lens {
-            scope,
-            ..Lens::default()
+    let lens = Lens {
+        scope: row.scope(),
+        ..Lens::default()
+    };
+    let signed = async |range: CycleRange| {
+        let sums =
+            repo::sums_by_categories_between(state, member_id, lens, &ids, range.start, range.end)
+                .await?;
+        AppResult::Ok(sums.values().copied().sum::<Decimal>())
+    };
+    let previous = previous_cycle(cycle);
+    let signed = Signed {
+        current: signed(cycle).await?,
+        previous: if row.carries(previous) {
+            Some(signed(previous).await?)
+        } else {
+            None
         },
-        &ids,
-        cycle.start,
-        cycle.end,
-    )
-    .await?;
-    let signed = sums.values().copied().sum();
+    };
     Ok(build_response(
-        id, category, limit, rollup, signed, scope, cycle,
+        row,
+        category,
+        rollup,
+        signed,
+        cycle,
+        state.clock.today(),
     ))
 }
 
@@ -167,10 +263,9 @@ pub async fn find_all(
 ) -> AppResult<axum::Json<Vec<BudgetResponse>>> {
     let cycle = current_cycle(&state, auth.member_id).await?;
     let lens = params.lens()?;
-    let rows: Vec<BudgetRow> = crate::db::query_as::<BudgetRow>(
-        "SELECT id, category_id, monthly_limit, scope FROM budget \
-         WHERE member_id = $1 AND scope = $2 ORDER BY id",
-    )
+    let rows: Vec<BudgetRow> = crate::db::query_as::<BudgetRow>(&format!(
+        "SELECT {COLUMNS} FROM budget WHERE member_id = $1 AND scope = $2 ORDER BY id"
+    ))
     .bind(auth.member_id)
     .bind(lens.scope.as_str())
     .fetch_all(&state.db)
@@ -198,17 +293,26 @@ pub async fn find_all(
     for children in children_by_parent.values() {
         all_ids.extend(children.iter().copied());
     }
-    let sums = repo::sums_by_categories_between(
-        &state,
-        auth.member_id,
-        lens,
-        &all_ids,
-        cycle.start,
-        cycle.end,
-    )
-    .await?;
+    let sums = async |range: CycleRange| {
+        repo::sums_by_categories_between(
+            &state,
+            auth.member_id,
+            lens,
+            &all_ids,
+            range.start,
+            range.end,
+        )
+        .await
+    };
+    let current = sums(cycle).await?;
+    let previous_cycle = previous_cycle(cycle);
+    let previous = if rows.iter().any(|row| row.carries(previous_cycle)) {
+        sums(previous_cycle).await?
+    } else {
+        HashMap::new()
+    };
     let mut out = Vec::with_capacity(rows.len());
-    for row in rows {
+    for mut row in rows {
         let category = categories
             .get(&row.category_id)
             .ok_or_else(category_not_found)?;
@@ -217,20 +321,24 @@ pub async fn find_all(
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let rollup = !children.is_empty();
-        let mut signed = Decimal::ZERO;
-        for id in std::iter::once(row.category_id).chain(children.iter().copied()) {
-            if let Some(amount) = sums.get(&id) {
-                signed += *amount;
-            }
-        }
+        let signed = |sums: &HashMap<i64, Decimal>| {
+            std::iter::once(&row.category_id)
+                .chain(children)
+                .filter_map(|id| sums.get(id))
+                .fold(Decimal::ZERO, |total, amount| total + *amount)
+        };
+        let signed = Signed {
+            current: signed(&current),
+            previous: row.carries(previous_cycle).then(|| signed(&previous)),
+        };
+        row.monthly_limit = repo::column_scale(row.monthly_limit, 2);
         out.push(build_response(
-            row.id,
+            &row,
             category,
-            repo::column_scale(row.monthly_limit, 2),
             rollup,
             signed,
-            lens.scope,
             cycle,
+            state.clock.today(),
         ));
     }
     Ok(axum::Json(out))
@@ -252,11 +360,11 @@ pub async fn covering(
     let ids: Vec<i64> = std::iter::once(category.id)
         .chain(category.parent_id)
         .collect();
-    let Some(row) = crate::db::query_as::<BudgetRow>(
-        "SELECT id, category_id, monthly_limit, scope FROM budget \
+    let Some(mut row) = crate::db::query_as::<BudgetRow>(&format!(
+        "SELECT {COLUMNS} FROM budget \
          WHERE member_id = $1 AND category_id = ANY($2) AND scope = 'me' \
-         ORDER BY CASE WHEN category_id = $3 THEN 0 ELSE 1 END LIMIT 1",
-    )
+         ORDER BY CASE WHEN category_id = $3 THEN 0 ELSE 1 END LIMIT 1"
+    ))
     .bind(member_id)
     .bind(&ids)
     .bind(category.id)
@@ -270,10 +378,8 @@ pub async fn covering(
     } else {
         categories::require(&state.db, row.category_id, member_id).await?
     };
-    let limit = repo::column_scale(row.monthly_limit, 2);
-    Ok(Some(
-        response(state, row.id, &owner, limit, member_id, row.scope()).await?,
-    ))
+    row.monthly_limit = repo::column_scale(row.monthly_limit, 2);
+    Ok(Some(response(state, &row, &owner, member_id).await?))
 }
 
 async fn exists_for_category(
@@ -333,18 +439,31 @@ pub async fn create(
     assert_assignable(&state, &category, member_id, req.scope).await?;
     let limit = req.monthly_limit.unwrap_or_default();
     let now = state.clock.now();
+    let kind = req.kind.unwrap_or_default();
+    let rollover_enabled = req.rollover_enabled.unwrap_or_default();
     let id: i64 = crate::db::query_scalar::<i64>(
-        "INSERT INTO budget (member_id, category_id, monthly_limit, scope, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $5) RETURNING id",
+        "INSERT INTO budget (member_id, category_id, monthly_limit, scope, kind, rollover_enabled, \
+         created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id",
     )
     .bind(member_id)
     .bind(category.id)
     .bind(limit)
     .bind(req.scope.as_str())
+    .bind(kind.as_str())
+    .bind(rollover_enabled)
     .bind(now)
     .fetch_one(&state.db)
     .await?;
-    let body = response(&state, id, &category, limit, member_id, req.scope).await?;
+    let row = BudgetRow {
+        id,
+        category_id: category.id,
+        monthly_limit: limit,
+        scope: req.scope.as_str().to_owned(),
+        kind: kind.as_str().to_owned(),
+        rollover_enabled,
+        created_at: now,
+    };
+    let body = response(&state, &row, &category, member_id).await?;
     Ok((StatusCode::CREATED, axum::Json(body)))
 }
 
@@ -353,9 +472,9 @@ fn budget_not_found() -> AppError {
 }
 
 async fn get_or_throw(state: &AppState, id: i64, member_id: i64) -> AppResult<BudgetRow> {
-    crate::db::query_as::<BudgetRow>(
-        "SELECT id, category_id, monthly_limit, scope FROM budget WHERE id = $1 AND member_id = $2",
-    )
+    crate::db::query_as::<BudgetRow>(&format!(
+        "SELECT {COLUMNS} FROM budget WHERE id = $1 AND member_id = $2"
+    ))
     .bind(id)
     .bind(member_id)
     .fetch_optional(&state.db)
@@ -370,7 +489,7 @@ pub async fn update(
     Json(req): Json<BudgetRequest>,
 ) -> AppResult<axum::Json<BudgetResponse>> {
     let member_id = auth.member_id;
-    let budget = get_or_throw(&state, id, member_id).await?;
+    let mut budget = get_or_throw(&state, id, member_id).await?;
     let requested = req.category_id.unwrap_or_default();
     let category = if budget.category_id == requested {
         repo::categories_by_ids(&state.db, &[budget.category_id])
@@ -382,18 +501,24 @@ pub async fn update(
         assert_assignable(&state, &category, member_id, budget.scope()).await?;
         category
     };
-    let limit = req.monthly_limit.unwrap_or_default();
+    budget.category_id = category.id;
+    budget.monthly_limit = req.monthly_limit.unwrap_or_default();
+    budget.kind = req.kind.unwrap_or(budget.kind()).as_str().to_owned();
+    budget.rollover_enabled = req.rollover_enabled.unwrap_or(budget.rollover_enabled);
     crate::db::query(
-        "UPDATE budget SET category_id = $2, monthly_limit = $3, updated_at = $4 WHERE id = $1",
+        "UPDATE budget SET category_id = $2, monthly_limit = $3, kind = $4, rollover_enabled = $5, \
+         updated_at = $6 WHERE id = $1",
     )
     .bind(id)
-    .bind(category.id)
-    .bind(limit)
+    .bind(budget.category_id)
+    .bind(budget.monthly_limit)
+    .bind(&budget.kind)
+    .bind(budget.rollover_enabled)
     .bind(state.clock.now())
     .execute(&state.db)
     .await?;
     Ok(axum::Json(
-        response(&state, id, &category, limit, member_id, budget.scope()).await?,
+        response(&state, &budget, &category, member_id).await?,
     ))
 }
 
