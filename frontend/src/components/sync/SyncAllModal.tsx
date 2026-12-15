@@ -72,6 +72,7 @@ import {
   useSyncLouve,
 } from '@/features/sync/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
+import { isLiveAccount } from '@/features/accounts/status'
 import { formatDateTime, formatTimeAgo, isHttpUrl } from '@/lib/utils'
 import type { Account, SidecarSessionStatus } from '@/types/api'
 import { ConnectorDiagnostic } from './ConnectorDiagnostic'
@@ -295,7 +296,7 @@ export function SyncAllModal({ open, onOpenChange, onActiveSyncChange }: SyncAll
   const { data: yomoniStatus } = useYomoniStatus()
   const { data: wiseStatus } = useWiseStatus()
   const { data: louveStatus } = useLouveStatus()
-  const { data: accounts } = useAccounts()
+  const accounts = useAccounts().data?.filter(isLiveAccount)
 
   // Show TR in modal if: there are active TR accounts, the session is active, or the session
   // is deactivated but a sync once ran on it. This keeps TR visible even when accounts were

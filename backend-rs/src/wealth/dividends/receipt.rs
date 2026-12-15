@@ -101,7 +101,7 @@ pub async fn received(
     let readable: Vec<Account> = access::readable_accounts(&mut conn, member_id)
         .await?
         .into_iter()
-        .filter(|a| !a.hidden && a.parent_account_id.is_none())
+        .filter(|a| a.is_displayed() && a.parent_account_id.is_none())
         .collect();
     if readable.is_empty() {
         return Ok(Vec::new());

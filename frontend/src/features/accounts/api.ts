@@ -3,6 +3,8 @@ import type { Account, AccountDeletionImpact, AccountRequest, BalanceSnapshot, D
 
 export const accountsApi = {
   list: () => api.get<Account[]>('/accounts').then(r => r.data),
+  listArchived: () => api.get<Account[]>('/accounts', { params: { includeArchived: true } })
+    .then(r => r.data.filter(a => a.status === 'ARCHIVED')),
   get: (id: number) => api.get<Account>(`/accounts/${id}`).then(r => r.data),
   create: (data: AccountRequest) => api.post<Account>('/accounts', data).then(r => r.data),
   update: (id: number, data: AccountRequest) => api.put<Account>(`/accounts/${id}`, data).then(r => r.data),

@@ -1,6 +1,8 @@
 //! The couple cockpit: what the joint accounts hold and cost, what each partner should pay in,
 //! and where the shared Tricounts stand.
 
+use std::collections::HashSet;
+
 use axum::extract::State;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -17,7 +19,7 @@ use crate::connectors::tricount;
 use crate::error::AppResult;
 use crate::ledger::access;
 use crate::ledger::decimal::{HALF_UP, divide};
-use crate::ledger::model::{AssetClass, CategoryKind, RecurringCadence};
+use crate::ledger::model::{Account, AssetClass, CategoryKind, RecurringCadence};
 use crate::routes::Routes;
 
 /// The averages on offer, in complete pay cycles.
@@ -173,12 +175,21 @@ fn window(
     }
 }
 
-async fn joint_accounts(state: &AppState, member_id: i64) -> AppResult<Vec<JointAccount>> {
+/// The joint current accounts, closed ones included.
+async fn joint_current(state: &AppState, member_id: i64) -> AppResult<Vec<Account>> {
     let mut accounts = Perimeter::load(&state.db, member_id, JOINT).await?.accounts;
     let co_payer = lens::co_payer_accounts(&state.db, member_id).await?;
     accounts.retain(|a| {
         AssetClass::of(a.account_type) == AssetClass::Current && !co_payer.contains(&a.id)
     });
+    Ok(accounts)
+}
+
+async fn joint_accounts(
+    state: &AppState,
+    member_id: i64,
+    accounts: Vec<Account>,
+) -> AppResult<Vec<JointAccount>> {
     let shares = access::shares_for(&mut state.db.pool_handle(), &accounts, member_id).await?;
     let balances = allocation::balances_eur(state, &accounts).await?;
     Ok(accounts
@@ -198,7 +209,11 @@ const JOINT: Lens = Lens {
 };
 
 pub async fn compute(state: &AppState, member_id: i64) -> AppResult<CoupleBalanceResponse> {
-    let joint_accounts = joint_accounts(state, member_id).await?;
+    let mut joint_current = joint_current(state, member_id).await?;
+    // A closed joint account still explains what the couple spent and paid in.
+    let current_ids: HashSet<i64> = joint_current.iter().map(|a| a.id).collect();
+    joint_current.retain(Account::is_live);
+    let joint_accounts = joint_accounts(state, member_id, joint_current).await?;
     let joint_balance = allocation::liquid_balance(state, member_id, JOINT).await?;
     let active = recurring::active(state, member_id, JOINT).await?;
     let provisions = provisions(&active.series);
@@ -217,7 +232,7 @@ pub async fn compute(state: &AppState, member_id: i64) -> AppResult<CoupleBalanc
         .into_iter()
         .map(|months| {
             let pot = |tx: &Movement| !co_payer.contains(&tx.account_id);
-            let current = |id: i64| joint_accounts.iter().any(|a| a.id == id);
+            let current = |id: i64| current_ids.contains(&id);
             let all = history.over(months, pot);
             let everyday = history.over(months, |tx| pot(tx) && !provisioned(tx.id));
             let earned = history.over(months, |tx| current(tx.account_id));

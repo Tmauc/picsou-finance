@@ -44,6 +44,7 @@ pub fn register(routes: &mut Routes) {
         .put("/api/accounts/display-order", service::set_display_order)
         .get("/api/accounts/{id}", service::find_by_id)
         .put("/api/accounts/{id}", service::update)
+        .patch("/api/accounts/{id}", service::set_status)
         .put("/api/accounts/{id}/visibility", service::set_hidden)
         .put("/api/accounts/{id}/display", service::set_collapsed)
         .put("/api/accounts/{id}/pinned", service::set_pinned)

@@ -437,11 +437,32 @@ export const mockAccounts: Account[] = [
     listPosition: null,
     listCollapsed: false,
   },
+  {
+    id: 20,
+    name: 'Ancien compte joint',
+    type: 'CHECKING',
+    provider: 'Société Générale',
+    currency: 'EUR',
+    currentBalance: 0,
+    currentBalanceEur: 0,
+    lastSyncedAt: '2026-04-30T08:00:00Z',
+    isManual: false,
+    color: '#64748b',
+    ticker: null,
+    logoUrl: null,
+    logoKey: null,
+    createdAt: '2023-02-01T08:00:00Z',
+    hidden: false,
+    listPosition: null,
+    listCollapsed: false,
+    status: 'CLOSED',
+    closedAt: '2026-04-30',
+  },
 ]
 
 /**
  * The accounts the demo Banque Populaire sync adds on top of `mockAccounts`, with the two
- * dates the sync stamps itself. Ids stay above every `mockAccounts` id.
+ * dates the sync stamps itself. No `mockAccounts` entry uses their ids.
  */
 export const mockBanquePopulaireAccounts: Omit<Account, 'createdAt' | 'lastSyncedAt'>[] = [
   {

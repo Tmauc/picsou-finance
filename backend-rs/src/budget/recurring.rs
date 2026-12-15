@@ -25,7 +25,7 @@ use crate::ledger::access;
 use crate::ledger::accounts;
 use crate::ledger::decimal::{HALF_UP, divide};
 use crate::ledger::merchants::{self, KnowledgeBase};
-use crate::ledger::model::{AccountType, Category, MerchantBrand, RecurringCadence};
+use crate::ledger::model::{AccountStatus, AccountType, Category, MerchantBrand, RecurringCadence};
 use crate::ledger::sync_values::java_trim;
 use crate::routes::Routes;
 
@@ -654,6 +654,22 @@ pub(super) fn overdue(
     })
 }
 
+/// Drops the series last paid from an account closed since: nothing more is due there.
+async fn drop_ended(db: &crate::db::Db, series: &mut Vec<Series>) -> sqlx::Result<()> {
+    let ids: Vec<i64> = series.iter().map(|s| s.id).collect();
+    let rows: Vec<(i64, AccountStatus)> = crate::db::query_as(
+        "SELECT t.recurring_series_id, a.status FROM \"transaction\" t \
+         JOIN account a ON a.id = t.account_id \
+         WHERE t.recurring_series_id = ANY($1) ORDER BY t.date, t.id",
+    )
+    .bind(&ids)
+    .fetch_all(db)
+    .await?;
+    let last: HashMap<i64, AccountStatus> = rows.into_iter().collect();
+    series.retain(|s| last.get(&s.id).is_none_or(|status| status.is_open()));
+    Ok(())
+}
+
 /// The confirmed series still running, as the lens counts them.
 pub(super) struct Active {
     pub series: Vec<Series>,
@@ -684,6 +700,7 @@ pub(super) async fn active(state: &AppState, member_id: i64, lens: Lens) -> AppR
             paid_by.entry(row.transaction_id).or_insert(row.series_id);
         }
     }
+    drop_ended(&state.db, &mut series).await?;
     let _ = apply_lens(state, member_id, lens, &mut series).await?;
     Ok(Active { series, paid_by })
 }
@@ -946,6 +963,7 @@ pub async fn upcoming(
     let mut occurrences = Vec::new();
     let mut confirmed =
         series_of_member(&state.db, member_id, Some(RecurringStatus::Confirmed)).await?;
+    drop_ended(&state.db, &mut confirmed).await?;
     let share_meta = apply_lens(state, member_id, lens, &mut confirmed).await?;
     let kb = state.ledger.knowledge_base(&state.db).await?;
     for s in confirmed {
@@ -990,7 +1008,7 @@ pub async fn upcoming(
     let Perimeter {
         accounts, shares, ..
     } = Perimeter::load(&state.db, member_id, lens).await?;
-    for account in accounts {
+    for account in accounts.iter().filter(|a| a.is_live()) {
         let (Some(due), Some(amount)) = (account.payment_due_date, account.payment_due_amount)
         else {
             continue;

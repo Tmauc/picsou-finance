@@ -146,7 +146,9 @@ pub(super) async fn liquid_balance(
     let co_payer = lens::co_payer_accounts(&state.db, member_id).await?;
     let mut perimeter = Perimeter::load(&state.db, member_id, lens).await?;
     perimeter.accounts.retain(|a| {
-        !co_payer.contains(&a.id) && AssetClass::of(a.account_type) != AssetClass::Other
+        a.is_live()
+            && !co_payer.contains(&a.id)
+            && AssetClass::of(a.account_type) != AssetClass::Other
     });
     let by_class = class_totals(state, &perimeter.accounts, &perimeter.shares).await?;
     Ok(by_class
@@ -163,7 +165,9 @@ async fn stock(state: &AppState, member_id: i64, lens: Lens) -> AppResult<Vec<Al
         ..
     } = Perimeter::load(&state.db, member_id, lens).await?;
     accounts.retain(|a| {
-        !a.exclude_from_net_worth && AssetClass::of(a.account_type) != AssetClass::Other
+        a.is_live()
+            && !a.exclude_from_net_worth
+            && AssetClass::of(a.account_type) != AssetClass::Other
     });
     let by_class = class_totals(state, &accounts, &shares).await?;
     let total = by_class.values().fold(Decimal::ZERO, |acc, v| acc + *v);

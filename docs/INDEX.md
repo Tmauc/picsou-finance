@@ -140,7 +140,7 @@
 | Bank sync | 2026-12-14 | [bank-sync.md](./features/bank-sync.md) |
 | SimpleFIN sync | 2026-10-04 | [simplefin-sync.md](./features/simplefin-sync.md) |
 | Wise jars | 2026-11-03 | [wise-jars.md](./features/wise-jars.md) |
-| Budget & Cashflow | 2026-12-13 | [budget.md](./features/budget.md) |
+| Budget & Cashflow | 2026-12-15 | [budget.md](./features/budget.md) |
 | Budget categorization rules (word-picker authoring UX) | 2026-11-30 | [budget-rules.md](./features/budget-rules.md) |
 | Optional AI transaction categorization | 2026-06-26 | [ai-categorization.md](./features/ai-categorization.md) |
 | Dashboard — Liabilities separated from performance | 2026-11-26 | [dashboard-liabilities-separation.md](./features/dashboard-liabilities-separation.md) |
@@ -189,7 +189,7 @@
 | La Banque Postale sync (sidecar replacing Enable Banking) | 2026-12-14 | [la-banque-postale.md](./features/la-banque-postale.md) |
 | BNP Paribas / Hello bank! sync (sidecar, unverified) | 2026-12-14 | [bnp-paribas.md](./features/bnp-paribas.md) |
 | Add Account modal (unified sync + manual) | 2026-11-28 | [add-account-modal.md](./features/add-account-modal.md) |
-| Account visibility (hidden accounts, `/sync` “All current accounts” tab) | 2026-07-15 | [account-visibility.md](./features/account-visibility.md) |
+| Account visibility (hidden accounts, `/sync` “All current accounts” tab) and status (active, paused, closed, archived) | 2026-12-15 | [account-visibility.md](./features/account-visibility.md) |
 | Restore soft-deleted accounts | 2026-11-29 | [account-restore.md](./features/account-restore.md) |
 | Docker deployment and migration-safe releases | 2026-12-14 | [docker-deployment.md](./features/docker-deployment.md) |
 | Production release backup, preflight, migration and rollback | 2026-10-08 | [release-deployment.md](./features/release-deployment.md) |

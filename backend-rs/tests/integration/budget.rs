@@ -2924,13 +2924,15 @@ async fn the_scope_reads_the_members_part_the_joint_pot_or_the_household() {
     exclude_from_net_worth(&c, &vouchers).await;
     let food = c.category("Meals", "EXPENSE", None).await;
     let moves = c.category("Moves", "TRANSFER", None).await;
-    let budget = c
-        .client
-        .post("/api/budgets")
-        .json(&json!({ "categoryId": food, "monthlyLimit": 500 }))
-        .send()
-        .await;
-    assert_eq!(budget.status, 201, "{}", budget.text());
+    for scope in ["me", "joint", "household"] {
+        let budget = c
+            .client
+            .post("/api/budgets")
+            .json(&json!({ "categoryId": food, "monthlyLimit": 500, "scope": scope }))
+            .send()
+            .await;
+        assert_eq!(budget.status, 201, "{}", budget.text());
+    }
     c.tx(&joint, "2026-01-05", "-100.00", "Market", Some(food))
         .await;
     c.tx(&own, "2026-01-06", "-10.00", "Bakery", Some(food))
@@ -3511,4 +3513,117 @@ async fn every_view_answers_on_an_empty_member_and_refuses_impossible_ranges() {
             assert_eq!(answer.status, 400, "{view}?{range}: {}", answer.text());
         }
     }
+}
+
+#[tokio::test]
+async fn each_scope_has_its_own_envelopes() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let own = c.account("Own", AccountType::Checking).await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    share_with(&c, &joint, bob_id).await;
+    let food = c.category("Meals", "EXPENSE", None).await;
+    c.tx(&own, "2026-01-05", "-30", "Market", Some(food)).await;
+    c.tx(&joint, "2026-01-06", "-100", "Market", Some(food))
+        .await;
+
+    let create = |body: Value| c.client.post("/api/budgets").json(&body).send();
+    // No scope is the member's own, as before.
+    for (body, scope, spent) in [
+        (json!({"categoryId": food, "monthlyLimit": 200}), "me", "80"),
+        (
+            json!({"categoryId": food, "monthlyLimit": 400, "scope": "joint"}),
+            "joint",
+            "100",
+        ),
+    ] {
+        let r = create(body.clone()).await;
+        assert_eq!(r.status, 201, "{}", r.text());
+        assert_eq!(r.json()["scope"], scope);
+        assert_eq!(amount(&r.json()["spent"]), d(spent), "{}", r.text());
+        assert_eq!(create(body).await.status, 400, "one per category and scope");
+    }
+    let refused = create(json!({"categoryId": food, "monthlyLimit": 1, "scope": "ours"})).await;
+    assert_eq!(refused.status, 400);
+
+    let mine = c.get("/api/budgets").await;
+    assert_eq!(mine.as_array().unwrap().len(), 1);
+    assert_eq!(amount(&mine[0]["monthlyLimit"]), d("200"));
+    let pot = c.get("/api/budgets?scope=joint").await;
+    assert_eq!(pot.as_array().unwrap().len(), 1);
+    assert_eq!(amount(&pot[0]["monthlyLimit"]), d("400"));
+    assert_eq!(amount(&pot[0]["spent"]), d("100"));
+    assert_eq!(c.get("/api/budgets?scope=household").await, json!([]));
+
+    // An edit stays in its scope whatever the body says.
+    let id = pot[0]["id"].as_i64().unwrap();
+    let edited = c
+        .client
+        .put(&format!("/api/budgets/{id}"))
+        .json(&json!({"categoryId": food, "monthlyLimit": 450}))
+        .send()
+        .await;
+    assert_eq!(edited.status, 200, "{}", edited.text());
+    assert_eq!(edited.json()["scope"], "joint");
+    assert_eq!(
+        amount(&c.get("/api/budgets").await[0]["monthlyLimit"]),
+        d("200")
+    );
+}
+
+#[tokio::test]
+async fn a_closed_account_keeps_its_spending_and_leaves_what_is_left_to_live_on() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let old = c.account("Old joint", AccountType::Checking).await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    for account in [&old, &joint] {
+        share_with(&c, account, bob_id).await;
+    }
+    let food = c.category("Meals", "EXPENSE", None).await;
+    for (account, month, shop) in [
+        (&old, "2025-10", "Baker"),
+        (&old, "2025-11", "Grocer"),
+        (&joint, "2025-12", "Market"),
+    ] {
+        c.tx(account, &format!("{month}-05"), "-300", shop, Some(food))
+            .await;
+        // A subscription the old account paid for, never moved to the new one.
+        if account.id == old.id {
+            c.tx(account, &format!("{month}-09"), "-12", "Streamline", None)
+                .await;
+        }
+    }
+    c.tx(&old, "2025-09-09", "-12", "Streamline", None).await;
+    let detected = c.client.post("/api/recurring/detect").send().await;
+    assert_eq!(detected.status, 200, "{}", detected.text());
+    let id = c.get("/api/recurring").await[0]["id"].as_i64().unwrap();
+    let confirmed = c
+        .client
+        .post(&format!("/api/recurring/{id}/confirm"))
+        .send()
+        .await;
+    assert_eq!(confirmed.status, 200, "{}", confirmed.text());
+    let due = |v: &Value| amount(&v["months"][1]["projectedFixedExpenses"]);
+    assert_eq!(due(&c.get("/api/budget/forecast").await), d("6"));
+
+    let closed = c
+        .client
+        .patch(&format!("/api/accounts/{}", old.id))
+        .json(&json!({"status": "CLOSED", "closedAt": "2025-12-01"}))
+        .send()
+        .await;
+    assert_eq!(closed.status, 200, "{}", closed.text());
+
+    // Half of the one joint account left, where the two weighed 1000.
+    let forecast = c.get("/api/budget/forecast").await;
+    assert_eq!(amount(&forecast["startingBalance"]), d("500"), "{forecast}");
+    assert_eq!(amount(&forecast["averageVariableExpenses"]), d("150"));
+    assert_eq!(due(&forecast), Decimal::ZERO, "{forecast}");
+    let couple = c.get("/api/budget/couple-balance").await;
+    assert_eq!(couple["jointAccounts"].as_array().unwrap().len(), 1);
+    assert_eq!(amount(&couple["jointBalance"]), d("1000"));
+    // The market cost 300 a month over the window, two of the three months on the closed account.
+    let market = &couple["windows"][0]["categories"][0];
+    assert_eq!(amount(&market["monthlyAmount"]), d("300"), "{couple}");
 }

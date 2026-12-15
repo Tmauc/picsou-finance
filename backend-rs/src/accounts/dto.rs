@@ -13,7 +13,8 @@ use super::tracked_fund;
 use crate::db::{self, DbExec, DbFromRow};
 use crate::error::AppResult;
 use crate::ledger::model::{
-    Account, AccountDisplayPref, AccountType, CardNature, Debt, RecurringCadence, ValuationMode,
+    Account, AccountDisplayPref, AccountStatus, AccountType, CardNature, Debt, RecurringCadence,
+    ValuationMode,
 };
 use crate::ledger::prices::PriceRead;
 use crate::ledger::{accounts, liabilities, valuation};
@@ -57,6 +58,8 @@ pub struct AccountResponse {
     /// budget and transactions; omitted when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub exclude_from_net_worth: bool,
+    pub status: AccountStatus,
+    pub closed_at: Option<NaiveDate>,
     pub list_position: Option<i32>,
     pub list_collapsed: bool,
     #[serde(with = "jdecimal::option")]
@@ -111,6 +114,8 @@ impl AccountResponse {
             parent_account_id: a.parent_account_id,
             hidden: a.hidden,
             exclude_from_net_worth: a.exclude_from_net_worth,
+            status: a.status,
+            closed_at: a.closed_at,
             list_position: None,
             list_collapsed: false,
             share_percent: None,

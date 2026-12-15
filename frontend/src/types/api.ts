@@ -356,6 +356,9 @@ export interface DebtInfo {
 /** How a bank card is debited; set by the Caisse d'Epargne sync on cards only. */
 export type CardNature = 'IMMEDIATE_DEBIT' | 'DEFERRED_DEBIT' | 'CREDIT'
 
+/** ACTIVE, INACTIVE (open but unused), CLOSED (at the bank) or ARCHIVED (hidden everywhere). */
+export type AccountStatus = 'ACTIVE' | 'INACTIVE' | 'CLOSED' | 'ARCHIVED'
+
 export interface DeletedAccount {
   id: number
   name: string
@@ -414,6 +417,10 @@ export interface Account {
   hidden: boolean
   /** Excluded from net worth, wealth charts, allocation and family view; stays in budget & transactions. */
   excludeFromNetWorth?: boolean
+  /** Absent reads as ACTIVE. */
+  status?: AccountStatus
+  /** ISO date, only on a closed or archived account, and only when the member gave one. */
+  closedAt?: string | null
   /** Member-defined position in the account list; null keeps natural order. Display-only. */
   listPosition: number | null
   /** Collapsed in the account list only; still counted in every total, budget and chart. */
@@ -471,6 +478,9 @@ export interface AccountRequest {
   openedAt?: string | null
   /** Exclude from net worth / wealth charts while keeping transactions in budget. */
   excludeFromNetWorth?: boolean
+  /** Omitted keeps the stored status and closing date; `closedAt` is only read with it. */
+  status?: AccountStatus
+  closedAt?: string | null
 }
 
 export interface RealEstateMetadataRequest {

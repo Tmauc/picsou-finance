@@ -1296,6 +1296,8 @@ mod tests {
             parent_account_id,
             hidden: false,
             exclude_from_net_worth: false,
+            status: crate::ledger::model::AccountStatus::Active,
+            closed_at: None,
             tracked_isin: None,
             created_at: now,
             updated_at: now,

@@ -64,7 +64,7 @@ fn member_join() -> &'static str {
 /// Both recurring detection and budget summaries use the same visibility and ordering rules.
 fn member_range(columns: &str) -> String {
     format!(
-        "SELECT {columns} {} WHERE a.member_id = $1 AND a.hidden = false AND t.budget_neutral = false \
+        "SELECT {columns} {} WHERE a.member_id = $1 AND a.hidden = false AND a.status <> 'ARCHIVED' AND t.budget_neutral = false \
          AND t.date BETWEEN $2 AND $3 ORDER BY t.date, t.id",
         member_join()
     )
@@ -135,7 +135,7 @@ pub(super) async fn resolve_period(
 
 /// The member's own visible non-hidden transactions eligible for recurring detection:
 /// budget-neutral rows and TRANSFER-categorized rows are excluded, as are accounts where the
-/// member's explicit ownership share is zero.
+/// member's explicit ownership share is zero and closed accounts, which charge nothing more.
 pub(super) async fn detectable_between(
     db: &Db,
     member_id: i64,
@@ -146,7 +146,7 @@ pub(super) async fn detectable_between(
     let shares = access::shares_for(db, &owned, member_id).await?;
     let account_ids: Vec<i64> = owned
         .into_iter()
-        .filter(|a| shares.get(&a.id).copied().unwrap_or_default() > Decimal::ZERO)
+        .filter(|a| a.is_live() && shares.get(&a.id).copied().unwrap_or_default() > Decimal::ZERO)
         .map(|a| a.id)
         .collect();
     if account_ids.is_empty() {
@@ -154,7 +154,7 @@ pub(super) async fn detectable_between(
     }
     let sql = format!(
         "SELECT {TX} {} LEFT JOIN category c ON c.id = t.category_id \
-         WHERE t.account_id = ANY($1) AND a.hidden = false AND t.budget_neutral = false \
+         WHERE t.account_id = ANY($1) AND a.hidden = false AND a.status <> 'ARCHIVED' AND t.budget_neutral = false \
          AND (c.id IS NULL OR c.kind <> 'TRANSFER'::category_kind) \
          AND t.date BETWEEN $2 AND $3 ORDER BY t.date, t.id",
         member_join()
@@ -237,13 +237,13 @@ pub(super) async fn movements(
     const FIELDS: &str = "t.id, t.account_id, t.date, t.amount, t.native_currency, t.category_id, t.external_id, t.personal_share_percent";
     let sql = match selection {
         Selection::All => format!(
-            "SELECT {FIELDS} {} WHERE t.account_id = ANY($1) AND a.hidden = false AND t.budget_neutral = false \
+            "SELECT {FIELDS} {} WHERE t.account_id = ANY($1) AND a.hidden = false AND a.status <> 'ARCHIVED' AND t.budget_neutral = false \
              AND t.date BETWEEN $2 AND $3 ORDER BY t.date, t.id",
             member_join()
         ),
         // Keep the transfer query's original order. Ties in the diagram retain insertion order.
         Selection::Transfers => format!(
-            "SELECT {FIELDS} {} JOIN category c ON c.id = t.category_id WHERE t.account_id = ANY($1) AND a.hidden = false \
+            "SELECT {FIELDS} {} JOIN category c ON c.id = t.category_id WHERE t.account_id = ANY($1) AND a.hidden = false AND a.status <> 'ARCHIVED' \
              AND t.budget_neutral = false AND c.kind = 'TRANSFER'::category_kind AND t.date BETWEEN $2 AND $3",
             member_join()
         ),
@@ -295,7 +295,7 @@ pub(super) async fn sums_by_categories_between(
     let sql = format!(
         "SELECT t.id, t.category_id, t.account_id, t.native_currency, t.amount, t.personal_share_percent {} \
          WHERE t.category_id = ANY($1) AND t.account_id = ANY($2) \
-         AND a.hidden = false AND t.budget_neutral = false AND t.date BETWEEN $3 AND $4",
+         AND a.hidden = false AND a.status <> 'ARCHIVED' AND t.budget_neutral = false AND t.date BETWEEN $3 AND $4",
         member_join()
     );
     let rows: Vec<(i64, i64, i64, String, Decimal, Option<Decimal>)> = crate::db::query_as(&sql)
@@ -333,7 +333,7 @@ pub(super) async fn accounts_in_categories_between<'e>(
         return Ok(Vec::new());
     }
     crate::db::query_as::<Transaction>(&format!(
-        "SELECT {TX} {} WHERE t.account_id = ANY($1) AND a.hidden = false AND t.budget_neutral = false \
+        "SELECT {TX} {} WHERE t.account_id = ANY($1) AND a.hidden = false AND a.status <> 'ARCHIVED' AND t.budget_neutral = false \
          AND t.category_id = ANY($2) AND t.date BETWEEN $3 AND $4 ORDER BY t.date DESC, t.id DESC",
         member_join()
     ))
@@ -354,7 +354,7 @@ pub async fn member_in_categories_between<'e>(
     to: NaiveDate,
 ) -> sqlx::Result<Vec<Transaction>> {
     crate::db::query_as::<Transaction>(&format!(
-        "SELECT {TX} {} WHERE a.member_id = $1 AND a.hidden = false AND t.budget_neutral = false \
+        "SELECT {TX} {} WHERE a.member_id = $1 AND a.hidden = false AND a.status <> 'ARCHIVED' AND t.budget_neutral = false \
          AND t.category_id = ANY($2) AND t.date BETWEEN $3 AND $4 ORDER BY t.date DESC, t.id DESC",
         member_join()
     ))
@@ -374,7 +374,7 @@ pub async fn uncategorized<'e>(
     member_id: i64,
 ) -> sqlx::Result<Vec<Transaction>> {
     crate::db::query_as::<Transaction>(&format!(
-        "SELECT {TX} {} WHERE a.member_id = $1 AND a.hidden = false AND t.category_id IS NULL \
+        "SELECT {TX} {} WHERE a.member_id = $1 AND a.hidden = false AND a.status <> 'ARCHIVED' AND t.category_id IS NULL \
          AND t.budget_neutral = false ORDER BY t.date DESC, t.id DESC",
         member_join()
     ))
@@ -387,7 +387,7 @@ pub async fn uncategorized<'e>(
 /// by hand).
 pub async fn changeable<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::Result<Vec<Transaction>> {
     crate::db::query_as::<Transaction>(&format!(
-        "SELECT {TX} {} WHERE a.member_id = $1 AND a.hidden = false \
+        "SELECT {TX} {} WHERE a.member_id = $1 AND a.hidden = false AND a.status <> 'ARCHIVED' \
          AND (t.category_id IS NULL OR t.category_manual = false) \
          AND t.budget_neutral = false ORDER BY t.date DESC, t.id DESC",
         member_join()
@@ -408,7 +408,7 @@ pub async fn search<'e>(
 ) -> sqlx::Result<Vec<Transaction>> {
     crate::db::query_as::<Transaction>(&format!(
         "SELECT {TX} {} WHERE a.member_id = $1 AND t.budget_neutral = false AND t.date BETWEEN $2 AND $3 \
-         AND (($4::bigint IS NULL AND a.hidden = false) OR t.account_id = $4) \
+         AND (($4::bigint IS NULL AND a.hidden = false AND a.status <> 'ARCHIVED') OR t.account_id = $4) \
          AND ($5::bigint IS NULL OR t.category_id = $5) ORDER BY t.date DESC, t.id DESC",
         member_join()
     ))

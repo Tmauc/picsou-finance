@@ -12,6 +12,7 @@ import {
   useTrSessionStatus,
 } from '@/features/sync/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
+import { isActiveAccount } from '@/features/accounts/status'
 import { useConnectorError } from '@/features/sync/use-connector-error'
 import { extractTypedErrorCode } from '@/lib/connector-report'
 import { formatTrAuthError, trErrorMessage } from '@/lib/errors'
@@ -48,7 +49,7 @@ export function TradeRepublicTab() {
   // the upgrade that dropped the old sessions): say so, the daily sync skips them silently.
   // CSV imports (tr_csv_*) never had a session, so they say nothing.
   const staleAccounts = !isConnected && (accounts ?? []).some(
-    account => account.provider === 'Trade Republic' && !account.isManual
+    account => account.provider === 'Trade Republic' && !account.isManual && isActiveAccount(account)
       && !account.externalAccountId?.startsWith('tr_csv_'),
   )
 

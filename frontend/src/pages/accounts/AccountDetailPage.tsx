@@ -32,6 +32,7 @@ import { MonthEndBalanceModal } from '@/components/shared/MonthEndBalanceModal'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { useAppStore } from '@/stores/app-store'
 import { AccountTypeBadge } from '@/components/shared/AccountTypeBadge'
+import { AccountStatusBadge } from '@/components/shared/AccountStatusBadge'
 import { CardNatureField } from '@/components/shared/CardNatureField'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { ErrorState } from '@/components/shared/ErrorState'
@@ -162,6 +163,8 @@ export function AccountDetailPage() {
       logoKey: account.logoKey ?? '',
       openedAt: account.openedAt ?? '',
       excludeFromNetWorth: Boolean(account.excludeFromNetWorth),
+      status: account.status ?? 'ACTIVE',
+      closedAt: account.closedAt ?? '',
       ...(debt
         ? {
             borrowedAmount: debt.borrowedAmount,
@@ -192,6 +195,8 @@ export function AccountDetailPage() {
       institutionId: data.institutionId,
       openedAt: data.openedAt || undefined,
       excludeFromNetWorth: Boolean(data.excludeFromNetWorth),
+      status: data.status,
+      closedAt: data.closedAt || undefined,
     }
     try {
       await updateAccount.mutateAsync({ id: account.id, data: request })
@@ -535,6 +540,7 @@ export function AccountDetailPage() {
               <div className="size-3 shrink-0 rounded-full" style={{ backgroundColor: account.color }} />
               <span className="truncate">{account.name}</span>
               <AccountTypeBadge type={account.type} />
+              <AccountStatusBadge status={account.status} />
             </div>
           </CardTitle>
         </CardHeader>

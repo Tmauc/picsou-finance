@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useTranslation } from 'react-i18next'
 import type { Account, AccountType } from '@/types/api'
+import { ACCOUNT_STATUSES } from '@/features/accounts/status'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NumericInput } from '@/components/shared/NumericInput'
@@ -63,6 +64,8 @@ const accountSchema = z.object({
   // ISO date. Offered only for the wrappers whose tax treatment is a function of their age.
   openedAt: z.string().optional(),
   excludeFromNetWorth: z.boolean().optional(),
+  status: z.enum(ACCOUNT_STATUSES).optional(),
+  closedAt: z.string().optional(),
 })
 
 /**
@@ -171,6 +174,7 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
   const selectedType = useWatch({ control, name: 'type' })
   const selectedProvider = useWatch({ control, name: 'provider' })
   const selectedCurrency = useWatch({ control, name: 'currency' })
+  const selectedStatus = useWatch({ control, name: 'status' })
 
   // Build the currency dropdown options. Labels are resolved live via Intl.DisplayNames
   // (locale-aware, e.g. "EUR — Euro"). If the account being edited carries a code not in
@@ -464,6 +468,43 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
                 </div>
               </div>
             </>
+          )}
+
+          {/* An account is created active: only the edit form brings a status. */}
+          {selectedStatus && (
+            <div className="grid items-start grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="status">{t('accounts.status.label')}</Label>
+                <Controller
+                  name="status"
+                  control={control}
+                  render={({ field }) => (
+                    <NativeSelect
+                      id="status"
+                      value={field.value}
+                      onChange={(e) => field.onChange(e.target.value)}
+                    >
+                      {ACCOUNT_STATUSES.map((status) => (
+                        <option key={status} value={status}>{t(`accounts.status.${status}`)}</option>
+                      ))}
+                    </NativeSelect>
+                  )}
+                />
+                <p className="text-sm text-muted-foreground">{t(`accounts.status.hint_${selectedStatus}`)}</p>
+              </div>
+              {selectedStatus === 'CLOSED' && (
+                <div className="space-y-2">
+                  <Label htmlFor="closedAt">{t('accounts.status.closedAt')}</Label>
+                  <Controller
+                    name="closedAt"
+                    control={control}
+                    render={({ field }) => (
+                      <DateInput id="closedAt" value={field.value ?? ''} onChange={field.onChange} />
+                    )}
+                  />
+                </div>
+              )}
+            </div>
           )}
 
           <div className="space-y-2">

@@ -6,6 +6,7 @@ import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { accountsApi, realEstateApi } from './api'
 import type { AccountRequest, Account, DebtRequest, HoldingResponse, OwnershipRequest, RealEstateMetadataRequest, ScpiPositionRequest, ScpiProvider, TransactionImportRequest, TransactionRequest } from '@/types/api'
 import { euroFundLabelKey, hasSyncedEuroFund } from './euro-fund'
+import { isLiveAccount } from './status'
 import { HOLDINGS_CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, QUERY_STALE_TIMES } from '@/lib/constants'
 
 export interface HoldingWithAccount extends HoldingResponse {
@@ -206,12 +207,12 @@ export function usePortfolio() {
       // Share the ['accounts'] query cache/in-flight request with useAccounts() (e.g.
       // FavouriteAccounts on Dashboard) instead of issuing a second parallel GET /api/accounts,
       // while still refreshing stale data on the 2-minute portfolio poll.
-      const accounts = await queryClient.fetchQuery({
+      const accounts = (await queryClient.fetchQuery({
         queryKey: ['accounts'],
         queryFn: accountsApi.list,
         staleTime: QUERY_STALE_TIMES.accounts,
         retry: false,
-      })
+      })).filter(isLiveAccount)
       const lines: PortfolioLine[] = []
 
       // Accounts with holdings — expand each holding as a line in one batched request.
@@ -369,6 +370,15 @@ export function useAccounts() {
   return useQuery({
     queryKey: ['accounts'],
     queryFn: accountsApi.list,
+    staleTime: QUERY_STALE_TIMES.accounts,
+  })
+}
+
+/** The archived accounts, which every other list leaves out. */
+export function useArchivedAccounts() {
+  return useQuery({
+    queryKey: ['accounts', 'archived'],
+    queryFn: accountsApi.listArchived,
     staleTime: QUERY_STALE_TIMES.accounts,
   })
 }

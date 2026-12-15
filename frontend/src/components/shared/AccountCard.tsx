@@ -9,6 +9,8 @@ import { Card, CardContent, CardFooter } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { AccountTypeBadge } from '@/components/shared/AccountTypeBadge'
+import { AccountStatusBadge } from '@/components/shared/AccountStatusBadge'
+import { isActiveAccount, isLiveAccount } from '@/features/accounts/status'
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { NEGATIVE_AMOUNT_CLASS } from '@/lib/money'
@@ -108,10 +110,10 @@ export function AccountCard({ account, closed = false, footer, to, onClick }: Ac
     ? [propertyKind && t(`property.kind.${propertyKind}`), property.city]
         .filter(Boolean)
         .join(' · ')
-    : account.institution
+    : account.institution && account.provider
       // A bridge is not a bank: say which bank this is, and that the bridge delivered it.
       ? `${account.institution.name} · ${t('accounts.viaProvider', { provider: account.provider })}`
-      : account.provider
+      : account.institution?.name ?? account.provider
 
   // Lazy initializer keeps the impure Date.now() out of render; the slow tick
   // lets a long-lived tab cross a threshold without a remount (the whole point
@@ -135,7 +137,9 @@ export function AccountCard({ account, closed = false, footer, to, onClick }: Ac
   const level = freshness ? freshnessLevel(freshness.date, freshness.bounds, now) : 'unknown'
   // The warning names a dead provider session and tells the user to reconnect, which is
   // meaningless for a figure they type in themselves. Manual accounts still get the colour.
-  const warn = !account.isManual && WARNING_LEVELS.has(level)
+  // Nor does an account left unused or closed: nothing is expected from its bank any more.
+  const live = isLiveAccount(account)
+  const warn = !account.isManual && isActiveAccount(account) && WARNING_LEVELS.has(level)
 
   const interactiveButton = !to && Boolean(onClick)
 
@@ -143,7 +147,7 @@ export function AccountCard({ account, closed = false, footer, to, onClick }: Ac
     <Card
       role={interactiveButton ? 'button' : undefined}
       tabIndex={interactiveButton ? 0 : undefined}
-      className={cn('h-full transition-colors', (to || onClick) && 'cursor-pointer hover:bg-muted/20', to && 'relative', closed && 'opacity-70')}
+      className={cn('h-full transition-colors', (to || onClick) && 'cursor-pointer hover:bg-muted/20', to && 'relative', (closed || !live) && 'opacity-70')}
       onClick={!to ? onClick : undefined}
       onKeyDown={interactiveButton && onClick ? (e) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onClick() }
@@ -162,28 +166,29 @@ export function AccountCard({ account, closed = false, footer, to, onClick }: Ac
           />
         )}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            {to ? (
-              <Link to={to} className="truncate font-medium after:absolute after:inset-0">
-                {account.name}
-              </Link>
-            ) : (
-              <span className="truncate font-medium">{account.name}</span>
-            )}
+          {to ? (
+            <Link to={to} className="block font-medium break-words after:absolute after:inset-0">
+              {account.name}
+            </Link>
+          ) : (
+            <span className="block font-medium break-words">{account.name}</span>
+          )}
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <AccountTypeBadge type={account.type} />
+            <AccountStatusBadge status={account.status} />
             {closed && <Badge variant="secondary">{t('peerLoan.summary.closed')}</Badge>}
             {account.excludeFromNetWorth && (
               <Badge variant="secondary">{t('accounts.budgetOnlyBadge')}</Badge>
             )}
             {/* Present only below 100%, so the balance above is knowingly a shared figure. */}
             {account.sharePercent != null && (
-              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+              <Badge variant="secondary">
                 {formatPercent(Number(account.sharePercent), { fractionDigits: 0 })}
-              </span>
+              </Badge>
             )}
           </div>
           {subtitle && (
-            <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+            <p className="mt-1 truncate text-xs text-muted-foreground">{subtitle}</p>
           )}
           <div className="mt-2">
             <CurrencyDisplay
@@ -198,7 +203,12 @@ export function AccountCard({ account, closed = false, footer, to, onClick }: Ac
               <span className="text-foreground tabular-nums">{money.amount(account.debt.borrowedAmount)}</span>
             </p>
           )}
-          {freshness && (
+          {!live && account.closedAt && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t('accounts.status.closedOn', { date: formatDate(account.closedAt) })}
+            </p>
+          )}
+          {live && freshness && (
             warn ? (
               <TooltipProvider>
                 <Tooltip>

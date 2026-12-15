@@ -6,6 +6,7 @@ import type { Account, PeerLoansOverview, RealEstateMetadata } from '@/types/api
 import type { NetWorthPoint } from '@/features/history/api'
 
 const useAccounts = vi.fn()
+const useArchivedAccounts = vi.fn<() => { data: Account[] }>(() => ({ data: [] }))
 const useHistory = vi.fn()
 const usePeerLoansOverview = vi.fn<() => { data: PeerLoansOverview | undefined }>(() => ({ data: undefined }))
 const useSavingsSuggestions = vi.fn<() => { data: Array<{ accountId: number; accountName: string; suggestedProduct: string; defaultAnnualRate: number }> | undefined }>(() => ({ data: undefined }))
@@ -19,6 +20,7 @@ vi.mock('@/features/accounts/hooks', async (importActual) => ({
   // the real one stays and only the query hooks are replaced.
   ...(await importActual<typeof import('@/features/accounts/hooks')>()),
   useAccounts: () => useAccounts(),
+  useArchivedAccounts: () => useArchivedAccounts(),
   // Reads the budget settings query, which has no client in this test and nothing to say here.
   useInstitutionLogoUrl: () => () => null,
   useAccountDeletionImpact: () => ({ data: undefined }),
@@ -698,6 +700,54 @@ describe('AccountsPage - balance history chart for cash-only filters (CHECKING, 
 
     expect(screen.getByRole('link', { name: 'Main Wallet' })).toHaveAttribute('href', '/accounts/10')
     expect(screen.getByRole('link', { name: /Holiday Pocket/ })).toHaveAttribute('href', '/accounts/11')
+  })
+})
+
+describe('AccountsPage - closed accounts', () => {
+  const account = (id: number, name: string, overrides: Partial<Account>): Account =>
+    ({ ...investmentAccount(id, 'OTHER', 100), name, type: 'CHECKING', ...overrides })
+
+  beforeEach(() => {
+    useAccounts.mockReturnValue({
+      data: [
+        account(1, 'Current', {}),
+        account(2, 'Paused', { status: 'INACTIVE' }),
+        account(3, 'Old bank', { status: 'CLOSED', closedAt: '2026-01-31' }),
+        account(4, 'Old savings', { type: 'SAVINGS', status: 'CLOSED' }),
+      ],
+      isLoading: false,
+    })
+    useArchivedAccounts.mockReturnValue({ data: [account(5, 'Put away', { status: 'ARCHIVED' })] })
+    useHistory.mockReturnValue({ data: [], isLoading: false })
+  })
+
+  it('folds them under the list in every tab, and keeps their past in the charts', () => {
+    const { container } = render(<AccountsPage />)
+    const toggle = () => screen.getByRole('button', { name: 'accounts.status.closedSection' })
+    expect(screen.getByRole('link', { name: 'Current' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Paused' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Old bank' })).not.toBeInTheDocument()
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+    // The 100 EUR a closed account still carries count for nothing today.
+    expect(container.querySelector('.text-4xl')).toHaveTextContent(/200/)
+    expect(useHistory).toHaveBeenCalledWith([1, 2, 3, 4], 1200, true)
+
+    fireEvent.click(toggle())
+    for (const name of ['Old bank', 'Old savings', 'Put away']) {
+      expect(screen.getByRole('link', { name })).toBeInTheDocument()
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.CHECKING' }))
+    expect(useHistory).toHaveBeenCalledWith([1, 2, 3], 1200)
+    expect(screen.queryByRole('link', { name: 'Old bank' })).not.toBeInTheDocument()
+    fireEvent.click(toggle())
+    expect(screen.getByRole('link', { name: 'Old bank' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Old savings' })).not.toBeInTheDocument()
+
+    // A tab left with closed accounts alone still offers them.
+    fireEvent.click(screen.getByRole('button', { name: 'accounts.filters.SAVINGS' }))
+    fireEvent.click(toggle())
+    expect(screen.getByRole('link', { name: 'Old savings' })).toBeInTheDocument()
   })
 })
 

@@ -88,7 +88,7 @@ async fn loans_for(
     let by_id: HashMap<i64, &Account> = present.iter().map(|a| (a.id, a)).collect();
     let mut total = Decimal::ZERO;
     for debt in &debts {
-        let Some(loan) = by_id.get(&debt.account_id).copied().filter(|l| !l.hidden) else {
+        let Some(loan) = by_id.get(&debt.account_id).copied().filter(|l| l.is_live()) else {
             continue;
         };
         let share = loan_shares.get(&loan.id).copied().unwrap_or_default();

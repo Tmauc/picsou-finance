@@ -252,7 +252,12 @@ pub(crate) async fn build_history_preloaded(
             let is_loan = account.account_type == AccountType::Loan;
             let flat = account.account_type.is_liability()
                 || account.account_type == AccountType::PeerLoan;
-            let amounts = latest.get(&id);
+            let closed = account.is_closed_on(date);
+            let amounts = if closed {
+                Some(&(Decimal::ZERO, Decimal::ZERO))
+            } else {
+                latest.get(&id)
+            };
             if amounts.is_none() && per_ids.contains(&id) {
                 unknown = true;
                 continue;
@@ -262,7 +267,7 @@ pub(crate) async fn build_history_preloaded(
             agg_total = add(agg_total, total);
             let invested = if flat {
                 Some(Decimal::ZERO)
-            } else if unknown_basis.contains(&id) {
+            } else if unknown_basis.contains(&id) && !closed {
                 None
             } else {
                 Some(basis)
@@ -306,9 +311,17 @@ pub(crate) async fn build_history_preloaded(
     let mut live_points = split.then(HashMap::new);
     for account in list {
         let id = account.id;
-        let v = valuations[&id];
-        let live = weigh(v.live_eur, shares, id);
-        let invested = (!unknown_basis.contains(&id)).then(|| weigh(v.invested_eur, shares, id));
+        let closed = !account.status.is_open();
+        let (live, cost) = if closed {
+            (Decimal::ZERO, Decimal::ZERO)
+        } else {
+            let v = valuations[&id];
+            (
+                weigh(v.live_eur, shares, id),
+                weigh(v.invested_eur, shares, id),
+            )
+        };
+        let invested = (closed || !unknown_basis.contains(&id)).then_some(cost);
         let flat =
             account.account_type.is_liability() || account.account_type == AccountType::PeerLoan;
         let total = if account.account_type == AccountType::Loan {
@@ -391,10 +404,11 @@ pub async fn get_intraday(
     let mut conn = state.db.pool_handle();
     let mut list = accounts::find_by_ids(&mut conn, &ids).await?;
     super::scale::fix_accounts(&mut list);
+    let shares = assert_readable(&mut conn, &list, member_id).await?;
+    list.retain(|a| a.status.is_open());
     if list.is_empty() {
         return Ok(axum::Json(Vec::new()));
     }
-    let shares = assert_readable(&mut conn, &list, member_id).await?;
     let prices = &*state.ledger.prices;
     let now = state.clock.local_now();
     let from = now - Duration::hours(24);

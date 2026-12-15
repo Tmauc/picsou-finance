@@ -672,7 +672,7 @@ pub async fn detect(
         .await?
         .into_iter()
         .filter(|a| {
-            !a.hidden
+            a.is_displayed()
                 && a.parent_account_id.is_none()
                 && !a.account_type.is_liability()
                 && a.account_type != AccountType::PeerLoan

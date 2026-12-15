@@ -141,7 +141,7 @@ pub async fn get_dashboard(
     let mut conn = state.db.pool_handle();
     let mut visible = access::readable_accounts(&mut conn, member_id).await?;
     super::scale::fix_accounts(&mut visible);
-    visible.retain(|a| !a.hidden && !a.exclude_from_net_worth);
+    visible.retain(|a| a.is_displayed() && !a.exclude_from_net_worth);
     let shares = access::shares_for(&mut conn, &visible, member_id).await?;
     let batch = valuation::ValuationBatch::load(&mut conn, &visible).await?;
     valuation::prefetch_batch(prices, &visible, &batch, today).await;
@@ -150,6 +150,8 @@ pub async fn get_dashboard(
         .map(|a| (a.id, batch.holdings.get(&a.id).map_or(0, Vec::len)))
         .collect();
 
+    // A closed account keeps its place in the history, and counts for nothing today.
+    let live: Vec<Account> = visible.iter().filter(|a| a.is_live()).cloned().collect();
     let mut total_assets = Decimal::ZERO;
     let mut total_liabilities = Decimal::ZERO;
     let mut values: HashMap<i64, Decimal> = HashMap::new();
@@ -164,6 +166,9 @@ pub async fn get_dashboard(
     for a in &top_level_accounts {
         let val = valuation::valuation_from_batch(prices, a, &batch, today).await;
         valuations.insert(a.id, val);
+        if !a.is_live() {
+            continue;
+        }
         let value = match a.account_type {
             AccountType::Loan => val.live_eur,
             AccountType::CreditCard => {
@@ -212,8 +217,8 @@ pub async fn get_dashboard(
     )
     .await?;
 
-    let all: Vec<&Account> = visible.iter().collect();
-    let distributable: Vec<&Account> = visible
+    let all: Vec<&Account> = live.iter().collect();
+    let distributable: Vec<&Account> = live
         .iter()
         .filter(|a| !a.account_type.is_liability() && a.account_type != AccountType::PeerLoan)
         .collect();

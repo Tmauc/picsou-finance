@@ -4,6 +4,7 @@ import { PencilSimple, Plus, Trash } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { useMoney } from '@/hooks/use-money'
 import { useAccounts } from '@/features/accounts/hooks'
+import { isLiveAccount } from '@/features/accounts/status'
 import {
   useAddPeerLoanRepayment,
   useClosePeerLoan,
@@ -95,7 +96,7 @@ export function PeerLoanDetailSection({ accountId }: PeerLoanDetailSectionProps)
   // The linked account is the cash counterpart of the asset swap. Offering only
   // spendable accounts keeps a loan from being pointed at a holding or another loan.
   const cashAccounts = (accounts ?? []).filter(account =>
-    account.id !== accountId && CASH_ACCOUNT_TYPES.includes(account.type),
+    account.id !== accountId && isLiveAccount(account) && CASH_ACCOUNT_TYPES.includes(account.type),
   )
 
   async function handleSaveTerms(values: PeerLoanTermsRequest) {

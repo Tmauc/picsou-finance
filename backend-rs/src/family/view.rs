@@ -132,7 +132,7 @@ async fn shared_accounts(conn: &mut DbHandle<'_>, owners: &[i64]) -> sqlx::Resul
         "SELECT {ACCOUNT_COLUMNS} FROM account a \
          JOIN sharing_settings s ON s.member_id = a.member_id AND s.resource_type = 'ACCOUNT' \
          WHERE a.member_id = ANY($1) AND a.deleted_at IS NULL AND ( \
-           (s.sharing_level = 'ALL' AND a.hidden = false) OR \
+           (s.sharing_level = 'ALL' AND a.hidden = false AND a.status <> 'ARCHIVED') OR \
            (s.sharing_level = 'MANUAL' AND EXISTS (SELECT 1 FROM shared_resource r \
             WHERE r.owner_member_id = a.member_id AND r.resource_type = 'ACCOUNT' AND r.resource_id = a.id))) \
          ORDER BY a.created_at, a.id"

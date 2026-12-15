@@ -146,6 +146,13 @@ describe('AccountCard', () => {
       expect(container.querySelector('img')).toBeNull()
     })
 
+    it('names the bank alone when no bridge is known', () => {
+      const account = { ...baseAccount, provider: null, institution: { name: 'Sumeria', hasLogo: false } }
+      const { getByText, queryByText } = render(<AccountCard account={account} />)
+      expect(getByText('Sumeria')).toBeInTheDocument()
+      expect(queryByText(/viaProvider/)).not.toBeInTheDocument()
+    })
+
     it('keeps the bare provider as the subtitle for an account with no institution', () => {
       const { getByText } = render(<AccountCard account={{ ...simplefin, institution: null }} />)
 
@@ -330,6 +337,24 @@ describe('AccountCard', () => {
 
       expect(await findByText(/accounts\.lastSync/)).toBeInTheDocument()
       expect(queryByText('accounts.syncStale')).not.toBeInTheDocument()
+    })
+
+    it('says the status of an account, and flags neither a paused nor a closed one', () => {
+      const account = { ...baseAccount, lastSyncedAt: '2024-01-01T00:00:00Z' }
+      const { queryByText, getByText, rerender } = render(
+        <AccountCard account={{ ...account, status: 'INACTIVE' }} />,
+      )
+      expect(getByText('accounts.status.INACTIVE')).toBeInTheDocument()
+      expect(queryByText('accounts.syncStale')).not.toBeInTheDocument()
+
+      rerender(<AccountCard account={{ ...account, status: 'CLOSED', closedAt: '2026-01-31' }} />)
+      expect(getByText('accounts.status.CLOSED')).toBeInTheDocument()
+      expect(getByText('accounts.status.closedOn')).toBeInTheDocument()
+      expect(queryByText(/accounts\.lastSync/)).not.toBeInTheDocument()
+
+      rerender(<AccountCard account={{ ...account, status: 'ACTIVE' }} />)
+      expect(queryByText(/accounts\.status/)).not.toBeInTheDocument()
+      expect(getByText('accounts.syncStale')).toBeInTheDocument()
     })
 
     it('never flags a manual account', () => {

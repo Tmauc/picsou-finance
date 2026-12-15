@@ -135,7 +135,11 @@ envelopes tabs:
 - A recurring series follows the account of its latest linked transaction, else of the latest one of
   the last 760 days that carries its name (a yearly charge is never detected, so never linked). With
   neither, it is left out of `joint`. A series the co-payer pays still counts for the member's part only.
-- Writes answer with the member's own view, whatever the scope on screen.
+- Each scope has its own envelopes (`budget.scope`, one per category and scope, `V9177`). `GET
+  /api/budgets` lists those of the scope asked for, a new one takes the `scope` of its body (`me`
+  by default) and an edit keeps the one it has. The envelope shown next to a category spending is
+  always the member's own.
+- Other writes answer with the member's own view, whatever the scope on screen.
 
 ### Overview insights (`budget/insights.rs`)
 

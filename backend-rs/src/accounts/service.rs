@@ -25,7 +25,7 @@ use crate::ledger::manual_transactions::{
     TransactionResponse,
 };
 use crate::ledger::model::{
-    Account, AccountDisplayPref, AccountType, BalanceSnapshot, SnapshotSource,
+    Account, AccountDisplayPref, AccountStatus, AccountType, BalanceSnapshot, SnapshotSource,
 };
 use crate::ledger::prices::PriceNeeds;
 use crate::ledger::snapshots::NewSnapshot;
@@ -67,6 +67,43 @@ pub struct AccountRequest {
     /// the stored value on update and defaults to false on create.
     #[serde(default)]
     pub exclude_from_net_worth: Option<bool>,
+    /// Missing keeps the stored status and closing date.
+    pub status: Option<AccountStatus>,
+    /// Read with `status` only.
+    pub closed_at: Option<NaiveDate>,
+}
+
+/// PATCH /api/accounts/{id}: the status alone.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusRequest {
+    pub status: Option<AccountStatus>,
+    pub closed_at: Option<NaiveDate>,
+}
+
+impl ValidateAt for StatusRequest {
+    fn validate_at(&self, check: &mut Check<'_>) {
+        check.errors.not_null("status", self.status.as_ref());
+        check.past_or_present("closedAt", self.closed_at);
+    }
+}
+
+/// Sets the status, and the closing date that only a closed or archived account keeps.
+fn apply_status(
+    account: &mut Account,
+    status: AccountStatus,
+    closed_at: Option<NaiveDate>,
+) -> AppResult<()> {
+    account.status = status;
+    account.closed_at = closed_at.filter(|_| !status.is_open());
+    if let (Some(opened), Some(closed)) = (account.opened_at, account.closed_at)
+        && closed < opened
+    {
+        return Err(AppError::BadRequest(
+            "An account cannot be closed before it was opened".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 impl ValidateAt for AccountRequest {
@@ -110,7 +147,8 @@ impl ValidateAt for AccountRequest {
         }
         check
             .decimal_min("currentBalance", self.current_balance, "0", true)
-            .past_or_present("openedAt", self.opened_at);
+            .past_or_present("openedAt", self.opened_at)
+            .past_or_present("closedAt", self.closed_at);
     }
 }
 
@@ -327,13 +365,15 @@ pub async fn find_all(
     auth: Auth,
     RawQuery(query): RawQuery,
 ) -> AppResult<axum::Json<Vec<AccountResponse>>> {
-    let include_hidden = Params::parse(query.as_deref()).boolean("includeHidden", false)?;
+    let params = Params::parse(query.as_deref());
+    let include_hidden = params.boolean("includeHidden", false)?;
+    let include_archived = params.boolean("includeArchived", false)?;
     let mut conn = state.db.pool_handle();
     let mut list = access::readable_accounts(&mut conn, auth.member_id).await?;
     super::scale::fix_accounts(&mut list);
-    if !include_hidden {
-        list.retain(|a| !a.hidden);
-    }
+    list.retain(|a| {
+        (include_hidden || !a.hidden) && (include_archived || a.status != AccountStatus::Archived)
+    });
     let shares = access::shares_for(&mut conn, &list, auth.member_id).await?;
     let prefs = prefs_by_account(&mut conn, auth.member_id).await?;
     let out = responses_for_viewer(
@@ -415,9 +455,12 @@ pub async fn create(
     new.opened_at = req.opened_at;
     new.exclude_from_net_worth = req.exclude_from_net_worth.unwrap_or(false);
     let mut account = accounts::insert(&mut tx, &new, state.clock.now()).await?;
-    // NewAccount leaves the tracked fund unset: a requested one is written onto the new row.
-    if let Some(isin) = req.tracked_isin() {
-        account.tracked_isin = Some(isin);
+    // NewAccount leaves the tracked fund and the status unset: both are written onto the new row.
+    if req.tracked_isin().is_some() || req.status.is_some() {
+        account.tracked_isin = req.tracked_isin();
+        if let Some(status) = req.status {
+            apply_status(&mut account, status, req.closed_at)?;
+        }
         account = accounts::update(&mut tx, &account, state.clock.now()).await?;
     }
     // Java answers with the entity it just saved: the balance keeps the scale it was sent with.
@@ -562,6 +605,9 @@ pub async fn update(
     }
     if let Some(exclude) = req.exclude_from_net_worth {
         account.exclude_from_net_worth = exclude;
+    }
+    if let Some(status) = req.status {
+        apply_status(&mut account, status, req.closed_at)?;
     }
     match account.account_type {
         AccountType::Scpi => {
@@ -802,6 +848,33 @@ pub async fn set_hidden(
         None,
         None,
         state.clock.today(),
+    )
+    .await?;
+    Ok(axum::Json(response))
+}
+
+pub async fn set_status(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<i64>,
+    ValidJson(req): ValidJson<StatusRequest>,
+) -> AppResult<axum::Json<AccountResponse>> {
+    let mut tx = state.db.begin().await?;
+    let mut account =
+        super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+    apply_status(
+        &mut account,
+        req.status.unwrap_or(AccountStatus::Active),
+        req.closed_at,
+    )?;
+    let saved = accounts::update(&mut tx, &account, state.clock.now()).await?;
+    account.updated_at = saved.updated_at;
+    tx.commit().await?;
+    let response = viewer_response(
+        &state,
+        &mut state.db.pool_handle(),
+        &account,
+        auth.member_id,
     )
     .await?;
     Ok(axum::Json(response))

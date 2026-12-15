@@ -203,7 +203,9 @@ async fn resolve_account_ids(
     Ok(accounts
         .into_iter()
         .filter(|a| {
-            !a.exclude_from_net_worth && a.parent_account_id.is_none_or(|p| !listed.contains(&p))
+            !a.exclude_from_net_worth
+                && a.status.is_open()
+                && a.parent_account_id.is_none_or(|p| !listed.contains(&p))
         })
         .map(|a| a.id)
         .collect())

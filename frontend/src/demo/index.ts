@@ -297,7 +297,8 @@ let _demoDeletedAccounts: DeletedAccount[] = [
   },
 ]
 
-handlers.set(key('GET', '/accounts'), () => _demoAccounts)
+handlers.set(key('GET', '/accounts'), (config) =>
+  _demoAccounts.filter((a) => a.status !== 'ARCHIVED' || config.params?.includeArchived))
 handlers.set(key('GET', '/accounts/deleted'), () => _demoDeletedAccounts)
 handlers.set(key('POST', '/accounts/:id/restore'), (_config, { id }) => {
   const accountId = Number(id)
@@ -424,10 +425,6 @@ handlers.set(key('POST', '/accounts'), (config) => {
     ticker: body.ticker ?? null,
     createdAt: new Date().toISOString(),
   }
-})
-handlers.set(key('PUT', '/accounts/1'), (config) => {
-  const body = JSON.parse(config.data || '{}')
-  return { ...mockAccounts[0], ...body }
 })
 handlers.set(key('DELETE', '/accounts/1'), () => ({}))
 
@@ -899,27 +896,19 @@ handlers.set(key('GET', '/prices/:ticker/intraday'), (_config, { ticker }) => {
 })
 
 // Account details: transactions for all accounts
-for (let i = 1; i <= mockAccounts.length; i++) {
+for (const { id: i } of mockAccounts) {
   handlers.set(key('GET', `/accounts/${i}/transactions`), (config) =>
     withPeerLoanLinks(i === mockAccounts.find((account) => account.type === 'CHECKING')?.id
       ? mockTransactionSearch({ ...config.params, accountId: i })
       : mockTransactions[i] ?? []))
 }
 
-// Pocket rename (accounts 9 and 10) — re-uses the standard PUT /accounts/:id shape.
-// Reassigns _demoAccounts to a NEW array so TanStack Query detects the change
-// (replaceEqualDeep bails early on same-reference without inspecting contents).
-handlers.set(key('PUT', '/accounts/9'), (config) => {
+// Account edits (name, status...). Reassigns _demoAccounts to a NEW array so TanStack Query
+// detects the change (replaceEqualDeep bails early on same-reference without inspecting contents).
+handlers.set(key('PUT', '/accounts/:id'), (config, { id }) => {
   const body = JSON.parse(config.data || '{}')
-  const updated = { ..._demoAccounts[8], ...body }
-  _demoAccounts = _demoAccounts.map((a, i) => i === 8 ? updated : a)
-  return updated
-})
-handlers.set(key('PUT', '/accounts/10'), (config) => {
-  const body = JSON.parse(config.data || '{}')
-  const updated = { ..._demoAccounts[9], ...body }
-  _demoAccounts = _demoAccounts.map((a, i) => i === 9 ? updated : a)
-  return updated
+  _demoAccounts = _demoAccounts.map((a) => a.id === Number(id) ? { ...a, closedAt: null, ...body } : a)
+  return _demoAccounts.find((a) => a.id === Number(id)) ?? {}
 })
 
 // ─── Savings livrets ─────────────────────────────────────────────────────────

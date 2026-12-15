@@ -1,6 +1,6 @@
-# Feature: Account Visibility (hidden accounts)
+# Feature: Account Visibility (hidden accounts) and Status
 
-> Last updated: 2026-11-27
+> Last updated: 2026-12-15
 
 ## Context
 
@@ -114,6 +114,34 @@ categorization queue leave hidden accounts out).
 - `frontend/src/pages/sync/AccountsVisibilityTab.tsx` — the "All current accounts" tab UI
 - `frontend/src/pages/sync/SyncPage.tsx` — tab wiring
 
+## Account status
+
+`account.status` (`V9177`, SQLite `V9023`) says where an account is in its life, next to `hidden`,
+which stays a display preference. `closed_at` is an optional date, kept on a closed or archived
+account only. `GET /api/accounts` returns both, `POST` and `PUT` accept them (a missing `status`
+keeps the stored one), and `PATCH /api/accounts/{id}` takes the two alone.
+
+| Status | Today's figures (totals, allocation, left to live on, forecast, selectors) | Past figures (net-worth curve, cashflow, spending, transactions) |
+|---|---|---|
+| `ACTIVE` | Counted | Counted |
+| `INACTIVE` | Counted; no stale-sync warning | Counted |
+| `CLOSED` | Left out, whatever balance the bank left behind | Counted up to `closed_at`, 0 from the day after |
+| `ARCHIVED` | Left out | Left out |
+
+- `Account::is_live` (displayed and open) is the test for today's figures, `is_displayed` (not
+  hidden, not archived) the one for past figures. SQL filters use `a.status <> 'ARCHIVED'` next to
+  `a.hidden = false`.
+- A closed account without a `closed_at` keeps its curve until yesterday and counts 0 today.
+- A recurring series whose last payment left a closed account leaves the upcoming charges and the
+  forecast; its past payments stay out of the everyday spending average.
+- The couple page lists the open joint accounts only, and its 3, 6 and 12-month windows still read
+  what the closed ones spent.
+- Syncs, exports and daily snapshots ignore the status, as they ignore `hidden`.
+- `GET /api/accounts` leaves archived accounts out; `?includeArchived=true` brings them back. The
+  `/accounts` page folds the closed and archived ones under `Closed accounts (N)` in every tab
+  (`ClosedAccountsSection`), closed by default. The status is set in the account edit form.
+- Frontend lists filter with `isLiveAccount` (`features/accounts/status.ts`).
+
 ## Technical choices
 
 | Choice | Why | Rejected alternative |
@@ -151,6 +179,9 @@ categorization queue leave hidden accounts out).
   - `findAll_includesHiddenAccounts_whenRequested()`
   - `setHidden_persistsFlag_forOwnedAccount()`
   - `setHidden_throws_whenAccountNotOwnedByMember()`
+
+- `backend-rs/tests/integration/accounts/status.rs`: the status endpoints, the distribution without
+  closed accounts and the history that keeps them.
 
 No frontend test exists yet for `AccountsVisibilityTab.tsx` or the visibility-related hooks
 (`useAllAccounts`, `useToggleAccountVisibility`, `useAccountTree`).

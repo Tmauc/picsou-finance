@@ -12,6 +12,7 @@ column	access_key	scopes	text
 column	access_key	updated_at	timestamptz
 column	account	card_nature	varchar
 column	account	cash_balance	numeric
+column	account	closed_at	date
 column	account	color	varchar
 column	account	created_at	timestamptz
 column	account	currency	varchar
@@ -41,6 +42,7 @@ column	account	requisition_id	int8
 column	account	reward_points	int8
 column	account	scheduled_payment_cadence	varchar
 column	account	scheduled_payment_eur	numeric
+column	account	status	varchar
 column	account	ticker	varchar
 column	account	tracked_isin	varchar
 column	account	type	account_type
@@ -124,6 +126,7 @@ column	budget	created_at	timestamptz
 column	budget	id	int8
 column	budget	member_id	int8
 column	budget	monthly_limit	numeric
+column	budget	scope	varchar
 column	budget	updated_at	timestamptz
 column	budget_settings	ai_categorization_enabled	bool
 column	budget_settings	ai_confidence_threshold	int4

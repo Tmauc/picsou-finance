@@ -126,7 +126,7 @@ pub async fn suggestions(
     let candidates: Vec<Account> = accounts::find_visible_by_member(&state.db, auth.member_id)
         .await?
         .into_iter()
-        .filter(|a| !a.is_manual)
+        .filter(|a| !a.is_manual && a.is_live())
         .collect();
     let ids: Vec<i64> = candidates.iter().map(|a| a.id).collect();
     let configured = model::configured_accounts(&state.db, &ids).await?;

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useGoals, useCreateGoal, useUpdateGoal, useDeleteGoal } from '@/features/goals/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
+import { isLiveAccount } from '@/features/accounts/status'
 import { useMemberProfile } from '@/features/profile/hooks'
 import { AllocationPicker } from './AllocationPicker'
 import {
@@ -128,6 +129,9 @@ export function GoalsPage() {
   const validAccountIds = loadedAccountIds
     ? form.accountIds.filter((id) => loadedAccountIds.has(id))
     : []
+
+  // A closed account is offered only while the goal still holds it.
+  const selectableAccounts = (accounts ?? []).filter((a) => isLiveAccount(a) || form.accountIds.includes(a.id))
 
   const openCreate = () => {
     formSessionRef.current += 1
@@ -481,7 +485,7 @@ export function GoalsPage() {
             <div className="flex flex-col gap-2">
               <Label>{t('goals.includedAccounts')}</Label>
               <div className="flex flex-col gap-2 max-h-40 overflow-y-auto">
-                {(accounts ?? []).map((a) => (
+                {selectableAccounts.map((a) => (
                   <label
                     key={a.id}
                     className="flex items-center gap-2.5 cursor-pointer select-none"

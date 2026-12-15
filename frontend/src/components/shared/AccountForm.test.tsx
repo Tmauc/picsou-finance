@@ -449,4 +449,28 @@ describe('AccountForm bank field', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ name: 'Tricount', excludeFromNetWorth: true })
   })
+
+  it('offers the status on edit only, and a closing date once closed', async () => {
+    institutionSearch.current = { data: undefined }
+    const onSubmit = vi.fn()
+    const { unmount } = render(<AccountForm open onOpenChange={vi.fn()} onSubmit={vi.fn()} />)
+    expect(screen.queryByLabelText('accounts.status.label')).not.toBeInTheDocument()
+    unmount()
+
+    render(
+      <AccountForm
+        open
+        onOpenChange={vi.fn()}
+        onSubmit={onSubmit}
+        defaultValues={{ name: 'Old bank', status: 'ACTIVE', closedAt: '2026-01-31' }}
+      />,
+    )
+    expect(screen.queryByLabelText('accounts.status.closedAt')).not.toBeInTheDocument()
+    chooseSelectOption(screen.getByLabelText('accounts.status.label'), 'accounts.status.CLOSED')
+    expect(screen.getByLabelText('accounts.status.closedAt')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ status: 'CLOSED', closedAt: '2026-01-31' })
+  })
 })

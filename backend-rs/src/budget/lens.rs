@@ -9,6 +9,7 @@ use std::str::FromStr;
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
 
 use super::repo::{amount_in_eur, effective_share, weigh_eur};
 use crate::db::Db;
@@ -16,7 +17,8 @@ use crate::ledger::access;
 use crate::ledger::model::Account;
 use crate::ledger::prices::PriceRead;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Scope {
     /// Each row for the member's share: the row's own override, else the account's split.
     #[default]
@@ -27,16 +29,27 @@ pub enum Scope {
     Household,
 }
 
+impl Scope {
+    pub const ALL: [Self; 3] = [Self::Me, Self::Joint, Self::Household];
+
+    /// The name in a query string and in the `budget.scope` column.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Me => "me",
+            Self::Joint => "joint",
+            Self::Household => "household",
+        }
+    }
+}
+
 impl FromStr for Scope {
     type Err = ();
 
     fn from_str(value: &str) -> Result<Self, ()> {
-        match value.to_ascii_lowercase().as_str() {
-            "me" => Ok(Self::Me),
-            "joint" => Ok(Self::Joint),
-            "household" => Ok(Self::Household),
-            _ => Err(()),
-        }
+        Self::ALL
+            .into_iter()
+            .find(|scope| value.eq_ignore_ascii_case(scope.as_str()))
+            .ok_or(())
     }
 }
 
@@ -68,7 +81,7 @@ pub(super) async fn co_payer_accounts(db: &Db, member_id: i64) -> sqlx::Result<H
     Ok(ids.into_iter().collect())
 }
 
-/// The visible accounts a lens reads, and how much of each row counts.
+/// The visible accounts a lens reads (closed ones included, for their history), and how much of each row counts.
 pub(super) struct Perimeter {
     scope: Scope,
     pub accounts: Vec<Account>,
@@ -83,7 +96,7 @@ impl Perimeter {
     pub async fn load(db: &Db, member_id: i64, lens: Lens) -> sqlx::Result<Self> {
         let mut conn = db.pool_handle();
         let mut accounts = access::readable_accounts(&mut conn, member_id).await?;
-        accounts.retain(|a| !a.hidden && (lens.off_net_worth || !a.exclude_from_net_worth));
+        accounts.retain(|a| a.is_displayed() && (lens.off_net_worth || !a.exclude_from_net_worth));
         let mut shares = access::shares_for(&mut conn, &accounts, member_id).await?;
         let mut co_payer_totals = HashMap::new();
         match lens.scope {

@@ -1,8 +1,9 @@
 import { Suspense, useState, useMemo } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { useAccounts, useAccountTree, useSetDisplayOrder, useSetListCollapsed } from '@/features/accounts/hooks'
+import { useAccounts, useAccountTree, useArchivedAccounts, useSetDisplayOrder, useSetListCollapsed } from '@/features/accounts/hooks'
 import { orderAccountsForList, splitCollapsed } from '@/features/accounts/display'
+import { isLiveAccount } from '@/features/accounts/status'
 import { useHistory } from '@/features/history/hooks'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
 import { usePeerLoansOverview } from '@/features/peer-loans/hooks'
@@ -12,6 +13,7 @@ import { lazyWithRetry } from '@/lib/chunk-reload'
 import { ExportAccountsModal } from '@/components/shared/ExportAccountsModal'
 import { AddScpiModal } from '@/components/scpi/AddScpiModal'
 import { AccountCard } from '@/components/shared/AccountCard'
+import { ClosedAccountsSection } from '@/components/shared/ClosedAccountsSection'
 import { AccountsStackedChart } from '@/components/shared/AccountsStackedChart'
 import { NetWorthChart } from '@/components/shared/NetWorthChart'
 import { type TimeRange } from '@/components/shared/TimeRangeSelector'
@@ -151,6 +153,7 @@ export function AccountsPage() {
   const navigate = useNavigate()
 
   const { data: accounts, isLoading: isAccountsLoading, isError: isAccountsError, refetch: refetchAccounts } = useAccounts()
+  const { data: archivedAccounts } = useArchivedAccounts()
   // The demo adapter has no handler for the export route, and an unhandled route resolves to
   // {} -- which here would download a corrupt workbook instead of failing visibly.
   const demoMode = useAppStore(state => state.demoMode)
@@ -204,8 +207,19 @@ export function AccountsPage() {
   // fallback (parent wallet soft-deleted) that keeps such a pocket from vanishing.
 
   const { nonPocketAccounts: allNonPocketAccounts } = useAccountTree(accounts)
-  const { nonPocketAccounts, walletGroups: allWalletGroups, standaloneAccounts: allStandaloneAccounts } =
-    useAccountTree(visibleAccounts)
+  // A closed account keeps its past in the charts; the totals and the cards above the closed
+  // section only know the live ones.
+  const { nonPocketAccounts } = useAccountTree(visibleAccounts)
+  const liveAccounts = useMemo(() => visibleAccounts?.filter(isLiveAccount), [visibleAccounts])
+  const { nonPocketAccounts: liveNonPockets, walletGroups: allWalletGroups, standaloneAccounts: allStandaloneAccounts } =
+    useAccountTree(liveAccounts)
+  const closedAccounts = useMemo(() => {
+    const types = ASSET_FILTER_MAP[filter]
+    return orderAccountsForList([
+      ...(visibleAccounts ?? []).filter((a) => !isLiveAccount(a)),
+      ...(archivedAccounts ?? []),
+    ].filter((a) => !types || types.includes(a.type)))
+  }, [visibleAccounts, archivedAccounts, filter])
 
   const { primaryFilters, overflowPopulatedFilters, overflowEmptyFilters } = useMemo(() => {
     const populated: AssetFilter[] = []
@@ -240,9 +254,9 @@ export function AccountsPage() {
   // Non-pocket accounts filtered by type
   const filteredNonPockets = useMemo(() => {
     const types = ASSET_FILTER_MAP[filter]
-    if (!types) return nonPocketAccounts
-    return nonPocketAccounts.filter((a) => types.includes(a.type))
-  }, [nonPocketAccounts, filter])
+    if (!types) return liveNonPockets
+    return liveNonPockets.filter((a) => types.includes(a.type))
+  }, [liveNonPockets, filter])
 
   // Wallet groups: parents that have child pockets (e.g. Revolut wallet), filtered by
   // the wallet's own type — pockets are shown in full regardless of the asset filter.
@@ -331,12 +345,14 @@ export function AccountsPage() {
   // Cash-only filters (CHECKING, SAVINGS) have PnL = 0 by construction, so show the summed
   // balance history of their accounts over the selected period instead of hiding the chart.
   const isCashFilter = filter === 'CHECKING' || filter === 'SAVINGS'
-  const showBalanceChart = !hasPnl && isCashFilter && filteredNonPockets.length > 0
+  const cashAccounts = isCashFilter
+    ? nonPocketAccounts.filter((a) => ASSET_FILTER_MAP[filter]!.includes(a.type))
+    : []
+  const showBalanceChart = !hasPnl && cashAccounts.length > 0
   const [balanceRange, setBalanceRange] = useState<TimeRange>('1Y')
-  const cashAccountIds = useMemo(
-    () => (showBalanceChart ? filteredNonPockets.filter((a) => !a.excludeFromNetWorth).map((a) => a.id) : []),
-    [showBalanceChart, filteredNonPockets],
-  )
+  const cashAccountIds = showBalanceChart
+    ? cashAccounts.filter((a) => !a.excludeFromNetWorth).map((a) => a.id)
+    : []
   // The full history is fetched once and NetWorthChart crops it to the selected range, so
   // switching ranges never refetches nor unmounts the selector.
   const { data: cashHistoryData, isLoading: isCashHistoryLoading } = useHistory(cashAccountIds, 1200)
@@ -738,7 +754,7 @@ export function AccountsPage() {
             <Skeleton key={i} className="h-32 w-full rounded-xl" />
           ))}
         </div>
-      ) : filteredNonPockets.length === 0 && !showsReceivablesOverview ? (
+      ) : filteredNonPockets.length === 0 && closedAccounts.length === 0 && !showsReceivablesOverview ? (
         <Card>
           <CardContent>
             <EmptyState
@@ -904,6 +920,12 @@ export function AccountsPage() {
               </CardContent>
             </Card>
           )}
+
+          <ClosedAccountsSection key={filter} count={closedAccounts.length}>
+            {closedAccounts.map((account) => (
+              <AccountCard key={account.id} account={account} to={`/accounts/${account.id}`} />
+            ))}
+          </ClosedAccountsSection>
         </div>
       )}
 

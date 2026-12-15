@@ -162,7 +162,7 @@ pub async fn pyramid(
     let accounts: Vec<_> = access::readable_accounts(&mut *conn, member_id)
         .await?
         .into_iter()
-        .filter(|a| !a.hidden && !a.exclude_from_net_worth)
+        .filter(|a| a.is_live() && !a.exclude_from_net_worth)
         .collect();
     let shares = access::shares_for(&mut *conn, &accounts, member_id).await?;
     let batch = ValuationBatch::load(&mut *conn, &accounts).await?;

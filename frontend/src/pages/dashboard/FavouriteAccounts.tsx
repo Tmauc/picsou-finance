@@ -4,6 +4,7 @@ import { TrendDown, TrendUp } from '@phosphor-icons/react'
 import { useAccounts } from '@/features/accounts/hooks'
 import { usePnl } from '@/features/dashboard/hooks'
 import { orderAccountsForList } from '@/features/accounts/display'
+import { isLiveAccount } from '@/features/accounts/status'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { Card, CardContent } from '@/components/ui/card'
@@ -28,7 +29,7 @@ export function FavouriteAccounts({ holdingAccountIds, pnlFromDate }: Props) {
     return <ErrorState title={t('common.error')} onRetry={() => void refetch()} />
   }
 
-  const pinned = orderAccountsForList(accounts?.filter(a => a.dashboardPinned && !a.hidden) ?? [])
+  const pinned = orderAccountsForList(accounts?.filter(a => a.dashboardPinned && !a.hidden && isLiveAccount(a)) ?? [])
   if (pinned.length === 0) return null
 
   return (

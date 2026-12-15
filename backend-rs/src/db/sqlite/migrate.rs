@@ -58,6 +58,8 @@ const V9021_CREATE_SWILE_CONNECTOR: &str =
     include_str!("migrations/V9021__create_swile_connector.sql");
 const V9022_ADD_TRICOUNT_SPLIT_TRANSACTION: &str =
     include_str!("migrations/V9022__add_tricount_split_transaction.sql");
+const V9023_ACCOUNT_STATUS_AND_ENVELOPE_SCOPE: &str =
+    include_str!("migrations/V9023__account_status_and_envelope_scope.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -284,6 +286,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V9022_ADD_TRICOUNT_SPLIT_TRANSACTION,
             checksum: sha256_checksum(V9022_ADD_TRICOUNT_SPLIT_TRANSACTION),
             mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "9023",
+            description: "account status and envelope scope",
+            sql: V9023_ACCOUNT_STATUS_AND_ENVELOPE_SCOPE,
+            checksum: sha256_checksum(V9023_ACCOUNT_STATUS_AND_ENVELOPE_SCOPE),
+            mode: MigrationMode::TableRebuild,
         },
     ]
 }

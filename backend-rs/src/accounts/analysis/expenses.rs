@@ -108,7 +108,7 @@ pub async fn estimate(
             continue;
         };
         // A hidden account is often a second sync of a visible one: its debits would count twice.
-        if account.hidden
+        if !account.is_displayed()
             || account.account_type != AccountType::Checking
             || t.amount >= Decimal::ZERO
             || t.budget_neutral

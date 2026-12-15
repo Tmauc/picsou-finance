@@ -82,14 +82,14 @@ pub async fn find_all_by_member<'e>(
     .await
 }
 
-/// The member's accounts that are not hidden, in creation order.
+/// The member's accounts that are neither hidden nor archived, in creation order.
 pub async fn find_visible_by_member<'e>(
     db: impl DbExec<'e>,
     member_id: i64,
 ) -> sqlx::Result<Vec<Account>> {
     crate::db::query_as(&format!(
         "{} ORDER BY a.created_at, a.id",
-        select("a.member_id = $1 AND a.hidden = false")
+        select("a.member_id = $1 AND a.hidden = false AND a.status <> 'ARCHIVED'")
     ))
     .bind(member_id)
     .fetch_all(db)
@@ -567,7 +567,7 @@ pub async fn update<'e>(
          color = $16, iban = $17, ticker = $18, logo_url = $19, logo_key = $20, institution_name = $21, \
          institution_domain = $22, requisition_id = $23, opened_at = $24, provider_invested_eur = $25, \
          provider_paid_in_eur = $26, scheduled_payment_eur = $27, scheduled_payment_cadence = $28, deleted_at = $29, \
-         parent_account_id = $30, hidden = $31, exclude_from_net_worth = $32, tracked_isin = $33, updated_at = $34 WHERE id = $1 RETURNING {ACCOUNT_RETURNING}"
+         parent_account_id = $30, hidden = $31, exclude_from_net_worth = $32, tracked_isin = $33, status = $34, closed_at = $35, updated_at = $36 WHERE id = $1 RETURNING {ACCOUNT_RETURNING}"
     ))
     .bind(account.id)
     .bind(account.member_id)
@@ -602,6 +602,8 @@ pub async fn update<'e>(
     .bind(account.hidden)
     .bind(account.exclude_from_net_worth)
     .bind(&account.tracked_isin)
+    .bind(account.status)
+    .bind(account.closed_at)
     .bind(now)
     .fetch_one(db)
     .await

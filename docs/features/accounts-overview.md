@@ -19,16 +19,17 @@ buttons (pin, edit, more) then crushed its title to a letter a line.
 
 ### Account card anatomy
 
-`AccountCard` renders every account to the same five-line shape, so the grid stays on one
+`AccountCard` renders every account to the same six-line shape, so the grid stays on one
 rhythm whatever the asset:
 
 | Line | Bank / broker / crypto account | Property (`REAL_ESTATE`) |
 |---|---|---|
 | Mark | wallet logo key, connector logo, bundled brand asset, or color circle — see [bank-logos.md](./bank-logos.md) | the property-kind glyph on a tint of the account color |
-| Name | `name` + type badge + co-ownership share | same |
-| Subtitle | `provider` | property kind and city, joined by ` · ` |
+| Name | `name`, on its own line and never truncated | same |
+| Badges | type, status when not active, budget only, co-ownership share; they wrap | same |
+| Subtitle | the bank, then `via` the bridge when there is one; else `provider` | property kind and city, joined by ` · ` |
 | Balance | `currentBalanceEur` (negated and red for a `LOAN`) | same |
-| Freshness | `lastSyncedAt`, graded green → yellow → orange → red by age | `realEstate.lastValuedAt`, graded on the monthly scale |
+| Freshness | `closedAt` on a closed account; else `lastSyncedAt`, graded green → yellow → orange → red by age | `realEstate.lastValuedAt`, graded on the monthly scale |
 
 A property is a manual account: it has no `provider` and nothing ever writes its
 `lastSyncedAt`, so before this shape it rendered two lines shorter than its neighbours *and*
