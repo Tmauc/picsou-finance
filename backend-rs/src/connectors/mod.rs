@@ -22,6 +22,7 @@ pub mod seams;
 pub mod sidecar;
 pub mod sofidy;
 pub mod trade_republic;
+pub mod tricount;
 
 use std::collections::HashMap;
 
@@ -55,6 +56,7 @@ pub fn register(routes: &mut Routes) {
     revolut::register(routes);
     sofidy::register(routes);
     trade_republic::register(routes);
+    tricount::register(routes);
 }
 
 /// The connectors' shared state, held by AppState as state.connectors.

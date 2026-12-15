@@ -7,6 +7,7 @@ mod ibkr;
 mod louve;
 mod member_sync;
 mod simplefin;
+mod tricount;
 mod wallets;
 mod wise;
 mod yomoni;

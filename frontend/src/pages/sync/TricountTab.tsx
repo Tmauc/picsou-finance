@@ -1,0 +1,944 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import {
+  ArrowCounterClockwise,
+  ArrowsClockwise,
+  CaretDown,
+  CaretRight,
+  Check,
+  LinkBreak,
+  Link as LinkIcon,
+  MagnifyingGlass,
+  PencilSimple,
+  Prohibit,
+  Trash,
+} from '@phosphor-icons/react'
+import { AlertBanner } from '@/components/shared/AlertBanner'
+import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { ErrorState } from '@/components/shared/ErrorState'
+import { NativeSelect } from '@/components/shared/NativeSelect'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Separator } from '@/components/ui/separator'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  useCreateTricountConnection,
+  useDeleteTricountConnection,
+  useIgnoreTricountEntry,
+  useMatchTricountEntry,
+  useSyncTricountConnection,
+  useTricountConnections,
+  useTricountEntries,
+  useTricountEntryCandidates,
+  useTricountPreview,
+  useUnlinkTricountEntry,
+} from '@/features/tricount/hooks'
+import { formatApiError } from '@/lib/errors'
+import { formatDate, formatPercent } from '@/lib/utils'
+import type {
+  TricountConnection,
+  TricountEntryDetail,
+  TricountEntryStatusFilter,
+  TricountMatchStatus,
+  TricountPreviewResponse,
+} from '@/types/api'
+
+function formatSharePercent(pct: number): string {
+  const rounded = Math.round(pct * 10) / 10
+  return formatPercent(rounded, {
+    fractionDigits: Number.isInteger(rounded) ? 0 : 1,
+  })
+}
+
+function matchBadgeKey(status: TricountMatchStatus): string {
+  switch (status) {
+    case 'MATCHED_EXACT':
+      return 'sync.tricount.entries.matchType.exact'
+    case 'MATCHED_FUZZY':
+      return 'sync.tricount.entries.matchType.fuzzy'
+    case 'MATCHED_MANUAL':
+      return 'sync.tricount.entries.matchType.manual'
+    default:
+      return 'sync.tricount.entries.matchType.manual'
+  }
+}
+
+function RemapDialog({
+  entry,
+  onClose,
+  onSelect,
+  busy,
+}: {
+  entry: TricountEntryDetail | null
+  onClose: () => void
+  onSelect: (entryId: number, transactionId: number) => Promise<void>
+  busy: boolean
+}) {
+  const { t } = useTranslation()
+  const [search, setSearch] = useState('')
+  const { data: candidates, isLoading, isError, refetch } = useTricountEntryCandidates(
+    entry?.id ?? null,
+    search,
+  )
+
+  return (
+    <Dialog
+      open={entry != null}
+      onOpenChange={(open) => {
+        if (!open) {
+          setSearch('')
+          onClose()
+        }
+      }}
+    >
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>{t('sync.tricount.entries.remapTitle')}</DialogTitle>
+          {entry && (
+            <DialogDescription>
+              {entry.description} · {formatDate(entry.entryDate)}
+            </DialogDescription>
+          )}
+        </DialogHeader>
+
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="tricount-remap-search">{t('sync.tricount.entries.remapSearchLabel')}</Label>
+            <Input
+              id="tricount-remap-search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t('sync.tricount.entries.remapSearchPlaceholder')}
+            />
+          </div>
+
+          {isLoading && <Skeleton className="h-24 w-full rounded-xl" />}
+          {!isLoading && isError && (
+            <ErrorState message={t('sync.tricount.review.error')} onRetry={() => void refetch()} />
+          )}
+          {!isLoading && !isError && candidates && candidates.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              {t('sync.tricount.entries.remapEmpty')}
+            </p>
+          )}
+          {!isLoading && !isError && candidates && candidates.length > 0 && entry && (
+            <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+              {candidates.map((cand) => (
+                <div
+                  key={cand.transactionId}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-foreground">
+                      {cand.merchantLabel || cand.description}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatDate(cand.date)} · {cand.accountName} ·{' '}
+                      {t('common.labelColon', { label: t('sync.tricount.review.resultingShare') })}{' '}
+                      <CurrencyDisplay
+                        value={cand.resultingPersonalAmount}
+                        currency={cand.currency}
+                        showSign
+                        className="font-medium text-foreground tabular-nums"
+                      />{' '}
+                      ({formatSharePercent(cand.resultingPersonalSharePercent)})
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <CurrencyDisplay
+                      value={cand.amount}
+                      currency={cand.currency}
+                      showSign
+                      className="text-sm font-semibold tabular-nums"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void onSelect(entry.id, cand.transactionId)}
+                    >
+                      <LinkIcon className="size-3.5" aria-hidden="true" />
+                      {t('sync.tricount.review.link')}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setSearch('')
+              onClose()
+            }}
+          >
+            {t('common.cancel')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function EntriesInspector({
+  conn,
+  statusFilter,
+  onStatusFilterChange,
+}: {
+  conn: TricountConnection
+  statusFilter: TricountEntryStatusFilter
+  onStatusFilterChange: (next: TricountEntryStatusFilter) => void
+}) {
+  const { t } = useTranslation()
+  const [searchQuery, setSearchQuery] = useState('')
+  const [remapEntry, setRemapEntry] = useState<TricountEntryDetail | null>(null)
+
+  const { data, isLoading, isError, refetch } = useTricountEntries(
+    conn.id,
+    statusFilter,
+    searchQuery,
+    true,
+  )
+  const matchMutation = useMatchTricountEntry()
+  const unlinkMutation = useUnlinkTricountEntry()
+  const ignoreMutation = useIgnoreTricountEntry()
+  const busy = matchMutation.isPending || unlinkMutation.isPending || ignoreMutation.isPending
+
+  const counts = data?.counts ?? {
+    all:
+      conn.needsReviewCount +
+      conn.matchedCount +
+      conn.coPayerImportedCount +
+      conn.settlementCount +
+      conn.ignoredCount,
+    needsReview: conn.needsReviewCount,
+    matched: conn.matchedCount,
+    coPayerImported: conn.coPayerImportedCount,
+    settlement: conn.settlementCount,
+    ignored: conn.ignoredCount,
+  }
+  const entries = data?.entries ?? []
+
+  async function handleLink(entryId: number, transactionId: number) {
+    try {
+      await matchMutation.mutateAsync({ entryId, transactionId })
+      setRemapEntry(null)
+      toast.success(t('sync.tricount.review.linked'))
+    } catch (err) {
+      toast.error(formatApiError(err, t))
+    }
+  }
+
+  async function handleUnlink(entryId: number, isRestore = false) {
+    try {
+      await unlinkMutation.mutateAsync(entryId)
+      toast.success(
+        isRestore ? t('sync.tricount.entries.restored') : t('sync.tricount.entries.unlinked'),
+      )
+    } catch (err) {
+      toast.error(formatApiError(err, t))
+    }
+  }
+
+  async function handleIgnore(entryId: number) {
+    try {
+      await ignoreMutation.mutateAsync(entryId)
+      toast.success(t('sync.tricount.review.ignored'))
+    } catch (err) {
+      toast.error(formatApiError(err, t))
+    }
+  }
+
+  return (
+    <div className="space-y-3 pt-2">
+      {/* Filter tabs + search */}
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <Tabs
+          value={statusFilter}
+          onValueChange={(v) => onStatusFilterChange(v as TricountEntryStatusFilter)}
+        >
+          <TabsList className="max-w-full flex-wrap">
+            <TabsTrigger value="NEEDS_REVIEW" className="min-w-0 flex-none whitespace-nowrap px-2.5">
+              {t('sync.tricount.entries.tabNeedsReview', { count: counts.needsReview })}
+            </TabsTrigger>
+            <TabsTrigger value="MATCHED" className="min-w-0 flex-none whitespace-nowrap px-2.5">
+              {t('sync.tricount.entries.tabMatched', { count: counts.matched })}
+            </TabsTrigger>
+            <TabsTrigger
+              value="IMPORTED_CO_PAYER"
+              className="min-w-0 flex-none whitespace-nowrap px-2.5"
+            >
+              {t('sync.tricount.entries.tabCoPayer', { count: counts.coPayerImported })}
+            </TabsTrigger>
+            <TabsTrigger value="SETTLEMENT" className="min-w-0 flex-none whitespace-nowrap px-2.5">
+              {t('sync.tricount.entries.tabSettlement', { count: counts.settlement })}
+            </TabsTrigger>
+            <TabsTrigger value="IGNORED" className="min-w-0 flex-none whitespace-nowrap px-2.5">
+              {t('sync.tricount.entries.tabIgnored', { count: counts.ignored })}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+
+        <div className="relative w-full lg:w-64">
+          <MagnifyingGlass
+            className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label={t('sync.tricount.entries.searchLabel')}
+            placeholder={t('sync.tricount.entries.searchPlaceholder')}
+            className="pl-8"
+          />
+        </div>
+      </div>
+
+      {isLoading && <Skeleton className="h-24 w-full rounded-xl" />}
+      {!isLoading && isError && (
+        <ErrorState message={t('sync.tricount.review.error')} onRetry={() => void refetch()} />
+      )}
+      {!isLoading && !isError && entries.length === 0 && (
+        <p className="py-3 text-sm text-muted-foreground">{t('sync.tricount.entries.empty')}</p>
+      )}
+
+      {!isLoading && !isError && entries.length > 0 && (
+        <div className="space-y-2.5">
+          {entries.map((entry) => {
+            const isMatched =
+              entry.matchStatus === 'MATCHED_EXACT' ||
+              entry.matchStatus === 'MATCHED_FUZZY' ||
+              entry.matchStatus === 'MATCHED_MANUAL'
+            const isPending = entry.matchStatus === 'NEEDS_REVIEW'
+            const isIgnored = entry.matchStatus === 'IGNORED'
+
+            if (isMatched) {
+              const mt = entry.matchedTransaction
+              return (
+                <div
+                  key={entry.id}
+                  className="space-y-2.5 rounded-xl border border-border/60 bg-muted/20 p-3"
+                >
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    {/* Left: Tricount entry */}
+                    <div className="space-y-1 rounded-lg border border-border/50 bg-background p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          {t('sync.tricount.entries.tricountSide')}
+                        </span>
+                        <Badge variant="secondary">{t(matchBadgeKey(entry.matchStatus))}</Badge>
+                      </div>
+                      <p className="text-sm font-medium break-words text-foreground">
+                        {entry.description}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span>
+                          {formatDate(entry.entryDate)} · {entry.payerName}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 tabular-nums">
+                          <span>{t('common.labelColon', { label: t('sync.tricount.review.yourShare') })}</span>
+                          <CurrencyDisplay
+                            value={entry.selfShare}
+                            currency={entry.currency}
+                            className="font-medium text-foreground tabular-nums"
+                          />
+                          <span>/</span>
+                          <CurrencyDisplay
+                            value={entry.totalAmount}
+                            currency={entry.currency}
+                            className="font-medium text-foreground tabular-nums"
+                          />
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Right: Linked bank transaction */}
+                    <div className="space-y-1 rounded-lg border border-border/50 bg-background p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          {t('sync.tricount.entries.bankSide')}
+                        </span>
+                        {mt?.personalSharePercent != null && (
+                          <Badge variant="outline" className="tabular-nums">
+                            {formatSharePercent(mt.personalSharePercent)}
+                          </Badge>
+                        )}
+                      </div>
+                      {mt ? (
+                        <>
+                          <p className="text-sm font-medium break-words text-foreground">
+                            {mt.merchantLabel || mt.description}
+                          </p>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                            <span>
+                              {formatDate(mt.date)} · {mt.accountName}
+                            </span>
+                            <CurrencyDisplay
+                              value={mt.amount}
+                              currency={mt.currency}
+                              showSign
+                              className="text-sm font-semibold text-foreground tabular-nums"
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          {t('sync.tricount.entries.missingLinkedTx')}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setRemapEntry(entry)}
+                    >
+                      <PencilSimple className="size-3.5" aria-hidden="true" />
+                      {t('sync.tricount.entries.remapAction')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void handleUnlink(entry.id, false)}
+                    >
+                      <LinkBreak className="size-3.5" aria-hidden="true" />
+                      {t('sync.tricount.entries.unlinkAction')}
+                    </Button>
+                  </div>
+                </div>
+              )
+            }
+
+            return (
+              <div
+                key={entry.id}
+                className="space-y-2.5 rounded-xl border border-border/60 bg-muted/20 p-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium break-words text-foreground">
+                      {entry.description}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatDate(entry.entryDate)} · {entry.payerName} ·{' '}
+                      {t('common.labelColon', { label: t('sync.tricount.review.yourShare') })}{' '}
+                      <CurrencyDisplay
+                        value={entry.selfShare}
+                        currency={entry.currency}
+                        className="font-medium text-foreground tabular-nums"
+                      />
+                    </p>
+                    {entry.matchedTransaction && (
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {entry.matchedTransaction.accountName} ·{' '}
+                        {entry.matchedTransaction.merchantLabel ||
+                          entry.matchedTransaction.description}{' '}
+                        ({formatDate(entry.matchedTransaction.date)})
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <CurrencyDisplay
+                      value={-entry.totalAmount}
+                      currency={entry.currency}
+                      showSign
+                      className="text-sm font-semibold tabular-nums"
+                    />
+                    {isPending && (
+                      <>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => setRemapEntry(entry)}
+                        >
+                          <MagnifyingGlass className="size-3.5" aria-hidden="true" />
+                          {t('sync.tricount.entries.searchMatchAction')}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void handleIgnore(entry.id)}
+                        >
+                          <Prohibit className="size-3.5" aria-hidden="true" />
+                          {t('sync.tricount.review.ignore')}
+                        </Button>
+                      </>
+                    )}
+                    {isIgnored && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void handleUnlink(entry.id, true)}
+                      >
+                        <ArrowCounterClockwise className="size-3.5" aria-hidden="true" />
+                        {t('sync.tricount.entries.restoreAction')}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {isPending && (
+                  entry.candidates.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      {t('sync.tricount.review.noCandidates')}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {t('sync.tricount.review.candidatesTitle')}
+                      </p>
+                      {entry.candidates.map((cand) => (
+                        <div
+                          key={cand.transactionId}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background px-3 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium">
+                              {cand.merchantLabel || cand.description}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {formatDate(cand.date)} · {cand.accountName} ·{' '}
+                              {t('common.labelColon', {
+                                label: t('sync.tricount.review.resultingShare'),
+                              })}{' '}
+                              <CurrencyDisplay
+                                value={cand.resultingPersonalAmount}
+                                currency={cand.currency}
+                                showSign
+                                className="font-medium text-foreground tabular-nums"
+                              />{' '}
+                              ({formatSharePercent(cand.resultingPersonalSharePercent)})
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <CurrencyDisplay
+                              value={cand.amount}
+                              currency={cand.currency}
+                              showSign
+                              className="text-sm font-semibold tabular-nums"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => void handleLink(entry.id, cand.transactionId)}
+                            >
+                              <LinkIcon className="size-3.5" aria-hidden="true" />
+                              {t('sync.tricount.review.link')}
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <RemapDialog
+        entry={remapEntry}
+        onClose={() => setRemapEntry(null)}
+        onSelect={handleLink}
+        busy={busy}
+      />
+    </div>
+  )
+}
+
+function ConnectionCard({ conn }: { conn: TricountConnection }) {
+  const { t } = useTranslation()
+  const syncMutation = useSyncTricountConnection()
+  const deleteMutation = useDeleteTricountConnection()
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [statusFilter, setStatusFilter] = useState<TricountEntryStatusFilter>(() =>
+    conn.needsReviewCount > 0 ? 'NEEDS_REVIEW' : 'MATCHED',
+  )
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteBudgetAccount, setDeleteBudgetAccount] = useState(true)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+
+  const totalEntries =
+    conn.matchedCount +
+    conn.coPayerImportedCount +
+    conn.needsReviewCount +
+    conn.settlementCount +
+    conn.ignoredCount
+
+  function openInspectorOn(tab: TricountEntryStatusFilter) {
+    setStatusFilter(tab)
+    setInspectorOpen(true)
+  }
+
+  async function handleSync() {
+    try {
+      const summary = await syncMutation.mutateAsync(conn.id)
+      toast.success(
+        t('sync.tricount.syncSuccess', {
+          matched: summary.matchedExact + summary.matchedFuzzy,
+          imported: summary.coPayerImported,
+        }),
+      )
+    } catch (err) {
+      toast.error(formatApiError(err, t))
+    }
+  }
+
+  async function handleDelete() {
+    setDeleteError(null)
+    try {
+      await deleteMutation.mutateAsync({ id: conn.id, deleteBudgetAccount })
+      setDeleteOpen(false)
+      toast.success(t('sync.tricount.deleted'))
+    } catch (err) {
+      setDeleteError(formatApiError(err, t))
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+        <div className="min-w-0 space-y-1">
+          <CardTitle className="text-base">{conn.title}</CardTitle>
+          <CardDescription>
+            {t('common.labelColon', { label: t('sync.tricount.memberLabel') })} {conn.selfAlias} · {conn.currency}
+            {conn.lastSyncedAt && (
+              <> · {t('common.labelColon', { label: t('accounts.lastSync') })} {formatDate(conn.lastSyncedAt)}</>
+            )}
+          </CardDescription>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={syncMutation.isPending}
+            onClick={() => void handleSync()}
+          >
+            <ArrowsClockwise className="size-4" aria-hidden="true" />
+            {syncMutation.isPending ? t('common.loading') : t('sync.tricount.syncNow')}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => { setDeleteError(null); setDeleteOpen(true) }}
+            aria-label={t('common.delete')}
+          >
+            <Trash className="size-4 text-destructive" aria-hidden="true" />
+          </Button>
+        </div>
+      </CardHeader>
+
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => openInspectorOn('MATCHED')}
+            className="inline-flex"
+          >
+            <Badge variant="secondary" className="cursor-pointer tabular-nums hover:bg-secondary/80">
+              {t('sync.tricount.stats.matched', { count: conn.matchedCount })}
+            </Badge>
+          </button>
+          <button
+            type="button"
+            onClick={() => openInspectorOn('IMPORTED_CO_PAYER')}
+            className="inline-flex"
+          >
+            <Badge variant="secondary" className="cursor-pointer tabular-nums hover:bg-secondary/80">
+              {t('sync.tricount.stats.coPayerImported', { count: conn.coPayerImportedCount })}
+            </Badge>
+          </button>
+          {conn.needsReviewCount > 0 && (
+            <button
+              type="button"
+              onClick={() => openInspectorOn('NEEDS_REVIEW')}
+              className="inline-flex"
+            >
+              <Badge variant="outline" className="cursor-pointer tabular-nums hover:bg-muted">
+                {t('sync.tricount.stats.needsReview', { count: conn.needsReviewCount })}
+              </Badge>
+            </button>
+          )}
+        </div>
+
+        {totalEntries > 0 && (
+          <div className="space-y-3 pt-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-expanded={inspectorOpen}
+              onClick={() => setInspectorOpen((prev) => !prev)}
+            >
+              {inspectorOpen ? (
+                <CaretDown className="size-4" aria-hidden="true" />
+              ) : (
+                <CaretRight className="size-4" aria-hidden="true" />
+              )}
+              {t('sync.tricount.entries.toggle', { count: totalEntries })}
+            </Button>
+
+            {inspectorOpen && (
+              <EntriesInspector
+                conn={conn}
+                statusFilter={statusFilter}
+                onStatusFilterChange={setStatusFilter}
+              />
+            )}
+          </div>
+        )}
+      </CardContent>
+
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('sync.tricount.deleteTitle')}</DialogTitle>
+            <DialogDescription>
+              {t('sync.tricount.deleteDescription', { title: conn.title })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex items-center gap-2 pt-2">
+            <input
+              id={`delete-budget-acct-${conn.id}`}
+              type="checkbox"
+              checked={deleteBudgetAccount}
+              onChange={(e) => setDeleteBudgetAccount(e.target.checked)}
+              className="h-5 w-5 rounded accent-primary"
+            />
+            <Label htmlFor={`delete-budget-acct-${conn.id}`}>
+              {t('sync.tricount.deleteBudgetAccount')}
+            </Label>
+          </div>
+          {deleteError && (
+            <AlertBanner variant="bordered" role="alert">
+              {deleteError}
+            </AlertBanner>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeleteOpen(false)}
+              disabled={deleteMutation.isPending}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void handleDelete()}
+              disabled={deleteMutation.isPending}
+            >
+              {t('common.delete')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Card>
+  )
+}
+
+export function TricountTab() {
+  const { t } = useTranslation()
+  const { data: connections, isLoading, isError, refetch } = useTricountConnections()
+  const previewMutation = useTricountPreview()
+  const createMutation = useCreateTricountConnection()
+
+  const [urlOrKey, setUrlOrKey] = useState('')
+  const [preview, setPreview] = useState<TricountPreviewResponse | null>(null)
+  const [selfAlias, setSelfAlias] = useState('')
+  const [autoNeutralizeSettlements, setAutoNeutralizeSettlements] = useState(true)
+  const [formError, setFormError] = useState<string | null>(null)
+
+  async function handleVerify(e: React.FormEvent) {
+    e.preventDefault()
+    if (!urlOrKey.trim()) return
+    setFormError(null)
+    try {
+      const result = await previewMutation.mutateAsync(urlOrKey.trim())
+      setPreview(result)
+      setSelfAlias(result.members[0] ?? '')
+    } catch (err) {
+      setPreview(null)
+      setFormError(formatApiError(err, t))
+    }
+  }
+
+  async function handleConnect() {
+    if (!preview || !selfAlias.trim()) return
+    setFormError(null)
+    try {
+      const summary = await createMutation.mutateAsync({
+        urlOrKey: preview.publicKey,
+        selfAlias: selfAlias.trim(),
+        autoNeutralizeSettlements,
+      })
+      toast.success(
+        t('sync.tricount.connected', {
+          title: summary.connection.title,
+        }),
+      )
+      setUrlOrKey('')
+      setPreview(null)
+      setSelfAlias('')
+    } catch (err) {
+      setFormError(formatApiError(err, t))
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('sync.tricount.title')}</CardTitle>
+          <CardDescription>{t('sync.tricount.description')}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <form onSubmit={(e) => void handleVerify(e)} className="space-y-3">
+            <div className="space-y-2">
+              <Label htmlFor="tricount-url-or-key">{t('sync.tricount.linkLabel')}</Label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  id="tricount-url-or-key"
+                  value={urlOrKey}
+                  onChange={(e) => {
+                    setUrlOrKey(e.target.value)
+                    setPreview(null)
+                    setFormError(null)
+                  }}
+                  placeholder={t('sync.tricount.linkPlaceholder')}
+                  className="flex-1"
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={!urlOrKey.trim() || previewMutation.isPending}
+                >
+                  {previewMutation.isPending ? t('common.loading') : t('sync.tricount.verify')}
+                </Button>
+              </div>
+              <p className="text-sm text-muted-foreground">{t('sync.tricount.linkHint')}</p>
+            </div>
+          </form>
+
+          {formError && <AlertBanner role="alert">{formError}</AlertBanner>}
+
+          {preview && (
+            <>
+              <Separator />
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-semibold">{preview.title}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {preview.currency} · {t('sync.tricount.entriesCount', { count: preview.entryCount })}
+                    </p>
+                  </div>
+                  <Badge variant="secondary">
+                    <Check className="size-3.5" aria-hidden="true" />
+                    {t('sync.tricount.verified')}
+                  </Badge>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="tricount-self-alias">{t('sync.tricount.whoAreYou')}</Label>
+                  {preview.members.length > 0 ? (
+                    <NativeSelect
+                      id="tricount-self-alias"
+                      value={selfAlias}
+                      onChange={(e) => setSelfAlias(e.target.value)}
+                    >
+                      {preview.members.map((member) => (
+                        <option key={member} value={member}>
+                          {member}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  ) : (
+                    <Input
+                      id="tricount-self-alias"
+                      value={selfAlias}
+                      onChange={(e) => setSelfAlias(e.target.value)}
+                    />
+                  )}
+                </div>
+
+                <div className="flex min-h-10 items-center gap-2">
+                  <input
+                    id="tricount-auto-neutralize"
+                    type="checkbox"
+                    checked={autoNeutralizeSettlements}
+                    onChange={(e) => setAutoNeutralizeSettlements(e.target.checked)}
+                    className="h-5 w-5 rounded accent-primary"
+                  />
+                  <Label htmlFor="tricount-auto-neutralize">
+                    {t('sync.tricount.autoNeutralizeSettlements')}
+                  </Label>
+                </div>
+
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    disabled={!selfAlias.trim() || createMutation.isPending}
+                    onClick={() => void handleConnect()}
+                  >
+                    {createMutation.isPending
+                      ? t('common.loading')
+                      : t('sync.tricount.connectAndSync')}
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      {isError && (
+        <ErrorState message={t('sync.tricount.loadError')} onRetry={() => refetch()} />
+      )}
+
+      {isLoading && !isError && <Skeleton className="h-32 w-full rounded-xl" />}
+
+      {!isLoading && !isError && connections && connections.length > 0 && (
+        <div className="space-y-4">
+          {connections.map((conn) => (
+            <ConnectionCard key={conn.id} conn={conn} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

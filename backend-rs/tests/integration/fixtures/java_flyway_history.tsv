@@ -167,3 +167,4 @@
 167	171	last successful sidecar sync	SQL	V171__last_successful_sidecar_sync.sql	-1118444734	t
 168	9171	add exclude from net worth	SQL	V9171__add_exclude_from_net_worth.sql	475299717	t
 169	9172	add transaction personal share	SQL	V9172__add_transaction_personal_share.sql	727308554	t
+170	9173	create tricount connector	SQL	V9173__create_tricount_connector.sql	-524149376	t

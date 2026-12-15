@@ -2776,3 +2776,129 @@ export interface TelemetrySettings {
   available: boolean
   consent: TelemetryConsent
 }
+
+export interface TricountPreviewResponse {
+  publicKey: string
+  title: string
+  currency: string
+  members: string[]
+  entryCount: number
+}
+
+export interface TricountCreateRequest {
+  urlOrKey: string
+  selfAlias: string
+  autoNeutralizeSettlements?: boolean
+}
+
+export interface TricountConnection {
+  id: number
+  publicKey: string
+  title: string
+  currency: string
+  selfAlias: string
+  budgetAccountId?: number | null
+  autoNeutralizeSettlements: boolean
+  lastSyncedAt?: string | null
+  matchedCount: number
+  coPayerImportedCount: number
+  needsReviewCount: number
+  settlementCount: number
+  ignoredCount: number
+}
+
+export interface TricountSyncSummary {
+  connection: TricountConnection
+  matchedExact: number
+  matchedFuzzy: number
+  coPayerImported: number
+  needsReview: number
+  settlementsNeutralized: number
+}
+
+export interface TricountReviewCandidate {
+  transactionId: number
+  accountId: number
+  accountName: string
+  date: string
+  description: string
+  merchantLabel?: string | null
+  amount: number
+  currency: string
+  score: number
+  resultingPersonalSharePercent: number
+  resultingPersonalAmount: number
+}
+
+export interface TricountReviewItem {
+  entryId: number
+  externalUuid: string
+  entryDate: string
+  description: string
+  payerName: string
+  totalAmount: number
+  currency: string
+  selfShare: number
+  otherShare: number
+  candidates: TricountReviewCandidate[]
+}
+
+export type TricountEntryStatusFilter =
+  | 'ALL'
+  | 'NEEDS_REVIEW'
+  | 'MATCHED'
+  | 'IMPORTED_CO_PAYER'
+  | 'SETTLEMENT'
+  | 'IGNORED'
+
+export type TricountMatchStatus =
+  | 'MATCHED_EXACT'
+  | 'MATCHED_FUZZY'
+  | 'MATCHED_MANUAL'
+  | 'IMPORTED_CO_PAYER'
+  | 'NEEDS_REVIEW'
+  | 'SETTLEMENT'
+  | 'IGNORED'
+
+export interface TricountMatchedTransaction {
+  id: number
+  accountId: number
+  accountName: string
+  date: string
+  description: string
+  merchantLabel?: string | null
+  amount: number
+  currency: string
+  personalSharePercent?: number | null
+}
+
+export interface TricountEntryCounts {
+  all: number
+  needsReview: number
+  matched: number
+  coPayerImported: number
+  settlement: number
+  ignored: number
+}
+
+export interface TricountEntryDetail {
+  id: number
+  externalUuid: string
+  entryDate: string
+  entryType: string
+  description: string
+  payerName: string
+  totalAmount: number
+  currency: string
+  selfShare: number
+  otherShare: number
+  matchStatus: TricountMatchStatus
+  matchScore?: number | null
+  matchedTransaction?: TricountMatchedTransaction | null
+  candidates: TricountReviewCandidate[]
+}
+
+export interface TricountEntriesResponse {
+  counts: TricountEntryCounts
+  entries: TricountEntryDetail[]
+}

@@ -45,12 +45,15 @@ const V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER: &str =
 const V16_IBKR_CASH_HISTORY: &str = include_str!("migrations/V16__ibkr_cash_history.sql");
 const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
     include_str!("migrations/V17__premiere_brique_sidecar_session.sql");
+
 const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
     include_str!("migrations/V18__last_successful_sidecar_sync.sql");
 const V9018_ADD_EXCLUDE_FROM_NET_WORTH: &str =
     include_str!("migrations/V9018__add_exclude_from_net_worth.sql");
 const V9019_ADD_TRANSACTION_PERSONAL_SHARE: &str =
     include_str!("migrations/V9019__add_transaction_personal_share.sql");
+const V9020_CREATE_TRICOUNT_CONNECTOR: &str =
+    include_str!("migrations/V9020__create_tricount_connector.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -255,6 +258,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "add transaction personal share",
             sql: V9019_ADD_TRANSACTION_PERSONAL_SHARE,
             checksum: sha256_checksum(V9019_ADD_TRANSACTION_PERSONAL_SHARE),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "9020",
+            description: "create tricount connector",
+            sql: V9020_CREATE_TRICOUNT_CONNECTOR,
+            checksum: sha256_checksum(V9020_CREATE_TRICOUNT_CONNECTOR),
             mode: MigrationMode::Transactional,
         },
     ]

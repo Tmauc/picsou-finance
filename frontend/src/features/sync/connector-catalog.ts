@@ -27,6 +27,7 @@ import {
   SimplefinLogo,
   SofidyLogo,
   TradeRepublicLogo,
+  TricountLogo,
   WiseLogo,
   YomoniLogo,
 } from '@/pages/setup/components/IntegrationLogos'
@@ -41,7 +42,7 @@ export type SyncConnectorId =
   | 'banks' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisse-epargne' | 'banque-populaire' | 'cic'
   | 'revolut' | 'amex' | 'wise' | 'simplefin' | 'tr' | 'bourse-direct' | 'degiro' | 'ibkr' | 'amundi'
   | 'cmes' | 'natixis' | 'exchanges' | 'wallets' | 'corum' | 'sofidy' | 'premiere-brique' | 'louve' | 'finary' | 'actual'
-  | 'homebank' | 'visibility' | 'yomoni'
+  | 'homebank' | 'visibility' | 'yomoni' | 'tricount'
 
 export type AddAccountSourceKey =
   | 'banks' | 'bnp' | 'bourso' | 'fortuneo' | 'lbp' | 'caisseEpargne' | 'banquePopulaire' | 'revolut'
@@ -122,6 +123,7 @@ export const CONNECTOR_CATALOG: SyncConnectorEntry[] = [
 
   { id: 'actual', syncCategory: 'imports', labelKey: 'sync.actual.title', icon: ActualBudgetLogo, keywords: 'actual budget import sqlite' },
   { id: 'homebank', syncCategory: 'imports', labelKey: 'sync.homebank.title', icon: HomeBankLogo, keywords: 'homebank import xhb' },
+  { id: 'tricount', syncCategory: 'banks', labelKey: 'sync.tricount.title', icon: TricountLogo, keywords: 'tricount partage depenses conjoint bunq split' },
 ]
 
 const MODAL_ONLY_SOURCES: AddAccountSourceEntry[] = [

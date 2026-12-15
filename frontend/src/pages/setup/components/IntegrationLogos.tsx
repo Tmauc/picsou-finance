@@ -286,6 +286,15 @@ export function HomeBankLogo({ className }: LogoProps) {
   )
 }
 
+/** Tricount — monochrome split-balance emblem. */
+export function TricountLogo({ className }: LogoProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v2A1.5 1.5 0 0 1 18.5 9H14v9.5a1.5 1.5 0 0 1-1.5 1.5h-1a1.5 1.5 0 0 1-1.5-1.5V9H5.5A1.5 1.5 0 0 1 4 7.5v-2Z" />
+    </svg>
+  )
+}
+
 export const INTEGRATION_LOGOS: Record<IntegrationKey, ComponentType<LogoProps>> = {
   enablebanking: EnableBankingLogo,
   bnp: BnpParibasLogo,

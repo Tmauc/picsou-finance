@@ -220,6 +220,7 @@ const RENUMBERINGS: &[Renumbering] = &[
     // The `mauc` fork gave V171 and up back to upstream 1.3.12: its own migrations live in V9171+.
     moved("171", "9171", "add exclude from net worth", 475299717),
     moved("172", "9172", "add transaction personal share", 727308554),
+    moved("173", "9173", "create tricount connector", -524149376),
     // end of the fork
     moved("80", "93", "fortuneo session", -1569596521),
     moved(
