@@ -21,6 +21,7 @@ pub mod revolut;
 pub mod seams;
 pub mod sidecar;
 pub mod sofidy;
+pub mod swile;
 pub mod trade_republic;
 pub mod tricount;
 
@@ -55,6 +56,7 @@ pub fn register(routes: &mut Routes) {
     premiere_brique::register(routes);
     revolut::register(routes);
     sofidy::register(routes);
+    swile::register(routes);
     trade_republic::register(routes);
     tricount::register(routes);
 }

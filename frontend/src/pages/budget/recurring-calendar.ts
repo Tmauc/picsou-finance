@@ -124,7 +124,7 @@ export function projectMonthEvents(
     if (!anchor) continue
 
     // Compute starting step index near the target month to avoid large loops.
-    let step = 0
+    let step: number
     if (s.cadence === 'WEEKLY' || s.cadence === 'BIWEEKLY') {
       const anchorMs = Date.UTC(anchor.year, anchor.monthIndex, anchor.day)
       const startMs = Date.UTC(year, monthIndex, 1)

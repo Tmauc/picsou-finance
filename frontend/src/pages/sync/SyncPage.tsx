@@ -53,6 +53,7 @@ const BnpTab = lazyWithRetry(() => import('./BnpTab').then((m) => ({ default: m.
 const FortuneoTab = lazyWithRetry(() => import('./FortuneoTab').then((m) => ({ default: m.FortuneoTab })))
 const ActualBudgetTab = lazyWithRetry(() => import('./ActualBudgetTab').then((m) => ({ default: m.ActualBudgetTab })))
 const TricountTab = lazyWithRetry(() => import('./TricountTab').then((m) => ({ default: m.TricountTab })))
+const SwileTab = lazyWithRetry(() => import('./SwileTab').then((m) => ({ default: m.SwileTab })))
 
 const VALID_IDS = new Set<string>(CONNECTOR_CATALOG.map((c) => c.id))
 
@@ -151,6 +152,7 @@ export function SyncPage() {
       case 'finary': return <FinaryTab />
       case 'homebank': return <HomeBankTab />
       case 'tricount': return <TricountTab />
+      case 'swile': return <SwileTab />
       case 'visibility': return <AccountsVisibilityTab />
       default: return <BankSyncTab onOpenWiseJars={() => setTab('wise')} />
     }

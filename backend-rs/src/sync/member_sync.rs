@@ -45,6 +45,7 @@ pub const CANONICAL_ORDER: &[&str] = &[
     SidecarBank::Sofidy.source(),
     "louve",
     crate::connectors::tricount::SOURCE,
+    crate::connectors::swile::SOURCE,
 ];
 
 /// Each connector decides whether the saved session can run without user input.
@@ -146,6 +147,9 @@ async fn run_source(state: &AppState, source: &'static str, member_id: i64) -> S
         "louve" => louve::resync_reporting(state, member_id).await,
         crate::connectors::tricount::SOURCE => {
             crate::connectors::tricount::resync_reporting(state, member_id).await
+        }
+        crate::connectors::swile::SOURCE => {
+            crate::connectors::swile::resync_reporting(state, member_id).await
         }
         _ => {
             state

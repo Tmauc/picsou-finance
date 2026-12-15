@@ -2908,3 +2908,54 @@ export interface TricountEntriesResponse {
   counts: TricountEntryCounts
   entries: TricountEntryDetail[]
 }
+
+// ─── Swile ────────────────────────────────────────────────────────────────────
+
+export interface SwileStatusResponse {
+  connected: boolean
+  authMode?: 'CREDENTIALS' | 'TOKEN' | 'IMPORT' | null
+  email?: string | null
+  accountId?: number | null
+  accountName?: string | null
+  excludeFromNetWorth: boolean
+  currentBalance?: number | null
+  transactionCount: number
+  lastSyncedAt?: string | null
+  lastError?: string | null
+  hasStoredToken: boolean
+}
+
+export interface SwileConnectRequest {
+  token?: string
+  email?: string
+  password?: string
+  otpCode?: string
+}
+
+export interface SwileStartRequest {
+  email: string
+  password: string
+  accountName?: string
+}
+
+export type SwileStartResponse =
+  | { status: 'connected'; sync: SwileSyncResponse }
+  | { status: 'otp_required'; challengeId: string; message: string }
+
+export interface SwileVerifyRequest {
+  challengeId: string
+  otpCode: string
+}
+
+export interface SwileImportRequest {
+  format?: 'auto' | 'json' | 'csv'
+  content: string
+  currentBalance?: number
+}
+
+export interface SwileSyncResponse {
+  imported: number
+  skippedDuplicates: number
+  totalParsed: number
+  status: SwileStatusResponse
+}

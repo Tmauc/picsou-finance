@@ -667,6 +667,17 @@ column	simplefin_connection	last_synced_at	timestamptz
 column	simplefin_connection	member_id	int8
 column	simplefin_connection	status	varchar
 column	simplefin_connection	updated_at	timestamptz
+column	swile_connection	account_id	int8
+column	swile_connection	auth_mode	varchar
+column	swile_connection	created_at	timestamptz
+column	swile_connection	email	varchar
+column	swile_connection	encrypted_session	text
+column	swile_connection	id	int8
+column	swile_connection	last_balance_eur	numeric
+column	swile_connection	last_error	text
+column	swile_connection	last_synced_at	timestamptz
+column	swile_connection	member_id	int8
+column	swile_connection	updated_at	timestamptz
 column	transaction	account_id	int8
 column	transaction	ai_confidence	int4
 column	transaction	ai_suggested_category_id	int8

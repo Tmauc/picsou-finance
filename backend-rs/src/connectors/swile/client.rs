@@ -1,0 +1,1741 @@
+//! Standard HTTP client and JSON/CSV operation parsers for the native Swile connector.
+//!
+//! Strictly uses standard documented HTTP calls and user-supplied tokens or exports —
+//! never attempts to bypass anti-bot, CAPTCHA, Cloudflare, or Passkey challenges.
+//! Monetary values are parsed strictly into [`rust_decimal::Decimal`] (zero floats).
+
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use chrono::NaiveDate;
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+const PAGE_SIZE: usize = 50;
+const MAX_PAGES: usize = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwileOperation {
+    /// Stable external identifier stored as `swile:<id>` in `transaction.external_id`.
+    pub external_id: String,
+    pub date: NaiveDate,
+    pub description: String,
+    pub merchant_name: Option<String>,
+    /// Signed EUR amount: negative for merchant payments, positive for top-ups / refunds.
+    pub amount: Decimal,
+    pub currency: String,
+    pub is_topup: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SwileFetchResult {
+    pub operations: Vec<SwileOperation>,
+    pub balance_eur: Option<Decimal>,
+}
+
+/// Session credentials serialized as JSON and encrypted with AES-256-GCM before DB storage.
+/// Never logged or returned in API responses.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwileStoredSession {
+    pub access_token: Option<String>,
+    pub cookie_header: Option<String>,
+    pub refresh_token: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum SwileClientError {
+    /// Authentication expired, revoked, or rejected (401).
+    Unauthorized(String),
+    /// Account requires Passkey, 2FA/OTP, or Swile returned an anti-bot/403 gate.
+    AuthChallenge(String),
+    /// Invalid user input or unparseable export payload.
+    BadInput(String),
+    /// Network or unexpected upstream failure.
+    Upstream(String),
+}
+
+impl std::fmt::Display for SwileClientError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unauthorized(m)
+            | Self::AuthChallenge(m)
+            | Self::BadInput(m)
+            | Self::Upstream(m) => f.write_str(m),
+        }
+    }
+}
+
+/// What Swile answered to a password login.
+#[derive(Debug)]
+pub enum LoginOutcome {
+    Session(SwileStoredSession),
+    /// Swile e-mailed a code. Holds the challenge fields to send back with it, if it named any.
+    OtpRequired(serde_json::Map<String, Value>),
+}
+
+/// Response fields that identify a pending verification, echoed as received with the code.
+const CHALLENGE_FIELDS: [&str; 5] = [
+    "mfa_token",
+    "challenge_token",
+    "challenge_id",
+    "session_id",
+    "state",
+];
+
+/// One HTTP identity: both steps of a login must go through the same instance, so that Swile sees
+/// the same device and gets its cookies back.
+pub struct SwileClient {
+    http: reqwest::Client,
+    api_base: String,
+    auth_base: String,
+    device_id: String,
+}
+
+impl SwileClient {
+    pub fn new(api_base: impl Into<String>, auth_base: impl Into<String>) -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .user_agent("Picsou/1.3 (Personal Finance Sync)")
+            .cookie_store(true)
+            .build()
+            .unwrap_or_default();
+        Self {
+            http,
+            api_base: api_base.into().trim_end_matches('/').to_owned(),
+            auth_base: auth_base.into().trim_end_matches('/').to_owned(),
+            device_id: uuid::Uuid::new_v4().to_string(),
+        }
+    }
+
+    /// Classifies a user-supplied session token string into either an `Authorization: Bearer`
+    /// token or a `Cookie` header without logging its contents.
+    pub fn session_from_raw_token(raw: &str) -> Result<SwileStoredSession, SwileClientError> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(SwileClientError::BadInput(
+                "Session token must not be blank".to_owned(),
+            ));
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("cookie:") {
+            let cookie = trimmed[7..].trim().to_owned();
+            if cookie.is_empty() {
+                return Err(SwileClientError::BadInput(
+                    "Cookie header must not be blank".to_owned(),
+                ));
+            }
+            return Ok(SwileStoredSession {
+                access_token: None,
+                cookie_header: Some(cookie),
+                refresh_token: None,
+            });
+        }
+        if trimmed.contains('=') && trimmed.contains(';') {
+            return Ok(SwileStoredSession {
+                access_token: None,
+                cookie_header: Some(trimmed.to_owned()),
+                refresh_token: None,
+            });
+        }
+        let bearer = trimmed
+            .strip_prefix("Bearer ")
+            .or_else(|| trimmed.strip_prefix("bearer "))
+            .unwrap_or(trimmed)
+            .trim()
+            .to_owned();
+        if bearer.is_empty() {
+            return Err(SwileClientError::BadInput(
+                "Bearer token must not be blank".to_owned(),
+            ));
+        }
+        Ok(SwileStoredSession {
+            access_token: Some(bearer),
+            cookie_header: None,
+            refresh_token: None,
+        })
+    }
+
+    /// Standard OAuth2 password login against `auth_base/oauth/token`. An account without a saved
+    /// device gets a code by e-mail: [`LoginOutcome::OtpRequired`], answered with [`Self::verify_otp`].
+    /// Never attempts to bypass Passkey, CAPTCHA, or anti-bot gates: returns a clear
+    /// [`SwileClientError::AuthChallenge`] advising a Session Token or JSON/CSV import instead.
+    pub async fn login(
+        &self,
+        email: &str,
+        password: &str,
+    ) -> Result<LoginOutcome, SwileClientError> {
+        self.request_token(password_grant(email, password), None)
+            .await
+    }
+
+    /// Second step of [`Self::login`]. Every wrong attempt makes Swile e-mail another code, so the
+    /// code goes out once, under each name Swile may read, never as a series of guesses.
+    pub async fn verify_otp(
+        &self,
+        email: &str,
+        password: &str,
+        challenge: &serde_json::Map<String, Value>,
+        otp_code: &str,
+    ) -> Result<LoginOutcome, SwileClientError> {
+        // A challenge token stands for the login already made: no need to log in again.
+        let mut body =
+            if challenge.contains_key("mfa_token") || challenge.contains_key("challenge_token") {
+                serde_json::Map::from_iter([("grant_type".to_owned(), Value::from("mfa_otp"))])
+            } else {
+                password_grant(email, password)
+            };
+        body.extend(challenge.clone());
+        for field in ["otp", "otp_code", "code"] {
+            body.insert(field.to_owned(), Value::from(otp_code));
+        }
+        self.request_token(body, Some(otp_code)).await
+    }
+
+    /// Trades a refresh token for a new session; keeps the old one when Swile does not rotate it.
+    pub async fn refresh(
+        &self,
+        refresh_token: &str,
+    ) -> Result<SwileStoredSession, SwileClientError> {
+        let body = serde_json::Map::from_iter([
+            ("grant_type".to_owned(), Value::from("refresh_token")),
+            ("refresh_token".to_owned(), Value::from(refresh_token)),
+        ]);
+        match self.request_token(body, None).await? {
+            LoginOutcome::Session(mut session) => {
+                session
+                    .refresh_token
+                    .get_or_insert_with(|| refresh_token.to_owned());
+                Ok(session)
+            }
+            LoginOutcome::OtpRequired(_) => Err(SwileClientError::Unauthorized(
+                "Swile session expired. Please reconnect.".to_owned(),
+            )),
+        }
+    }
+
+    async fn request_token(
+        &self,
+        mut body: serde_json::Map<String, Value>,
+        otp_code: Option<&str>,
+    ) -> Result<LoginOutcome, SwileClientError> {
+        body.insert("device_id".to_owned(), Value::from(self.device_id.as_str()));
+        let mut request = self
+            .http
+            .post(format!("{}/oauth/token", self.auth_base))
+            .header("Accept", "application/json")
+            .header("X-Device-Id", &self.device_id);
+        if let Some(code) = otp_code {
+            request = request.header("X-Swile-OTP", code).header("X-OTP", code);
+        }
+        let resp =
+            request.json(&body).send().await.map_err(|e| {
+                SwileClientError::Upstream(format!("Swile auth request failed: {e}"))
+            })?;
+
+        let status = resp.status();
+        let header_names: Vec<String> = resp.headers().keys().map(ToString::to_string).collect();
+        let is_html = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.to_ascii_lowercase().contains("text/html"));
+        let text = resp.text().await.unwrap_or_default();
+        let parsed: Option<Value> = serde_json::from_str(&text).ok();
+
+        // Names only: the values hold tokens and personal data.
+        tracing::info!(
+            status = status.as_u16(),
+            with_code = otp_code.is_some(),
+            headers = ?header_names,
+            json_keys = ?parsed.as_ref().map(json_keys),
+            "Swile auth response"
+        );
+
+        let Some(parsed) = parsed.filter(|_| !is_html) else {
+            return Err(SwileClientError::AuthChallenge(
+                "Swile blocked direct password login (Passkey or anti-bot challenge). Paste a session token or import a JSON/CSV export instead."
+                    .to_owned(),
+            ));
+        };
+        classify_token_response(status.as_u16(), &parsed)
+    }
+
+    /// Fetches operations (and best-effort wallet balance) from `neobank-api.swile.co`
+    /// using the stored session token or cookie.
+    pub async fn fetch_operations(
+        &self,
+        session: &SwileStoredSession,
+    ) -> Result<SwileFetchResult, SwileClientError> {
+        let mut all_ops = Vec::new();
+        let mut seen_external_ids: HashSet<String> = HashSet::new();
+        let mut seen_cursors: HashSet<String> = HashSet::new();
+        let mut balance_eur: Option<Decimal> = None;
+        let mut next_page: Option<NextPage> = None;
+        let mut pages_fetched: usize = 0;
+
+        for page in 0..MAX_PAGES {
+            let url = match next_page.as_ref() {
+                None => format!("{}/api/v3/user/operations?per={PAGE_SIZE}", self.api_base),
+                Some(NextPage::Before(cursor)) => format!(
+                    "{}/api/v3/user/operations?per={PAGE_SIZE}&before={}",
+                    self.api_base,
+                    percent_encoding::utf8_percent_encode(
+                        cursor,
+                        percent_encoding::NON_ALPHANUMERIC,
+                    )
+                ),
+                Some(NextPage::DirectUrl(direct)) => direct.clone(),
+            };
+
+            let mut req = self.http.get(&url).header("Accept", "application/json");
+            if let Some(token) = session.access_token.as_deref() {
+                req = req.bearer_auth(token);
+            }
+            if let Some(cookie) = session.cookie_header.as_deref() {
+                req = req.header("Cookie", cookie);
+            }
+
+            let resp = req.send().await.map_err(|e| {
+                SwileClientError::Upstream(format!("Swile API request failed: {e}"))
+            })?;
+
+            let status = resp.status();
+            let content_type = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let body = resp.text().await.unwrap_or_default();
+
+            if status.as_u16() == 401 {
+                return Err(SwileClientError::Unauthorized(
+                    "Swile session expired. Please refresh your session token or import a JSON/CSV file."
+                        .to_owned(),
+                ));
+            }
+            if status.as_u16() == 403 || content_type.contains("text/html") {
+                return Err(SwileClientError::AuthChallenge(
+                    "Swile rejected the session (403 / Passkey or anti-bot protection). Refresh your session token or import a JSON/CSV export instead."
+                        .to_owned(),
+                ));
+            }
+            if !status.is_success() {
+                return Err(SwileClientError::Upstream(format!(
+                    "Swile API returned HTTP {}",
+                    status.as_u16()
+                )));
+            }
+
+            pages_fetched += 1;
+
+            let json: Value = serde_json::from_str(&body).map_err(|e| {
+                SwileClientError::Upstream(format!("Invalid JSON from Swile API: {e}"))
+            })?;
+            let raw_items = extract_operations_array(&json)?;
+            let page_res = parse_operations_value(&json)?;
+            if balance_eur.is_none() {
+                balance_eur = page_res.balance_eur;
+            }
+
+            let mut new_ops_on_page: usize = 0;
+            for op in page_res.operations {
+                if seen_external_ids.insert(op.external_id.clone()) {
+                    all_ops.push(op);
+                    new_ops_on_page += 1;
+                }
+            }
+
+            if raw_items.is_empty() || new_ops_on_page == 0 || page + 1 >= MAX_PAGES {
+                break;
+            }
+
+            let Some(candidate) = extract_next_page(&self.api_base, &json, raw_items) else {
+                break;
+            };
+            if !seen_cursors.insert(candidate.cursor_key()) {
+                break;
+            }
+            next_page = Some(candidate);
+        }
+
+        // Best-effort wallet balance lookup (never fails sync if unavailable).
+        if balance_eur.is_none() {
+            balance_eur = self.fetch_wallet_balance(session).await;
+        }
+
+        tracing::info!(
+            pages = pages_fetched,
+            operations = all_ops.len(),
+            balance_eur = ?balance_eur,
+            "Fetched Swile operations"
+        );
+
+        Ok(SwileFetchResult {
+            operations: all_ops,
+            balance_eur,
+        })
+    }
+
+    async fn fetch_wallet_balance(&self, session: &SwileStoredSession) -> Option<Decimal> {
+        let url = format!("{}/api/v3/user/wallets", self.api_base);
+        let mut req = self.http.get(&url).header("Accept", "application/json");
+        if let Some(token) = session.access_token.as_deref() {
+            req = req.bearer_auth(token);
+        }
+        if let Some(cookie) = session.cookie_header.as_deref() {
+            req = req.header("Cookie", cookie);
+        }
+        let resp = req.send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let json: Value = resp.json().await.ok()?;
+        extract_balance_from_wallets_response(&json)
+    }
+}
+
+fn password_grant(email: &str, password: &str) -> serde_json::Map<String, Value> {
+    serde_json::Map::from_iter([
+        ("grant_type".to_owned(), Value::from("password")),
+        ("username".to_owned(), Value::from(email.trim())),
+        ("password".to_owned(), Value::from(password)),
+    ])
+}
+
+/// The key paths of a JSON object, without any value (`error`, `challenge.id`).
+fn json_keys(value: &Value) -> Vec<String> {
+    let Some(obj) = value.as_object() else {
+        return Vec::new();
+    };
+    obj.iter()
+        .flat_map(|(key, child)| {
+            let nested = json_keys(child)
+                .into_iter()
+                .map(move |sub| format!("{key}.{sub}"));
+            std::iter::once(key.clone()).chain(nested)
+        })
+        .collect()
+}
+
+fn non_blank(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn classify_token_response(status: u16, body: &Value) -> Result<LoginOutcome, SwileClientError> {
+    let success = (200..300).contains(&status);
+    if success
+        && let Some(access_token) =
+            non_blank(body, "access_token").or_else(|| non_blank(body, "token"))
+    {
+        return Ok(LoginOutcome::Session(SwileStoredSession {
+            access_token: Some(access_token),
+            cookie_header: None,
+            refresh_token: non_blank(body, "refresh_token"),
+        }));
+    }
+
+    let error = ["error", "error_code", "code"]
+        .iter()
+        .filter_map(|key| body.get(*key).and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    let mentions = |words: &[&str]| words.iter().any(|word| error.contains(word));
+    if mentions(&["passkey", "webauthn", "captcha"]) || (status == 401 && error.is_empty()) {
+        return Err(SwileClientError::AuthChallenge(
+            "Swile asks for a Passkey or an anti-bot check, which Picsou cannot answer. Paste a session token or import a JSON/CSV export instead."
+                .to_owned(),
+        ));
+    }
+
+    let mut challenge = serde_json::Map::new();
+    for key in CHALLENGE_FIELDS {
+        if let Some(value) = body.get(key).filter(|v| v.is_string() || v.is_number()) {
+            challenge.insert(key.to_owned(), value.clone());
+        }
+    }
+    // `server_error` is what Swile answers, with a 500, right after it e-mailed the code.
+    if mentions(&[
+        "otp",
+        "mfa",
+        "2fa",
+        "two_factor",
+        "challenge",
+        "verification",
+        "server_error",
+    ]) || body.get("mfa_required").and_then(Value::as_bool) == Some(true)
+        || challenge.contains_key("mfa_token")
+        || challenge.contains_key("challenge_token")
+    {
+        return Ok(LoginOutcome::OtpRequired(challenge));
+    }
+    if status == 403 || success {
+        return Err(SwileClientError::AuthChallenge(
+            "Swile returned no access token (Passkey or anti-bot challenge). Paste a session token or import a JSON/CSV export instead."
+                .to_owned(),
+        ));
+    }
+    if status >= 500 {
+        return Err(SwileClientError::Upstream(format!(
+            "Swile auth returned HTTP {status}"
+        )));
+    }
+    Err(SwileClientError::Unauthorized(
+        non_blank(body, "error_description")
+            .or_else(|| non_blank(body, "message"))
+            .unwrap_or_else(|| "Invalid Swile credentials".to_owned()),
+    ))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NextPage {
+    Before(String),
+    DirectUrl(String),
+}
+
+impl NextPage {
+    fn cursor_key(&self) -> String {
+        match self {
+            Self::Before(c) => format!("before:{c}"),
+            Self::DirectUrl(u) => format!("url:{u}"),
+        }
+    }
+}
+
+fn value_as_nonempty_string(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn parse_next_link(api_base: &str, raw_link: &str) -> Option<NextPage> {
+    let trimmed = raw_link.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let base = url::Url::parse(api_base).ok()?;
+    let parsed = if trimmed.starts_with('/') {
+        base.join(trimmed).ok()?
+    } else {
+        url::Url::parse(trimmed).ok()?
+    };
+
+    for key in ["before", "cursor"] {
+        if let Some((_, val)) = parsed
+            .query_pairs()
+            .find(|(k, v)| k == key && !v.trim().is_empty())
+        {
+            return Some(NextPage::Before(val.trim().to_owned()));
+        }
+    }
+
+    let same_origin = parsed.scheme() == base.scheme()
+        && parsed.host_str() == base.host_str()
+        && parsed.port_or_known_default() == base.port_or_known_default();
+    if same_origin {
+        Some(NextPage::DirectUrl(parsed.to_string()))
+    } else {
+        None
+    }
+}
+
+fn extract_next_page(api_base: &str, json: &Value, raw_items: &[Value]) -> Option<NextPage> {
+    // 1. Explicit cursor / before fields.
+    let explicit_cursor = json
+        .get("next_cursor")
+        .and_then(value_as_nonempty_string)
+        .or_else(|| {
+            json.get("meta")
+                .and_then(|m| m.get("next_cursor"))
+                .and_then(value_as_nonempty_string)
+        })
+        .or_else(|| {
+            json.get("pagination")
+                .and_then(|p| p.get("next_cursor"))
+                .and_then(value_as_nonempty_string)
+        })
+        .or_else(|| {
+            json.get("pagination")
+                .and_then(|p| p.get("before"))
+                .and_then(value_as_nonempty_string)
+        })
+        .or_else(|| json.get("before").and_then(value_as_nonempty_string))
+        .or_else(|| json.get("cursor").and_then(value_as_nonempty_string));
+    if let Some(cursor) = explicit_cursor {
+        return Some(NextPage::Before(cursor));
+    }
+
+    // 2. links.next / next URL.
+    let next_link = json
+        .get("links")
+        .and_then(|l| l.get("next"))
+        .and_then(Value::as_str)
+        .or_else(|| json.get("next").and_then(Value::as_str));
+    if let Some(link) = next_link
+        && let Some(parsed) = parse_next_link(api_base, link)
+    {
+        return Some(parsed);
+    }
+
+    // 3. Safe fallback when has_more is true or a full page (>= PAGE_SIZE) was returned.
+    let has_more = json
+        .get("has_more")
+        .or_else(|| json.get("meta").and_then(|m| m.get("has_more")))
+        .or_else(|| json.get("pagination").and_then(|p| p.get("has_more")))
+        .and_then(Value::as_bool);
+    if has_more == Some(true) || (has_more != Some(false) && raw_items.len() >= PAGE_SIZE) {
+        let last = raw_items.last()?.as_object()?;
+        for key in ["date", "occurred_at", "executed_at", "created_at", "id"] {
+            if let Some(cursor) = last.get(key).and_then(value_as_nonempty_string) {
+                return Some(NextPage::Before(cursor));
+            }
+        }
+    }
+
+    None
+}
+
+/// Parses either a JSON payload or a CSV export depending on `format` (`"json"`, `"csv"`, `"auto"`).
+pub fn parse_import_payload(
+    format: &str,
+    content: &str,
+) -> Result<SwileFetchResult, SwileClientError> {
+    let trimmed = content.trim().trim_start_matches('\u{feff}');
+    if trimmed.is_empty() {
+        return Err(SwileClientError::BadInput(
+            "Import content must not be empty".to_owned(),
+        ));
+    }
+    match format.trim().to_ascii_lowercase().as_str() {
+        "json" => parse_operations_json(trimmed),
+        "csv" => parse_operations_csv(trimmed),
+        "auto" | "" => {
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                parse_operations_json(trimmed)
+            } else {
+                parse_operations_csv(trimmed)
+            }
+        }
+        other => Err(SwileClientError::BadInput(format!(
+            "Unsupported import format: {other}"
+        ))),
+    }
+}
+
+/// Parses a Swile JSON payload (array or `{ operations | items | data: [...] }`).
+pub fn parse_operations_json(raw: &str) -> Result<SwileFetchResult, SwileClientError> {
+    let value: Value = serde_json::from_str(raw.trim().trim_start_matches('\u{feff}'))
+        .map_err(|e| SwileClientError::BadInput(format!("Invalid Swile JSON: {e}")))?;
+    parse_operations_value(&value)
+}
+
+fn extract_operations_array(value: &Value) -> Result<&[Value], SwileClientError> {
+    if let Some(arr) = value.as_array() {
+        Ok(arr)
+    } else if let Some(arr) = value
+        .get("operations")
+        .or_else(|| value.get("items"))
+        .or_else(|| value.get("transactions"))
+        .or_else(|| value.get("data"))
+        .and_then(Value::as_array)
+    {
+        Ok(arr)
+    } else {
+        Err(SwileClientError::BadInput(
+            "JSON payload must be an array or contain an `operations` / `items` / `data` array"
+                .to_owned(),
+        ))
+    }
+}
+
+fn parse_operations_value(value: &Value) -> Result<SwileFetchResult, SwileClientError> {
+    let items = extract_operations_array(value)?;
+
+    let balance_eur = extract_balance_from_operations_response(value);
+    let mut operations = Vec::with_capacity(items.len());
+    let mut dup_counter: HashMap<String, usize> = HashMap::new();
+
+    for item in items {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        // Skip declined / cancelled operations when status is explicitly failed.
+        if is_skipped_status(obj) {
+            continue;
+        }
+
+        let date_str = obj
+            .get("date")
+            .or_else(|| obj.get("executed_at"))
+            .or_else(|| obj.get("occurred_at"))
+            .or_else(|| obj.get("created_at"))
+            .or_else(|| obj.get("transaction_date"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                SwileClientError::BadInput("Swile operation is missing a date field".to_owned())
+            })?;
+        let date = parse_flexible_date(date_str).ok_or_else(|| {
+            SwileClientError::BadInput(format!("Invalid Swile operation date: {date_str}"))
+        })?;
+
+        let raw_amount = match extract_operation_amount_with_split(obj) {
+            Some(ExtractedOperationAmount::Amount(amt)) => amt,
+            Some(ExtractedOperationAmount::SkipPersonalCardOnly) => continue,
+            None => {
+                return Err(SwileClientError::BadInput(
+                    "Swile operation is missing a valid amount".to_owned(),
+                ));
+            }
+        };
+        let op_type = obj
+            .get("type")
+            .or_else(|| obj.get("kind"))
+            .or_else(|| obj.get("operation_type"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let amount = apply_sign_hint(raw_amount, &op_type);
+        let is_topup = amount > Decimal::ZERO
+            || op_type.contains("topup")
+            || op_type.contains("top_up")
+            || op_type.contains("reload")
+            || (op_type.contains("credit")
+                && !op_type.contains("credit_card")
+                && !op_type.contains("creditcard"));
+
+        let merchant_name = obj
+            .get("merchant")
+            .and_then(|m| {
+                m.as_str()
+                    .or_else(|| m.get("name").and_then(Value::as_str))
+                    .or_else(|| m.get("display_name").and_then(Value::as_str))
+            })
+            .or_else(|| obj.get("merchant_name").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+
+        let description = obj
+            .get("name")
+            .or_else(|| obj.get("label"))
+            .or_else(|| obj.get("description"))
+            .or_else(|| obj.get("title"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| merchant_name.clone())
+            .unwrap_or_else(|| {
+                if is_topup {
+                    "Rechargement Swile".to_owned()
+                } else {
+                    "Paiement Swile".to_owned()
+                }
+            });
+
+        let currency = obj
+            .get("currency")
+            .and_then(|c| {
+                c.as_str()
+                    .or_else(|| c.get("iso_3").and_then(Value::as_str))
+            })
+            .or_else(|| {
+                obj.get("amount")
+                    .and_then(|a| a.get("currency"))
+                    .and_then(|c| {
+                        c.as_str()
+                            .or_else(|| c.get("iso_3").and_then(Value::as_str))
+                    })
+            })
+            .map(|c| c.trim().to_ascii_uppercase())
+            .filter(|c| c.len() == 3)
+            .unwrap_or_else(|| "EUR".to_owned());
+
+        let raw_id = obj
+            .get("id")
+            .or_else(|| obj.get("operation_id"))
+            .or_else(|| obj.get("uuid"))
+            .or_else(|| obj.get("external_id"))
+            .and_then(|v| match v {
+                Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            });
+
+        let external_id = match raw_id {
+            Some(id) if id.starts_with("swile:") => id,
+            Some(id) => format!("swile:{id}"),
+            None => deterministic_external_id("json", date, amount, &description, &mut dup_counter),
+        };
+
+        operations.push(SwileOperation {
+            external_id,
+            date,
+            description,
+            merchant_name,
+            amount,
+            currency,
+            is_topup,
+        });
+    }
+
+    Ok(SwileFetchResult {
+        operations,
+        balance_eur,
+    })
+}
+
+/// Parses a Swile CSV export (`;` or `,` delimited, FR or EN headers, comma or dot decimals).
+pub fn parse_operations_csv(raw: &str) -> Result<SwileFetchResult, SwileClientError> {
+    let cleaned = raw.trim().trim_start_matches('\u{feff}');
+    let mut lines = cleaned.lines().filter(|l| !l.trim().is_empty());
+    let header_line = lines.next().ok_or_else(|| {
+        SwileClientError::BadInput("CSV export must contain a header row".to_owned())
+    })?;
+
+    let delimiter = if header_line.matches(';').count() >= header_line.matches(',').count()
+        && header_line.contains(';')
+    {
+        ';'
+    } else {
+        ','
+    };
+
+    let headers: Vec<String> = split_csv_line(header_line, delimiter)
+        .into_iter()
+        .map(|h| normalize_header(&h))
+        .collect();
+
+    let date_idx = find_header(
+        &headers,
+        &[
+            "date",
+            "dateoperation",
+            "datedeoperation",
+            "createdat",
+            "occurredat",
+        ],
+    )
+    .ok_or_else(|| {
+        SwileClientError::BadInput("CSV header must include a date column".to_owned())
+    })?;
+    let label_idx = find_header(
+        &headers,
+        &[
+            "libelle",
+            "label",
+            "description",
+            "marchand",
+            "merchant",
+            "commerce",
+            "nom",
+            "name",
+            "titre",
+            "title",
+        ],
+    )
+    .ok_or_else(|| {
+        SwileClientError::BadInput(
+            "CSV header must include a label/merchant/description column".to_owned(),
+        )
+    })?;
+    let amount_idx = find_header(&headers, &["montant", "amount", "valeur", "value"]);
+    let debit_idx = find_header(&headers, &["debit", "depense"]);
+    let credit_idx = find_header(&headers, &["credit", "rechargement"]);
+    if amount_idx.is_none() && debit_idx.is_none() && credit_idx.is_none() {
+        return Err(SwileClientError::BadInput(
+            "CSV header must include an amount (montant) or debit/credit column".to_owned(),
+        ));
+    }
+    let id_idx = find_header(
+        &headers,
+        &["id", "externalid", "operationid", "reference", "ref"],
+    );
+    let currency_idx = find_header(&headers, &["devise", "currency"]);
+    let type_idx = find_header(&headers, &["type", "categorie", "kind"]);
+
+    let mut operations = Vec::new();
+    let mut dup_counter: HashMap<String, usize> = HashMap::new();
+
+    for (row_num, line) in lines.enumerate() {
+        let cols = split_csv_line(line, delimiter);
+        let date_raw = cols
+            .get(date_idx)
+            .map(String::as_str)
+            .unwrap_or_default()
+            .trim();
+        let Some(date) = parse_flexible_date(date_raw) else {
+            return Err(SwileClientError::BadInput(format!(
+                "Invalid date `{date_raw}` on CSV row {}",
+                row_num + 2
+            )));
+        };
+
+        let label = cols
+            .get(label_idx)
+            .map(String::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if label.is_empty() {
+            continue;
+        }
+
+        let raw_amount = if let Some(idx) = amount_idx {
+            let s = cols.get(idx).map(String::as_str).unwrap_or_default();
+            parse_decimal_str(s).ok_or_else(|| {
+                SwileClientError::BadInput(format!(
+                    "Invalid amount `{s}` on CSV row {}",
+                    row_num + 2
+                ))
+            })?
+        } else {
+            let credit = credit_idx
+                .and_then(|i| cols.get(i))
+                .and_then(|s| parse_decimal_str(s))
+                .unwrap_or(Decimal::ZERO);
+            let debit = debit_idx
+                .and_then(|i| cols.get(i))
+                .and_then(|s| parse_decimal_str(s))
+                .unwrap_or(Decimal::ZERO);
+            if credit != Decimal::ZERO {
+                credit.abs()
+            } else {
+                -debit.abs()
+            }
+        };
+
+        let op_type = type_idx
+            .and_then(|i| cols.get(i))
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        let amount = apply_sign_hint(raw_amount, &op_type);
+        let is_topup = amount > Decimal::ZERO;
+
+        let currency = currency_idx
+            .and_then(|i| cols.get(i))
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|c| c.len() == 3)
+            .unwrap_or_else(|| "EUR".to_owned());
+
+        let external_id = match id_idx
+            .and_then(|i| cols.get(i))
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            Some(id) if id.starts_with("swile:") => id.to_owned(),
+            Some(id) => format!("swile:{id}"),
+            None => deterministic_external_id("csv", date, amount, &label, &mut dup_counter),
+        };
+
+        operations.push(SwileOperation {
+            external_id,
+            date,
+            description: label.clone(),
+            merchant_name: Some(label),
+            amount,
+            currency,
+            is_topup,
+        });
+    }
+
+    Ok(SwileFetchResult {
+        operations,
+        balance_eur: None,
+    })
+}
+
+fn deterministic_external_id(
+    prefix: &str,
+    date: NaiveDate,
+    amount: Decimal,
+    description: &str,
+    dup_counter: &mut HashMap<String, usize>,
+) -> String {
+    let base_key = format!(
+        "{}|{}|{}",
+        date.format("%Y-%m-%d"),
+        amount.normalize(),
+        description.trim().to_ascii_lowercase()
+    );
+    let idx = dup_counter.entry(base_key.clone()).or_insert(0);
+    *idx += 1;
+    let payload = format!("{base_key}|{}", *idx);
+    let hash = Sha256::digest(payload.as_bytes());
+    let mut hex = String::with_capacity(16);
+    for b in &hash[..8] {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    format!("swile:{prefix}:{hex}")
+}
+
+fn is_skipped_status(obj: &serde_json::Map<String, Value>) -> bool {
+    let Some(st) = obj.get("status").and_then(Value::as_str) else {
+        return false;
+    };
+    matches!(
+        st.trim().to_ascii_lowercase().as_str(),
+        "declined" | "rejected" | "failed" | "canceled" | "cancelled"
+    )
+}
+
+fn is_personal_card_payment_method(method: &str) -> bool {
+    let low = method.trim().to_ascii_lowercase();
+    low == "creditcard"
+        || low.contains("creditcard")
+        || low.contains("credit_card")
+        || low.contains("bank_card")
+        || low.contains("bankcard")
+}
+
+fn is_supported_wallet_kind(kind: &str) -> bool {
+    kind.is_empty()
+        || kind.contains("meal")
+        || kind.contains("restaurant")
+        || kind.contains("voucher")
+        || kind.contains("gift")
+        || kind.contains("cadeau")
+        || kind.contains("titre")
+}
+
+fn extract_wallet_balance(w: &Value) -> Option<Decimal> {
+    let parent_subunit = w.as_object().and_then(parse_subunit);
+    for key in [
+        "balance",
+        "available_balance",
+        "current_balance",
+        "total_balance",
+        "amount",
+    ] {
+        if let Some(b) = w
+            .get(key)
+            .and_then(|v| parse_amount_with_parent_subunit(v, parent_subunit))
+        {
+            return Some(b);
+        }
+    }
+    for key in ["balance_cents", "available_balance_cents", "amount_cents"] {
+        if let Some(cents) = w.get(key).and_then(Value::as_i64) {
+            return Some(Decimal::new(cents, 2));
+        }
+    }
+    None
+}
+
+fn sum_wallets_balance(wallets: &[Value]) -> Option<Decimal> {
+    let mut total = Decimal::ZERO;
+    let mut found = false;
+    for w in wallets {
+        let kind = w
+            .get("type")
+            .or_else(|| w.get("kind"))
+            .or_else(|| w.get("wallet_type"))
+            .or_else(|| w.get("category"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let effective_kind = if kind == "wallet" {
+            w.get("name")
+                .or_else(|| w.get("label"))
+                .and_then(Value::as_str)
+                .map(str::to_ascii_lowercase)
+                .unwrap_or(kind)
+        } else {
+            kind
+        };
+        if !is_supported_wallet_kind(&effective_kind) {
+            continue;
+        }
+        if let Some(b) = extract_wallet_balance(w) {
+            total += b;
+            found = true;
+        }
+    }
+    found.then_some(total)
+}
+
+fn extract_top_level_balance(value: &Value) -> Option<Decimal> {
+    let parent_subunit = value.as_object().and_then(parse_subunit);
+    for key in [
+        "balance",
+        "available_balance",
+        "wallet_balance",
+        "meal_voucher_balance",
+    ] {
+        if let Some(b) = value
+            .get(key)
+            .and_then(|v| parse_amount_with_parent_subunit(v, parent_subunit))
+        {
+            return Some(b);
+        }
+    }
+    None
+}
+
+fn extract_balance_from_operations_response(value: &Value) -> Option<Decimal> {
+    if let Some(b) = extract_top_level_balance(value) {
+        return Some(b);
+    }
+    if let Some(wallets) = value.get("wallets").and_then(Value::as_array) {
+        return sum_wallets_balance(wallets);
+    }
+    None
+}
+
+fn extract_balance_from_wallets_response(value: &Value) -> Option<Decimal> {
+    if let Some(b) = extract_top_level_balance(value) {
+        return Some(b);
+    }
+    let wallets = value.as_array().or_else(|| {
+        value
+            .get("wallets")
+            .or_else(|| value.get("items"))
+            .or_else(|| value.get("data"))
+            .and_then(Value::as_array)
+    })?;
+    sum_wallets_balance(wallets)
+}
+
+enum ExtractedOperationAmount {
+    Amount(Decimal),
+    SkipPersonalCardOnly,
+}
+
+fn extract_operation_amount_with_split(
+    obj: &serde_json::Map<String, Value>,
+) -> Option<ExtractedOperationAmount> {
+    if let Some(txs) = obj.get("transactions").and_then(Value::as_array) {
+        let has_payment_method = txs.iter().any(|t| {
+            t.get("payment_method")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+        });
+        if !txs.is_empty() && has_payment_method {
+            let mut wallet_total = Decimal::ZERO;
+            let mut wallet_count = 0usize;
+            let mut card_count = 0usize;
+            for tx in txs {
+                let Some(tx_obj) = tx.as_object() else {
+                    continue;
+                };
+                if is_skipped_status(tx_obj) {
+                    continue;
+                }
+                if let Some(pm) = tx_obj.get("payment_method").and_then(Value::as_str)
+                    && is_personal_card_payment_method(pm)
+                {
+                    card_count += 1;
+                    continue;
+                }
+                if let Some(amt) = extract_operation_amount(tx_obj) {
+                    wallet_total += amt;
+                    wallet_count += 1;
+                }
+            }
+            if wallet_count == 0 || (wallet_total == Decimal::ZERO && card_count > 0) {
+                return Some(ExtractedOperationAmount::SkipPersonalCardOnly);
+            }
+            if wallet_total > Decimal::ZERO
+                && extract_operation_amount(obj).is_some_and(|parent| parent < Decimal::ZERO)
+            {
+                wallet_total = -wallet_total;
+            }
+            return Some(ExtractedOperationAmount::Amount(wallet_total));
+        }
+    }
+    extract_operation_amount(obj).map(ExtractedOperationAmount::Amount)
+}
+
+fn extract_operation_amount(obj: &serde_json::Map<String, Value>) -> Option<Decimal> {
+    if let Some(cents) = obj.get("amount_cents").or_else(|| obj.get("cents"))
+        && let Some(i) = cents.as_i64()
+    {
+        return Some(Decimal::new(i, 2));
+    }
+    let parent_subunit = parse_subunit(obj);
+    if let Some(v) = obj.get("amount")
+        && let Some(d) = parse_amount_with_parent_subunit(v, parent_subunit)
+    {
+        return Some(d);
+    }
+    if let Some(v) = obj.get("value")
+        && let Some(d) = parse_amount_with_parent_subunit(v, parent_subunit)
+    {
+        return Some(d);
+    }
+    None
+}
+
+fn parse_subunit(map: &serde_json::Map<String, Value>) -> Option<i64> {
+    let raw = map
+        .get("currency")
+        .and_then(|c| c.get("subunit_to_unit"))
+        .or_else(|| map.get("subunit_to_unit"))?;
+    match raw {
+        Value::Number(n) => n.as_i64().filter(|&s| s > 0),
+        Value::String(s) => s.trim().parse::<i64>().ok().filter(|&v| v > 0),
+        _ => None,
+    }
+}
+
+fn is_json_integer(n: &serde_json::Number) -> bool {
+    let s = n.to_string();
+    (n.is_i64() || n.is_u64()) && !s.contains('.') && !s.contains('e') && !s.contains('E')
+}
+
+fn divide_by_subunit(n: &serde_json::Number, subunit: i64) -> Option<Decimal> {
+    let s = n.to_string();
+    if !is_json_integer(n) {
+        return s.parse::<Decimal>().ok();
+    }
+    if subunit == 100
+        && let Some(i) = n.as_i64()
+    {
+        return Some(Decimal::new(i, 2));
+    }
+    let dec = s.parse::<Decimal>().ok()?;
+    Some(dec / Decimal::from(subunit))
+}
+
+fn parse_amount_with_parent_subunit(v: &Value, parent_subunit: Option<i64>) -> Option<Decimal> {
+    if let (Value::Number(n), Some(sub)) = (v, parent_subunit) {
+        return divide_by_subunit(n, sub);
+    }
+    parse_amount_value(v)
+}
+
+/// Parses a JSON number, string, or Swile money object `{ value, cents, currency }` into `Decimal`.
+///
+/// Inside a Swile v3 money object `{ "value": <int>, ... }`, integer JSON values represent minor
+/// units (divided by `subunit_to_unit`, defaulting to 100 when omitted). Strings and decimals with
+/// a decimal separator (`.`, `,`) remain in major units (EUR).
+fn parse_amount_value(v: &Value) -> Option<Decimal> {
+    match v {
+        Value::Number(n) => n.to_string().parse::<Decimal>().ok(),
+        Value::String(s) => parse_decimal_str(s),
+        Value::Object(map) => {
+            if let Some(cents) = map
+                .get("cents")
+                .or_else(|| map.get("amount_cents"))
+                .and_then(Value::as_i64)
+            {
+                return Some(Decimal::new(cents, 2));
+            }
+            if let Some(val) = map.get("value") {
+                let subunit = parse_subunit(map);
+                return match val {
+                    Value::Number(n) => {
+                        if let Some(sub) = subunit {
+                            return divide_by_subunit(n, sub);
+                        }
+                        if is_json_integer(n) {
+                            return divide_by_subunit(n, 100);
+                        }
+                        n.to_string().parse::<Decimal>().ok()
+                    }
+                    Value::String(s) => parse_decimal_str(s),
+                    _ => None,
+                };
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn apply_sign_hint(amount: Decimal, op_type: &str) -> Decimal {
+    if amount == Decimal::ZERO {
+        return amount;
+    }
+    if op_type.contains("refund") {
+        amount.abs()
+    } else if op_type.contains("debit")
+        || op_type.contains("payment")
+        || op_type.contains("purchase")
+    {
+        -amount.abs()
+    } else if op_type.contains("credit")
+        || op_type.contains("topup")
+        || op_type.contains("top_up")
+        || op_type.contains("reload")
+        || op_type.contains("rechargement")
+    {
+        amount.abs()
+    } else {
+        amount
+    }
+}
+
+fn parse_decimal_str(raw: &str) -> Option<Decimal> {
+    let cleaned = raw
+        .trim()
+        .replace(['\u{00a0}', '\u{202f}', ' ', '€'], "")
+        .replace("EUR", "")
+        .replace("eur", "");
+    if cleaned.is_empty() {
+        return None;
+    }
+    // Handle French decimal comma (`-12,50`) vs dot (`-12.50`).
+    let normalized = if cleaned.contains(',') && !cleaned.contains('.') {
+        cleaned.replace(',', ".")
+    } else if cleaned.contains(',') && cleaned.contains('.') {
+        // e.g. `1,234.50` -> strip thousands comma
+        cleaned.replace(',', "")
+    } else {
+        cleaned
+    };
+    normalized.parse::<Decimal>().ok()
+}
+
+fn parse_flexible_date(raw: &str) -> Option<NaiveDate> {
+    let s = raw.trim();
+    if s.len() >= 10 {
+        if let Ok(d) = NaiveDate::parse_from_str(&s[..10], "%Y-%m-%d") {
+            return Some(d);
+        }
+        if let Ok(d) = NaiveDate::parse_from_str(&s[..10], "%d/%m/%Y") {
+            return Some(d);
+        }
+        if let Ok(d) = NaiveDate::parse_from_str(&s[..10], "%d-%m-%Y") {
+            return Some(d);
+        }
+    }
+    None
+}
+
+fn split_csv_line(line: &str, delimiter: char) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    cur.push('"');
+                    chars.next();
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == '"' {
+            in_quotes = true;
+        } else if ch == delimiter {
+            fields.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(ch);
+        }
+    }
+    fields.push(cur);
+    fields
+}
+
+fn normalize_header(raw: &str) -> String {
+    raw.trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'à' | 'â' | 'ä' => 'a',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            other => other,
+        })
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
+}
+
+fn find_header(headers: &[String], candidates: &[&str]) -> Option<usize> {
+    candidates
+        .iter()
+        .find_map(|cand| headers.iter().position(|h| h == cand))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_response_is_a_session_a_code_request_or_a_refusal() {
+        let classify = |status, body: &str| {
+            classify_token_response(status, &serde_json::from_str(body).unwrap())
+        };
+        let code_requests = [
+            (
+                500,
+                r#"{"error":"server_error","error_description":"unexpected condition"}"#,
+            ),
+            (401, r#"{"error":"mfa_required","mfa_token":"t"}"#),
+            (403, r#"{"error_code":"challenge_required"}"#),
+            (422, r#"{"code":"verification_required"}"#),
+            (200, r#"{"mfa_required":true}"#),
+        ];
+        for (status, body) in code_requests {
+            assert!(
+                matches!(classify(status, body), Ok(LoginOutcome::OtpRequired(_))),
+                "{body}"
+            );
+        }
+        assert!(matches!(
+            classify(400, r#"{"error":"invalid_grant"}"#),
+            Err(SwileClientError::Unauthorized(_))
+        ));
+        assert!(matches!(
+            classify(401, "{}"),
+            Err(SwileClientError::AuthChallenge(_))
+        ));
+        assert!(matches!(
+            classify(
+                401,
+                r#"{"error":"invalid_token","error_code":"recaptcha_invalid_token"}"#
+            ),
+            Err(SwileClientError::AuthChallenge(_))
+        ));
+    }
+
+    #[test]
+    fn the_logged_structure_of_a_response_holds_no_value() {
+        let body = serde_json::json!({"mfa_token": "secret", "challenge": {"id": "secret"}});
+        let keys = json_keys(&body);
+        assert_eq!(keys.len(), 3);
+        assert!(keys.iter().all(|key| !key.contains("secret")));
+    }
+
+    fn d(s: &str) -> Decimal {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn parses_swile_v3_json_with_subunits_and_topups() {
+        let raw = r#"{
+            "balance": { "value": 18450, "currency": { "iso_3": "EUR", "subunit_to_unit": 100 } },
+            "operations": [
+                {
+                    "id": "op-1001",
+                    "date": "2026-12-02T12:34:00Z",
+                    "name": "Picnic Paris",
+                    "merchant": { "name": "Picnic" },
+                    "type": "PAYMENT",
+                    "status": "COMPLETED",
+                    "amount": { "value": 1450, "currency": { "iso_3": "EUR", "subunit_to_unit": 100 } }
+                },
+                {
+                    "id": "op-1002",
+                    "date": "2026-12-01T08:00:00Z",
+                    "name": "Rechargement Titres-Restaurant",
+                    "type": "TOP_UP",
+                    "status": "COMPLETED",
+                    "amount": { "value": 21000, "currency": { "iso_3": "EUR", "subunit_to_unit": 100 } }
+                },
+                {
+                    "id": "op-declined",
+                    "date": "2026-12-03T12:00:00Z",
+                    "name": "Declined Burger",
+                    "status": "DECLINED",
+                    "amount": -12.00
+                }
+            ]
+        }"#;
+
+        let res = parse_operations_json(raw).unwrap();
+        assert_eq!(res.balance_eur, Some(d("184.50")));
+        assert_eq!(res.operations.len(), 2);
+
+        assert_eq!(res.operations[0].external_id, "swile:op-1001");
+        assert_eq!(res.operations[0].amount, d("-14.50"));
+        assert!(!res.operations[0].is_topup);
+        assert_eq!(res.operations[0].merchant_name.as_deref(), Some("Picnic"));
+
+        assert_eq!(res.operations[1].external_id, "swile:op-1002");
+        assert_eq!(res.operations[1].amount, d("210.00"));
+        assert!(res.operations[1].is_topup);
+    }
+
+    #[test]
+    fn parses_french_semicolon_csv_and_generates_deterministic_dedup_ids() {
+        let csv = "\u{feff}Date;Libellé;Montant;Devise\n\
+                   02/12/2026;Boulangerie Paul;-8,40 €;EUR\n\
+                   02/12/2026;Boulangerie Paul;-8,40 €;EUR\n\
+                   01/12/2026;Rechargement employeur;198,00;EUR\n";
+
+        let res1 = parse_operations_csv(csv).unwrap();
+        let res2 = parse_operations_csv(csv).unwrap();
+        assert_eq!(res1.operations.len(), 3);
+        assert_eq!(res1.operations[0].amount, d("-8.40"));
+        assert_eq!(res1.operations[2].amount, d("198.00"));
+        assert!(res1.operations[2].is_topup);
+
+        // Two identical purchases on the same day get distinct IDs, yet re-importing yields exact same IDs!
+        assert_ne!(
+            res1.operations[0].external_id,
+            res1.operations[1].external_id
+        );
+        assert_eq!(
+            res1.operations[0].external_id,
+            res2.operations[0].external_id
+        );
+        assert_eq!(
+            res1.operations[1].external_id,
+            res2.operations[1].external_id
+        );
+    }
+
+    #[test]
+    fn classifies_bearer_and_cookie_tokens_safely() {
+        let bearer =
+            SwileClient::session_from_raw_token("Bearer eyJhbGciOiJIUzI1NiJ9.abc.def").unwrap();
+        assert_eq!(
+            bearer.access_token.as_deref(),
+            Some("eyJhbGciOiJIUzI1NiJ9.abc.def")
+        );
+        assert!(bearer.cookie_header.is_none());
+
+        let cookie =
+            SwileClient::session_from_raw_token("Cookie: _swile_session=abc; locale=fr").unwrap();
+        assert!(cookie.access_token.is_none());
+        assert_eq!(
+            cookie.cookie_header.as_deref(),
+            Some("_swile_session=abc; locale=fr")
+        );
+    }
+
+    #[test]
+    fn parses_swile_v3_integer_cent_objects_without_subunit_and_preserves_eur_decimals() {
+        let raw = r#"{
+            "operations": [
+                {
+                    "id": "gift-credit",
+                    "date": "2026-12-10T09:00:00Z",
+                    "name": "Gift credit",
+                    "amount": { "value": 7500, "currency": { "iso_3": "EUR" } }
+                },
+                {
+                    "id": "omusubi",
+                    "date": "2026-12-11T12:30:00Z",
+                    "name": "Omusubi Gonbei",
+                    "amount": { "value": -1670, "currency": { "iso_3": "EUR", "subunit_to_unit": 100 } }
+                },
+                {
+                    "id": "safaya",
+                    "date": "2026-12-12T13:00:00Z",
+                    "name": "Boul. Safaya",
+                    "amount": { "value": -890 }
+                },
+                {
+                    "id": "meal-credit",
+                    "date": "2026-12-01T08:00:00Z",
+                    "name": "Meal vouchers credit",
+                    "amount": { "value": 16116, "subunit_to_unit": 100 }
+                },
+                {
+                    "id": "decimal-in-object",
+                    "date": "2026-12-05T12:00:00Z",
+                    "name": "Cafe Decimal",
+                    "amount": { "value": -14.5, "currency": { "iso_3": "EUR" } }
+                },
+                {
+                    "id": "string-in-object",
+                    "date": "2026-12-06T12:00:00Z",
+                    "name": "Cafe String",
+                    "amount": { "value": "-14.50", "currency": { "iso_3": "EUR" } }
+                },
+                {
+                    "id": "flat-float",
+                    "date": "2026-12-07T12:00:00Z",
+                    "name": "Flat Float",
+                    "amount": -9.95
+                },
+                {
+                    "id": "flat-string",
+                    "date": "2026-12-08T12:00:00Z",
+                    "name": "Flat String",
+                    "amount": "-12,30 €"
+                }
+            ]
+        }"#;
+
+        let res = parse_operations_json(raw).unwrap();
+        assert_eq!(res.operations.len(), 8);
+        assert_eq!(res.operations[0].amount, d("75.00"));
+        assert!(res.operations[0].is_topup);
+        assert_eq!(res.operations[1].amount, d("-16.70"));
+        assert_eq!(res.operations[2].amount, d("-8.90"));
+        assert_eq!(res.operations[3].amount, d("161.16"));
+        assert!(res.operations[3].is_topup);
+        assert_eq!(res.operations[4].amount, d("-14.5"));
+        assert_eq!(res.operations[5].amount, d("-14.50"));
+        assert_eq!(res.operations[6].amount, d("-9.95"));
+        assert_eq!(res.operations[7].amount, d("-12.30"));
+    }
+
+    #[test]
+    fn splits_mixed_wallet_and_credit_card_transactions_and_skips_card_only() {
+        let raw = r#"{
+            "operations": [
+                {
+                    "id": "split-meal-and-card",
+                    "date": "2026-12-10T12:15:00Z",
+                    "name": "Bistro Mixte",
+                    "type": "PAYMENT",
+                    "amount": { "value": -2850, "currency": { "iso_3": "EUR", "subunit_to_unit": 100 } },
+                    "transactions": [
+                        {
+                            "payment_method": "Wallets::MealVoucherWallet",
+                            "amount": { "value": -2500, "currency": { "iso_3": "EUR", "subunit_to_unit": 100 } }
+                        },
+                        {
+                            "payment_method": "CreditCard",
+                            "amount": { "value": -350, "currency": { "iso_3": "EUR", "subunit_to_unit": 100 } }
+                        }
+                    ]
+                },
+                {
+                    "id": "split-meal-and-gift",
+                    "date": "2026-12-11T12:15:00Z",
+                    "name": "Fnac + Dej",
+                    "type": "PAYMENT",
+                    "amount": { "value": -3200, "currency": { "iso_3": "EUR" } },
+                    "transactions": [
+                        {
+                            "payment_method": "Wallets::MealVoucherWallet",
+                            "amount": { "value": -1500 }
+                        },
+                        {
+                            "payment_method": "Wallets::GiftWallet",
+                            "amount": { "value": -1000 }
+                        },
+                        {
+                            "payment_method": "bank_card",
+                            "amount": { "value": -700 }
+                        }
+                    ]
+                },
+                {
+                    "id": "card-only",
+                    "date": "2026-12-12T20:00:00Z",
+                    "name": "Weekend Dinner",
+                    "type": "PAYMENT",
+                    "amount": { "value": -4200, "currency": { "iso_3": "EUR" } },
+                    "transactions": [
+                        {
+                            "payment_method": "CreditCard",
+                            "amount": { "value": -4200, "currency": { "iso_3": "EUR" } }
+                        }
+                    ]
+                }
+            ]
+        }"#;
+
+        let res = parse_operations_json(raw).unwrap();
+        assert_eq!(res.operations.len(), 2);
+        assert_eq!(res.operations[0].external_id, "swile:split-meal-and-card");
+        assert_eq!(res.operations[0].amount, d("-25.00"));
+        assert_eq!(res.operations[1].external_id, "swile:split-meal-and-gift");
+        assert_eq!(res.operations[1].amount, d("-25.00"));
+    }
+
+    #[test]
+    fn extracts_wallet_balance_from_root_array_items_and_gift_wallets() {
+        let root_array: Value = serde_json::from_str(
+            r#"[
+                {
+                    "type": "Wallets::MealVoucherWallet",
+                    "available_balance": { "value": 16116, "currency": { "iso_3": "EUR", "subunit_to_unit": 100 } }
+                },
+                {
+                    "type": "Wallets::GiftWallet",
+                    "balance": { "value": 7500, "currency": { "iso_3": "EUR" } }
+                },
+                {
+                    "type": "PersonalCard",
+                    "balance": { "value": 99900 }
+                }
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            extract_balance_from_wallets_response(&root_array),
+            Some(d("236.16"))
+        );
+
+        let items_payload: Value = serde_json::from_str(
+            r#"{
+                "items": [
+                    { "kind": "meal_voucher", "amount": { "value": 8450 } },
+                    { "kind": "gift", "available_balance": { "value": 2500 } }
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            extract_balance_from_wallets_response(&items_payload),
+            Some(d("109.50"))
+        );
+
+        // Root array of operations must NOT be misinterpreted as wallet balance.
+        let ops_array = r#"[
+            { "id": "op-1", "date": "2026-12-01", "name": "Lunch", "amount": -12.50 }
+        ]"#;
+        let ops = parse_operations_json(ops_array).unwrap();
+        assert_eq!(ops.balance_eur, None);
+    }
+
+    #[test]
+    fn extracts_next_page_cursors_links_and_safe_fallbacks() {
+        let api_base = "https://neobank-api.swile.co";
+        let raw_items = vec![serde_json::json!({
+            "id": "op-last",
+            "date": "2026-12-01T12:00:00Z"
+        })];
+
+        let with_pagination_before = serde_json::json!({
+            "pagination": { "before": "cursor-abc" }
+        });
+        assert_eq!(
+            extract_next_page(api_base, &with_pagination_before, &raw_items),
+            Some(NextPage::Before("cursor-abc".to_owned()))
+        );
+
+        let with_links_next = serde_json::json!({
+            "links": { "next": "https://neobank-api.swile.co/api/v3/user/operations?per=50&before=2026-12-01T12%3A00%3A00Z" }
+        });
+        assert_eq!(
+            extract_next_page(api_base, &with_links_next, &raw_items),
+            Some(NextPage::Before("2026-12-01T12:00:00Z".to_owned()))
+        );
+
+        // External host in links.next must be rejected to never leak credentials.
+        let with_foreign_next = serde_json::json!({
+            "links": { "next": "https://evil.example.com/steal" }
+        });
+        assert_eq!(
+            extract_next_page(api_base, &with_foreign_next, &raw_items),
+            None
+        );
+
+        // has_more fallback uses last raw item timestamp.
+        let with_has_more = serde_json::json!({ "meta": { "has_more": true } });
+        assert_eq!(
+            extract_next_page(api_base, &with_has_more, &raw_items),
+            Some(NextPage::Before("2026-12-01T12:00:00Z".to_owned()))
+        );
+    }
+}

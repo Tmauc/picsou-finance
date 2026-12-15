@@ -615,6 +615,8 @@ pub const SYNC_URLS: &[(&str, &str, &str)] = &[
         "TRICOUNT_API_URL",
         "https://api.tricount.bunq.com",
     ),
+    ("swile-api", "SWILE_API_URL", "https://neobank-api.swile.co"),
+    ("swile-auth", "SWILE_AUTH_URL", "https://directory.swile.co"),
     (
         "ibkr-flex",
         "IBKR_FLEX_URL",

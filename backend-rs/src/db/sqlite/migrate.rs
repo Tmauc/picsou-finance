@@ -54,6 +54,8 @@ const V9019_ADD_TRANSACTION_PERSONAL_SHARE: &str =
     include_str!("migrations/V9019__add_transaction_personal_share.sql");
 const V9020_CREATE_TRICOUNT_CONNECTOR: &str =
     include_str!("migrations/V9020__create_tricount_connector.sql");
+const V9021_CREATE_SWILE_CONNECTOR: &str =
+    include_str!("migrations/V9021__create_swile_connector.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -265,6 +267,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "create tricount connector",
             sql: V9020_CREATE_TRICOUNT_CONNECTOR,
             checksum: sha256_checksum(V9020_CREATE_TRICOUNT_CONNECTOR),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "9021",
+            description: "create swile connector",
+            sql: V9021_CREATE_SWILE_CONNECTOR,
+            checksum: sha256_checksum(V9021_CREATE_SWILE_CONNECTOR),
             mode: MigrationMode::Transactional,
         },
     ]

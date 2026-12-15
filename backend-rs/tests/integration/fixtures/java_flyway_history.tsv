@@ -169,3 +169,4 @@
 169	9172	add transaction personal share	SQL	V9172__add_transaction_personal_share.sql	727308554	t
 170	9173	create tricount connector	SQL	V9173__create_tricount_connector.sql	-524149376	t
 171	9174	enrich merchant brands	SQL	V9174__enrich_merchant_brands.sql	-2136227407	t
+172	9175	create swile connector	SQL	V9175__create_swile_connector.sql	-1237654041	t

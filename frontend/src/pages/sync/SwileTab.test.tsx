@@ -1,0 +1,270 @@
+import "@testing-library/jest-dom/vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import type { SwileStatusResponse } from "@/types/api"
+import { SwileTab } from "./SwileTab"
+
+beforeAll(() => {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  })
+})
+
+const mocks = vi.hoisted(() => ({
+  status: {
+    connected: false,
+    excludeFromNetWorth: true,
+    transactionCount: 0,
+    hasStoredToken: false,
+  } as SwileStatusResponse,
+  connectMutateAsync: vi.fn(),
+  startMutateAsync: vi.fn(),
+  verifyMutateAsync: vi.fn(),
+  syncMutateAsync: vi.fn(),
+  importMutateAsync: vi.fn(),
+  disconnectMutateAsync: vi.fn(),
+}))
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) =>
+      opts && "imported" in opts
+        ? `${key}:${String(opts.imported)}:${String(opts.skipped)}`
+        : opts && "count" in opts
+          ? `${key}:${String(opts.count)}`
+          : key,
+  }),
+}))
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}))
+
+vi.mock("@/features/swile/hooks", () => ({
+  useSwileStatus: () => ({
+    data: mocks.status,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+  useConnectSwile: () => ({
+    mutateAsync: mocks.connectMutateAsync,
+    isPending: false,
+  }),
+  useStartSwileLogin: () => ({
+    mutateAsync: mocks.startMutateAsync,
+    isPending: false,
+  }),
+  useVerifySwileLogin: () => ({
+    mutateAsync: mocks.verifyMutateAsync,
+    isPending: false,
+  }),
+  useSyncSwile: () => ({
+    mutateAsync: mocks.syncMutateAsync,
+    isPending: false,
+  }),
+  useImportSwile: () => ({
+    mutateAsync: mocks.importMutateAsync,
+    isPending: false,
+  }),
+  useDisconnectSwile: () => ({
+    mutateAsync: mocks.disconnectMutateAsync,
+    isPending: false,
+  }),
+}))
+
+vi.mock("@/components/shared/CurrencyDisplay", () => ({
+  CurrencyDisplay: ({ value }: { value: number }) => <span>{value} EUR</span>,
+}))
+
+describe("SwileTab", () => {
+  beforeEach(() => {
+    mocks.status = {
+      connected: false,
+      excludeFromNetWorth: true,
+      transactionCount: 0,
+      hasStoredToken: false,
+    }
+    mocks.connectMutateAsync.mockReset().mockResolvedValue({
+      imported: 3,
+      skippedDuplicates: 0,
+      totalParsed: 3,
+      status: mocks.status,
+    })
+    mocks.syncMutateAsync.mockReset().mockResolvedValue({
+      imported: 1,
+      skippedDuplicates: 2,
+      totalParsed: 3,
+      status: mocks.status,
+    })
+    mocks.importMutateAsync.mockReset().mockResolvedValue({
+      imported: 2,
+      skippedDuplicates: 1,
+      totalParsed: 3,
+      status: mocks.status,
+    })
+    mocks.disconnectMutateAsync.mockReset().mockResolvedValue(undefined)
+  })
+
+  it("renders budget-only badge and connects via Bearer session token", async () => {
+    render(<SwileTab />)
+
+    expect(screen.getByText("sync.swile.budgetOnlyBadge")).toBeInTheDocument()
+    const connectBtn = screen.getByRole("button", {
+      name: "sync.swile.connectAction",
+    })
+    expect(connectBtn).toBeDisabled()
+
+    fireEvent.change(screen.getByLabelText("sync.swile.tokenLabel"), {
+      target: { value: "Bearer synthetic-token-123" },
+    })
+    expect(connectBtn).not.toBeDisabled()
+    fireEvent.click(connectBtn)
+
+    await waitFor(() =>
+      expect(mocks.connectMutateAsync).toHaveBeenCalledWith({
+        token: "Bearer synthetic-token-123",
+      })
+    )
+  })
+
+  it("asks for the e-mailed code only once Swile requires it, then verifies it", async () => {
+    mocks.startMutateAsync.mockReset().mockResolvedValue({
+      status: "otp_required",
+      challengeId: "challenge-1",
+      message: "sent",
+    })
+    mocks.verifyMutateAsync.mockReset().mockResolvedValue({
+      imported: 3,
+      skippedDuplicates: 0,
+      totalParsed: 3,
+      status: mocks.status,
+    })
+    render(<SwileTab />)
+
+    const credTab = screen.getByRole("tab", {
+      name: "sync.swile.tabCredentials",
+    })
+    fireEvent.mouseDown(credTab)
+    fireEvent.click(credTab)
+    expect(
+      screen.queryByLabelText("sync.swile.otpLabel")
+    ).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText("sync.swile.emailLabel"), {
+      target: { value: "alice@example.com" },
+    })
+    fireEvent.change(screen.getByLabelText("sync.swile.passwordLabel"), {
+      target: { value: "secret-pass" },
+    })
+    fireEvent.click(
+      screen.getByRole("button", { name: "sync.swile.continueAction" })
+    )
+
+    const code = await screen.findByLabelText("sync.swile.otpLabel")
+    expect(code).toHaveFocus()
+    expect(code).toHaveAttribute("autocomplete", "one-time-code")
+    expect(screen.getByText("sync.swile.codeSent")).toBeInTheDocument()
+    expect(mocks.startMutateAsync).toHaveBeenCalledWith({
+      email: "alice@example.com",
+      password: "secret-pass",
+    })
+
+    const verify = screen.getByRole("button", {
+      name: "sync.swile.verifyAction",
+    })
+    expect(verify).toBeDisabled()
+    fireEvent.change(code, { target: { value: "654321" } })
+    fireEvent.click(verify)
+    await waitFor(() =>
+      expect(mocks.verifyMutateAsync).toHaveBeenCalledWith({
+        challengeId: "challenge-1",
+        otpCode: "654321",
+      })
+    )
+    // Connected: the form is back on its first step, without the password.
+    expect(
+      await screen.findByLabelText("sync.swile.passwordLabel")
+    ).toHaveValue("")
+  })
+
+  it("goes back to the credentials from the code step", async () => {
+    mocks.startMutateAsync.mockReset().mockResolvedValue({
+      status: "otp_required",
+      challengeId: "challenge-1",
+      message: "sent",
+    })
+    render(<SwileTab />)
+    const credTab = screen.getByRole("tab", {
+      name: "sync.swile.tabCredentials",
+    })
+    fireEvent.mouseDown(credTab)
+    fireEvent.click(credTab)
+    fireEvent.change(screen.getByLabelText("sync.swile.emailLabel"), {
+      target: { value: "alice@example.com" },
+    })
+    fireEvent.change(screen.getByLabelText("sync.swile.passwordLabel"), {
+      target: { value: "secret-pass" },
+    })
+    fireEvent.click(
+      screen.getByRole("button", { name: "sync.swile.continueAction" })
+    )
+    await screen.findByLabelText("sync.swile.otpLabel")
+    fireEvent.click(screen.getByRole("button", { name: "common.back" }))
+    expect(screen.getByLabelText("sync.swile.emailLabel")).toHaveValue(
+      "alice@example.com"
+    )
+  })
+
+  it("imports pasted CSV operations and displays summary", async () => {
+    render(<SwileTab />)
+
+    fireEvent.change(screen.getByLabelText("sync.swile.pasteLabel"), {
+      target: { value: "Date;Libellé;Montant\n10/12/2025;Picnic;-14,50" },
+    })
+    fireEvent.click(
+      screen.getByRole("button", { name: "sync.swile.importAction" })
+    )
+
+    await waitFor(() =>
+      expect(mocks.importMutateAsync).toHaveBeenCalledWith({
+        format: "auto",
+        content: "Date;Libellé;Montant\n10/12/2025;Picnic;-14,50",
+        currentBalance: undefined,
+      })
+    )
+    expect(screen.getByText("sync.swile.importSuccess:2:1")).toBeInTheDocument()
+  })
+
+  it("shows sync button and balance when connected with a stored token", async () => {
+    mocks.status = {
+      connected: true,
+      authMode: "TOKEN",
+      accountId: 77,
+      accountName: "Swile (Titres-restaurant)",
+      excludeFromNetWorth: true,
+      currentBalance: 183.5,
+      transactionCount: 12,
+      lastSyncedAt: "2026-12-14T10:00:00Z",
+      hasStoredToken: true,
+    }
+    render(<SwileTab />)
+
+    expect(screen.getByText("Swile (Titres-restaurant)")).toBeInTheDocument()
+    expect(screen.getByText("183.5 EUR")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "sync.swile.syncNow" }))
+    await waitFor(() => expect(mocks.syncMutateAsync).toHaveBeenCalledTimes(1))
+  })
+})
