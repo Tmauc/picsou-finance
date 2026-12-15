@@ -10,6 +10,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ForkFeatures } from '@/components/shared/ForkFeatures'
 import { useInstanceStatus } from '@/features/admin/hooks'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
@@ -95,42 +97,51 @@ export function WhatsNewDialog({ open, onOpenChange }: WhatsNewDialogProps) {
             </div>
           )}
 
-          <div className="divide-y divide-border/60">
-            {WHATS_NEW_RELEASES.map((release, idx) => (
-              <section key={release.version} className="py-5 first:pt-0 last:pb-0">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Badge variant={idx === 0 ? 'default' : 'secondary'} className="tabular-nums">
-                      v{release.version}
-                    </Badge>
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                      {formatDate(release.date, getLocale())}
-                    </span>
+          <Tabs defaultValue="picsou" className="gap-5">
+            <TabsList className="w-full">
+              <TabsTrigger value="picsou">Picsou</TabsTrigger>
+              <TabsTrigger value="fork">{t('whatsNew.forkTab')}</TabsTrigger>
+            </TabsList>
+            <TabsContent value="picsou" className="divide-y divide-border/60">
+              {WHATS_NEW_RELEASES.map((release, idx) => (
+                <section key={release.version} className="py-5 first:pt-0 last:pb-0">
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Badge variant={idx === 0 ? 'default' : 'secondary'} className="tabular-nums">
+                        v{release.version}
+                      </Badge>
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {formatDate(release.date, getLocale())}
+                      </span>
+                    </div>
+                    <a
+                      href={releaseNotesUrl(release.version)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline"
+                    >
+                      <span>{t('whatsNew.seeMore')}</span>
+                      <ArrowSquareOut className="size-3" aria-hidden="true" />
+                    </a>
                   </div>
-                  <a
-                    href={releaseNotesUrl(release.version)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline"
-                  >
-                    <span>{t('whatsNew.seeMore')}</span>
-                    <ArrowSquareOut className="size-3" aria-hidden="true" />
-                  </a>
-                </div>
-                <ul className="space-y-2 text-sm text-foreground/90">
-                  {release.highlights[locale].map((item, itemIdx) => (
-                    <li key={itemIdx} className="flex items-start gap-2.5">
-                      <span
-                        className="mt-2 size-1.5 shrink-0 rounded-full bg-primary/70"
-                        aria-hidden="true"
-                      />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </div>
+                  <ul className="space-y-2 text-sm text-foreground/90">
+                    {release.highlights[locale].map((item, itemIdx) => (
+                      <li key={itemIdx} className="flex items-start gap-2.5">
+                        <span
+                          className="mt-2 size-1.5 shrink-0 rounded-full bg-primary/70"
+                          aria-hidden="true"
+                        />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </TabsContent>
+            <TabsContent value="fork">
+              <ForkFeatures />
+            </TabsContent>
+          </Tabs>
         </div>
       </DialogContent>
     </Dialog>

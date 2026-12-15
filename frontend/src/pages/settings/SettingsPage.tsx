@@ -25,6 +25,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { getErrorStatus } from '@/lib/errors'
+import { ForkFeatures } from '@/components/shared/ForkFeatures'
 import { cn, formatDate, getLocale } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
 import { useTablist } from '@/hooks/use-tablist'
@@ -120,7 +121,7 @@ function SectionCard({
   )
 }
 
-type SettingsTab = 'appearance' | 'profile' | 'sync' | 'security' | 'api' | 'system'
+type SettingsTab = 'appearance' | 'profile' | 'sync' | 'security' | 'api' | 'system' | 'fork'
 
 function BrandLogosCard() {
   const { t } = useTranslation()
@@ -181,7 +182,7 @@ function BrandLogosCard() {
   )
 }
 
-const VALID_TABS: SettingsTab[] = ['appearance', 'profile', 'sync', 'security', 'api', 'system']
+const VALID_TABS: SettingsTab[] = ['appearance', 'profile', 'sync', 'security', 'api', 'system', 'fork']
 
 function resolveTab(params: URLSearchParams): SettingsTab {
   const raw = params.get('tab')
@@ -362,6 +363,7 @@ export function SettingsPage() {
     { id: 'security', label: t('settings.tabs.security') },
     ...(isAdvancedMode ? [{ id: 'api' as const, label: t('settings.tabs.api') }] : []),
     { id: 'system', label: t('settings.tabs.system') },
+    { id: 'fork', label: t('whatsNew.forkTab') },
   ]
   const tablist = useTablist({ ids: tabs.map((tab) => tab.id), activeId: effectiveTab, onChange: setActiveTab })
 
@@ -830,6 +832,14 @@ export function SettingsPage() {
             </div>
           </SectionCard>
         </div>
+      )}
+
+      {effectiveTab === 'fork' && (
+        <Card {...tablist.getPanelProps('fork')} className="rounded-xl bg-card">
+          <CardContent>
+            <ForkFeatures />
+          </CardContent>
+        </Card>
       )}
     </div>
   )

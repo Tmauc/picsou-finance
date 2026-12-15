@@ -1,7 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { FORK_DOCUMENT_URL, FORK_THEMES } from '@/lib/fork-features'
 import { PICSOU_UPDATE_COMMAND, WHATS_NEW_RELEASES } from '@/lib/whats-new'
 
 function memoryStorage(): Storage {
@@ -101,5 +102,17 @@ describe('WhatsNewDialog', () => {
       ),
     )
     for (const a of links) expect(a).toHaveAttribute('target', '_blank')
+  })
+
+  it('lists what the fork adds, by theme, in its own tab', () => {
+    renderDialog()
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'whatsNew.forkTab' }))
+
+    for (const theme of FORK_THEMES) {
+      const section = screen.getByRole('region', { name: theme.title.en })
+      expect(within(section).getAllByRole('listitem').map((li) => li.textContent)).toEqual(theme.items.en)
+    }
+    expect(screen.getByRole('link', { name: 'whatsNew.seeMore' })).toHaveAttribute('href', FORK_DOCUMENT_URL)
   })
 })

@@ -152,6 +152,21 @@ describe('SettingsPage', () => {
     expect(screen.queryByRole('button', { name: 'whatsNew.title' })).not.toBeInTheDocument()
   })
 
+  it('shows what the fork adds one click away from any settings tab', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('tab', { name: 'whatsNew.forkTab' }))
+
+    expect(screen.getByRole('tabpanel', { name: 'whatsNew.forkTab' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Couple and joint account' })).toBeInTheDocument()
+  })
+
   it('opens the Contributors page from the About section', async () => {
     render(
       <QueryClientProvider client={new QueryClient()}>

@@ -4511,7 +4511,9 @@
     "copied": "Copié",
     "copy": "Copier",
     "cardTitle": "Découvrez Picsou {{version}}",
-    "seeMore": "Tout voir sur GitHub"
+    "seeMore": "Tout voir sur GitHub",
+    "forkTab": "Fork (mauc)",
+    "forkSubtitle": "Ce que cette version de Picsou ajoute au projet d’origine."
   },
   "desktop": {
     "unavailable": "Pas sur l’app desktop",

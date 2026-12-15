@@ -1,0 +1,236 @@
+import type { WhatsNewLocale } from './whats-new-latest'
+
+/** Where the fork is described in full, migrations and merge procedure included. */
+export const FORK_DOCUMENT_URL = 'https://github.com/Tmauc/picsou-finance/blob/mauc/FORK.md'
+
+export interface ForkTheme {
+  id: string
+  title: Record<WhatsNewLocale, string>
+  /** The same features, in the same order, in each language. */
+  items: Record<WhatsNewLocale, string[]>
+}
+
+/** What this fork adds to Picsou, by theme. Keep it in step with `FORK.md`. */
+export const FORK_THEMES: readonly ForkTheme[] = [
+  {
+    id: 'couple',
+    title: {
+      fr: 'Couple et compte joint',
+      en: 'Couple and joint account',
+      de: 'Paar und Gemeinschaftskonto',
+      es: 'Pareja y cuenta conjunta',
+    },
+    items: {
+      fr: [
+        'Partage d’un compte courant ou d’un livret avec un membre de la famille, à 50 / 50 ou selon vos pourcentages.',
+        'Budget, cashflow et récurrents calculés sur votre seule part des comptes partagés.',
+        'Sélecteur Moi, Joint ou Foyer conservé d’une page à l’autre, et interrupteur pour les comptes hors patrimoine.',
+        'Onglet Couple : dépenses mensuelles du compte joint, autonomie, versements comparés aux besoins.',
+        'Simulateur de contribution à parts égales ou au prorata des revenus, et solde de chaque Tricount.',
+      ],
+      en: [
+        'Share a current or savings account with a family member, 50 / 50 or with your own percentages.',
+        'Budget, cashflow and recurring payments count only your part of shared accounts.',
+        'A Me, Joint or Household selector kept from page to page, and a switch for accounts excluded from net worth.',
+        'Couple tab: what the joint account costs per month, how long it lasts, what you pay in against what it needs.',
+        'Contribution simulator, in equal parts or by income, and the balance of each Tricount.',
+      ],
+      de: [
+        'Ein Giro- oder Sparkonto mit einem Familienmitglied teilen, 50 / 50 oder nach eigenen Prozentsätzen.',
+        'Budget, Cashflow und wiederkehrende Zahlungen zählen nur Ihren Anteil an geteilten Konten.',
+        'Auswahl Ich, Gemeinsam oder Haushalt, die beim Seitenwechsel erhalten bleibt, und ein Schalter für Konten außerhalb des Vermögens.',
+        'Tab Paar: monatliche Kosten des Gemeinschaftskontos, Reichweite, Einzahlungen im Vergleich zum Bedarf.',
+        'Beitragssimulator zu gleichen Teilen oder nach Einkommen und der Saldo jedes Tricounts.',
+      ],
+      es: [
+        'Compartir una cuenta corriente o de ahorro con un miembro de la familia, al 50 / 50 o con sus porcentajes.',
+        'Presupuesto, flujo de caja y recurrentes calculados solo con su parte de las cuentas compartidas.',
+        'Selector Yo, Conjunto u Hogar que se conserva de una página a otra, y un interruptor para las cuentas fuera del patrimonio.',
+        'Pestaña Pareja: gasto mensual de la cuenta conjunta, autonomía y aportaciones frente a las necesidades.',
+        'Simulador de aportación a partes iguales o según los ingresos, y saldo de cada Tricount.',
+      ],
+    },
+  },
+  {
+    id: 'tricount',
+    title: { fr: 'Tricount', en: 'Tricount', de: 'Tricount', es: 'Tricount' },
+    items: {
+      fr: [
+        'Connexion avec un simple lien de partage, sans mot de passe.',
+        'Chaque dépense est rapprochée de votre transaction bancaire, même payée en partie en titres-restaurant, et seule votre part compte.',
+        'Les dépenses payées par les autres arrivent sur un compte réservé au budget, hors patrimoine.',
+        'Les remboursements sont neutralisés dans les deux sens, avec le détail de ce qu’ils soldent.',
+        'Audit complet par onglets : à vérifier, liées, payées par les autres, remboursements, ignorées.',
+      ],
+      en: [
+        'Connect with a sharing link, no password needed.',
+        'Each expense is matched to your bank transaction, even when meal vouchers paid part of it, and only your part counts.',
+        'What others paid for you goes to a budget-only account, outside net worth.',
+        'Reimbursements are neutralised both ways, with the detail of what they settle.',
+        'Full audit by tab: to review, linked, paid by others, reimbursements, ignored.',
+      ],
+      de: [
+        'Verbindung über einen Freigabelink, ohne Passwort.',
+        'Jede Ausgabe wird Ihrer Bankbuchung zugeordnet, auch wenn Essensgutscheine einen Teil bezahlt haben, und nur Ihr Anteil zählt.',
+        'Was andere für Sie bezahlt haben, landet auf einem reinen Budgetkonto außerhalb des Vermögens.',
+        'Rückzahlungen werden in beide Richtungen neutralisiert, mit Aufschlüsselung der beglichenen Beträge.',
+        'Vollständige Prüfung nach Tabs: zu prüfen, verknüpft, von anderen bezahlt, Rückzahlungen, ignoriert.',
+      ],
+      es: [
+        'Conexión con un enlace para compartir, sin contraseña.',
+        'Cada gasto se asocia a su transacción bancaria, aunque una parte se pagara con vales de comida, y solo cuenta su parte.',
+        'Lo que pagaron los demás va a una cuenta solo para el presupuesto, fuera del patrimonio.',
+        'Los reembolsos se neutralizan en ambos sentidos, con el detalle de lo que saldan.',
+        'Auditoría completa por pestañas: por revisar, vinculados, pagados por otros, reembolsos, ignorados.',
+      ],
+    },
+  },
+  {
+    id: 'swile',
+    title: {
+      fr: 'Swile (titres-restaurant)',
+      en: 'Swile (meal vouchers)',
+      de: 'Swile (Essensgutscheine)',
+      es: 'Swile (vales de comida)',
+    },
+    items: {
+      fr: [
+        'Connexion par e-mail et mot de passe avec le code reçu par e-mail, ou avec un jeton de session.',
+        'Import d’un export JSON ou CSV, sans doublon.',
+        'Historique complet, et seule la part payée en titres-restaurant est retenue quand votre carte a réglé le reste.',
+        'Compte réservé au budget, jamais compté dans votre patrimoine.',
+      ],
+      en: [
+        'Log in with e-mail, password and the code sent by e-mail, or with a session token.',
+        'Import a JSON or CSV export, without duplicates.',
+        'Full history, and only the voucher part is kept when your card paid the rest.',
+        'A budget-only account, never counted in your net worth.',
+      ],
+      de: [
+        'Anmeldung mit E-Mail, Passwort und dem per E-Mail erhaltenen Code oder mit einem Sitzungstoken.',
+        'Import einer JSON- oder CSV-Datei ohne Duplikate.',
+        'Vollständiger Verlauf, und nur der Gutscheinanteil zählt, wenn Ihre Karte den Rest bezahlt hat.',
+        'Ein reines Budgetkonto, das nie zum Vermögen zählt.',
+      ],
+      es: [
+        'Acceso con correo, contraseña y el código recibido por correo, o con un token de sesión.',
+        'Importación de un archivo JSON o CSV, sin duplicados.',
+        'Historial completo, y solo se guarda la parte pagada con vales cuando su tarjeta pagó el resto.',
+        'Una cuenta solo para el presupuesto, que nunca cuenta en su patrimonio.',
+      ],
+    },
+  },
+  {
+    id: 'budget',
+    title: {
+      fr: 'Budget, récurrents et prévisionnel',
+      en: 'Budget, recurring payments and forecast',
+      de: 'Budget, wiederkehrende Zahlungen und Prognose',
+      es: 'Presupuesto, recurrentes y previsión',
+    },
+    items: {
+      fr: [
+        'Recherche au clavier dans toutes les listes de catégories, sans tenir compte des accents.',
+        'Périodes Tout et personnalisée, conservées pendant la navigation.',
+        'Reste à vivre par jour, double taux d’épargne et huit premiers marchands.',
+        'Solde prévu sur 12 mois, avec une alerte sous votre seuil de sécurité.',
+        'Calendrier des échéances, hausses de prix, renouvellements proches et charges annuelles lissées.',
+        'Part personnelle réglable sur chaque transaction, logos des marchands et récurrents ignorés repliés.',
+      ],
+      en: [
+        'Type to search every category list, accents ignored.',
+        'All-time and custom periods, kept while you browse.',
+        'What is left to spend per day, two savings rates and your eight largest merchants.',
+        'Balance forecast over 12 months, with an alert under your safety threshold.',
+        'Calendar of due dates, price rises, upcoming renewals and smoothed yearly charges.',
+        'Your own share on any transaction, merchant logos, and ignored recurring payments folded away.',
+      ],
+      de: [
+        'Suche per Tastatur in allen Kategorielisten, Akzente werden ignoriert.',
+        'Gesamter Zeitraum und eigener Zeitraum, die beim Navigieren erhalten bleiben.',
+        'Verfügbarer Betrag pro Tag, zwei Sparquoten und Ihre acht größten Händler.',
+        'Saldoprognose über 12 Monate mit Warnung unter Ihrer Sicherheitsschwelle.',
+        'Kalender der Fälligkeiten, Preiserhöhungen, anstehende Verlängerungen und geglättete Jahreskosten.',
+        'Eigener Anteil je Buchung, Händlerlogos und eingeklappte ignorierte Zahlungen.',
+      ],
+      es: [
+        'Búsqueda con el teclado en todas las listas de categorías, sin tener en cuenta los acentos.',
+        'Periodos completo y personalizado, que se conservan al navegar.',
+        'Lo que queda por día, dos tasas de ahorro y sus ocho comercios principales.',
+        'Saldo previsto a 12 meses, con un aviso por debajo de su umbral de seguridad.',
+        'Calendario de vencimientos, subidas de precio, renovaciones próximas y cargos anuales repartidos.',
+        'Su parte en cada transacción, logotipos de comercios y recurrentes ignorados plegados.',
+      ],
+    },
+  },
+  {
+    id: 'wealth',
+    title: {
+      fr: 'Connecteurs et patrimoine',
+      en: 'Connectors and net worth',
+      de: 'Konnektoren und Vermögen',
+      es: 'Conectores y patrimonio',
+    },
+    items: {
+      fr: [
+        'Épargne salariale Amundi : portail Amundi-TC en plus du portail habituel.',
+        'Comptes réservés au budget, exclus du patrimoine, de son historique et de la vue famille.',
+        'Plus de moins-value affichée avant la date d’achat d’un bien immobilier.',
+      ],
+      en: [
+        'Amundi employee savings: the Amundi-TC portal next to the usual one.',
+        'Budget-only accounts, left out of net worth, its history and the family view.',
+        'No loss shown before the purchase date of a property any more.',
+      ],
+      de: [
+        'Amundi-Mitarbeitersparen: das Portal Amundi-TC neben dem üblichen Portal.',
+        'Reine Budgetkonten, ausgenommen von Vermögen, Verlauf und Familienansicht.',
+        'Kein Verlust mehr vor dem Kaufdatum einer Immobilie.',
+      ],
+      es: [
+        'Ahorro salarial Amundi: el portal Amundi-TC además del habitual.',
+        'Cuentas solo para el presupuesto, excluidas del patrimonio, de su historial y de la vista familiar.',
+        'Ya no se muestra una pérdida antes de la fecha de compra de un inmueble.',
+      ],
+    },
+  },
+  {
+    id: 'fixes',
+    title: {
+      fr: 'Corrections',
+      en: 'Fixes',
+      de: 'Korrekturen',
+      es: 'Correcciones',
+    },
+    items: {
+      fr: [
+        'Les transactions Enable Banking suivent vos règles de catégories dès leur import (#1280).',
+        'L’alerte de concentration immobilière se fonde sur la valeur nette des crédits (#1268).',
+        'La période Tout montre l’historique entier des comptes et des objectifs (#1058).',
+        'La barre de navigation reste collée en bas de l’écran sur iPhone (#1272).',
+        'Un remboursement vient en déduction de sa catégorie de dépense (#1284).',
+      ],
+      en: [
+        'Enable Banking transactions follow your category rules as soon as they are imported (#1280).',
+        'The real estate concentration alert uses the value net of loans (#1268).',
+        'The All period shows the full history of accounts and goals (#1058).',
+        'The navigation bar stays at the bottom of the screen on iPhone (#1272).',
+        'A refund is deducted from its expense category (#1284).',
+      ],
+      de: [
+        'Enable-Banking-Buchungen folgen Ihren Kategorieregeln schon beim Import (#1280).',
+        'Die Warnung zur Immobilienkonzentration nutzt den Wert abzüglich der Kredite (#1268).',
+        'Der Zeitraum Alles zeigt den ganzen Verlauf von Konten und Zielen (#1058).',
+        'Die Navigationsleiste bleibt auf dem iPhone am unteren Bildschirmrand (#1272).',
+        'Eine Erstattung wird von ihrer Ausgabenkategorie abgezogen (#1284).',
+      ],
+      es: [
+        'Las transacciones de Enable Banking siguen sus reglas de categorías desde la importación (#1280).',
+        'La alerta de concentración inmobiliaria usa el valor neto de préstamos (#1268).',
+        'El periodo Todo muestra el historial completo de cuentas y objetivos (#1058).',
+        'La barra de navegación se mantiene en la parte inferior de la pantalla en iPhone (#1272).',
+        'Un reembolso se descuenta de su categoría de gasto (#1284).',
+      ],
+    },
+  },
+]
