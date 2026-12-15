@@ -136,6 +136,12 @@ Note: [docs/features/budget.md](docs/features/budget.md).
   valuation writes its snapshot right away. Snapshots already written are not rewritten.
 - **Accounts outside net worth** (`V9171`, `account.exclude_from_net_worth`): left out of net worth, its
   history, the allocation and the family view, but visible in the budget.
+- **Net worth attribution** (`GET /api/wealth/attribution`, `budget/attribution.rs`): what moved the net
+  worth over a period, split to the cent between savings, loan principal paid, and markets and property,
+  with the liquid wealth and the safety cushion in months. `Me` or `Household`.
+- **FIRE simulator** (`pages/analysis/fire.ts`): filled in from the real spending, savings and loans; a
+  loan's payments leave the spending when it ends. Before or after latent tax.
+  Note: [docs/features/wealth-attribution.md](docs/features/wealth-attribution.md).
 - **Real estate gain before the purchase**: the chart no longer shows a loss before the purchase date.
 
 ## 6. Fixes for upstream issues

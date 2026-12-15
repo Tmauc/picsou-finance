@@ -1,13 +1,18 @@
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { analysisApi } from './api'
 import { useMemberProfile } from '@/features/profile/hooks'
 import { QUERY_STALE_TIMES } from '@/lib/constants'
 import { ageAt, formatDate, localeFromLanguage } from '@/lib/utils'
 import { useAppStore } from '@/stores/app-store'
-import type { AllocationTargetsRequest, HoldingClassificationRequest } from '@/types/api'
+import type {
+  AllocationTargetsRequest,
+  AttributionPeriod,
+  HoldingClassificationRequest,
+  WealthScope,
+} from '@/types/api'
 
 /**
  * How a projected date is written wherever the two projection charts show one.
@@ -86,6 +91,16 @@ export function useEssentialExpenseEstimate(enabled: boolean) {
     queryFn: analysisApi.expenseEstimate,
     enabled,
     staleTime: QUERY_STALE_TIMES.analysis,
+  })
+}
+
+/** The previous answer stays on screen while another period or scope loads. */
+export function useWealthAttribution(period: AttributionPeriod, scope: WealthScope) {
+  return useQuery({
+    queryKey: ['analysis', 'attribution', period, scope],
+    queryFn: () => analysisApi.attribution(period, scope),
+    staleTime: QUERY_STALE_TIMES.analysis,
+    placeholderData: keepPreviousData,
   })
 }
 

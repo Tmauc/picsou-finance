@@ -584,7 +584,8 @@
       "pyramid": "Pyramid",
       "diversification": "Diversification",
       "projection": "Projection",
-      "simulation": "Simulations"
+      "simulation": "Simulations",
+      "attribution": "Change & FIRE"
     },
     "alertsTitle": "Key observations",
     "allocationCardTitle": "Allocation by asset class",
@@ -636,6 +637,61 @@
         "monthlyExpenses": "Monthly expenses (€)",
         "invalid": "Fix the highlighted fields to see the result: a shock is between −100% and +200%, and months without income are a whole number from 0 to 120."
       }
+    },
+    "attribution": {
+      "title": "Net worth attribution",
+      "netWorth": "Net worth",
+      "liquid": "Liquid, without property",
+      "emergency": "Safety cushion",
+      "emergencyUnknown": "No spending recorded yet",
+      "months": "{{value}} months",
+      "range": "From {{from}} to {{to}}:",
+      "period": "Period",
+      "periods": {
+        "1m": "1M",
+        "3m": "3M",
+        "6m": "6M",
+        "1y": "1Y",
+        "ytd": "YTD",
+        "all": "All"
+      },
+      "steps": {
+        "start": "Start",
+        "savings": "Savings",
+        "principal": "Loan principal repaid",
+        "markets": "Markets and property",
+        "end": "End"
+      },
+      "note": "Savings are what you put into your accounts. Markets and property are what is left: prices, revaluations and purchase fees. The scale spans the levels of the period, not zero.",
+      "partial_one": "{{count}} account has no record at the start: it counts from its first one.",
+      "partial_other": "{{count}} accounts have no record at the start: they count from their first one.",
+      "unlinkedLoan": "A loan not linked to a property is taken off the liquid wealth. Link it from its account page if it paid for one."
+    },
+    "fire": {
+      "title": "Financial independence",
+      "savings": "Monthly savings",
+      "basis_one": "Filled in from your last complete month. Every field can be changed.",
+      "basis_other": "Filled in from your last {{count}} complete months. Every field can be changed.",
+      "expenses": "Yearly spending",
+      "target": "Target capital",
+      "targetAuto": "Computed",
+      "withdrawalRate": "Withdrawal rate",
+      "realReturn": "Return above inflation",
+      "tax": "Taxes on gains",
+      "gross": "Before tax",
+      "net": "After tax",
+      "noExpenses": "No spending recorded yet: enter your yearly spending or a target.",
+      "invalid": "Enter a valid number to see the result.",
+      "date": "Independence",
+      "unreachable": "Not with these figures",
+      "now": "Already reached",
+      "required": "Capital needed",
+      "capital": "Capital today",
+      "progress": "Progress towards what is needed today",
+      "loansTitle": "Spending that stops with your loans",
+      "perMonthLess": "{{amount}} less a month",
+      "expensesAfterLoans": "Yearly spending once the loans are repaid",
+      "disclaimer": "In today's euros. Loan payments are taken as part of the spending. The capital leaves out property. After tax, the gains of today are taxed at 30% (securities accounts) or 17.2% (PEA, life insurance); future gains are not. This is a simulation, not advice."
     }
   },
   "accountTypes": {

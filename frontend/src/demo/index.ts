@@ -27,6 +27,7 @@ import {
   mockWealthPyramid,
   type DemoHoldingClassification,
 } from './data/analysis'
+import { mockAttribution } from './data/attribution'
 import { mockDashboard } from './data/dashboard'
 import { mockGoalMonths, mockGoals } from './data/goals'
 import { accountBalanceHistory, netWorthHistory } from './data/history'
@@ -225,6 +226,8 @@ handlers.set(key('PUT', '/me/profile'), (config) => {
   }
   return demoMemberProfile
 })
+handlers.set(key('GET', '/wealth/attribution'), (config) =>
+  mockAttribution(_demoAccounts, config.params?.period ?? '1y', config.params?.scope ?? 'me'))
 handlers.set(key('GET', '/analysis/projection'), (config) => {
   const monthlyInflowEur = _demoGoals
     .filter(g => g.type === 'RECURRING_INVESTMENT' && (g.monthlyAmount ?? 0) > 0)

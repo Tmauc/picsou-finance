@@ -878,6 +878,61 @@ export interface AllocationTierShare {
   targetPercent: number | null
 }
 
+export type AttributionPeriod = '1m' | '3m' | '6m' | '1y' | 'ytd' | 'all'
+export type WealthScope = Exclude<BudgetScope, 'joint'>
+
+/** A loan still running. Both amounts are already weighed by `sharePercent`. */
+export interface ActiveLoan {
+  accountId: number
+  name: string
+  remainingBalance: number
+  monthlyPayment: number
+  /** Absent when neither a schedule nor a payment says when the loan ends. */
+  remainingMonths?: number | null
+  /** Counted in the real estate equity; another loan is taken off the liquid net worth. */
+  linkedToProperty: boolean
+  sharePercent: number
+}
+
+export interface TaxBucket {
+  kind: 'CTO' | 'PEA_AV' | 'TAX_FREE'
+  amount: number
+  latentGain: number
+  taxRatePercent: number
+  latentTax: number
+}
+
+/**
+ * Why the net worth moved between two days. `totalDelta` is exactly `financialSavings` +
+ * `mortgagePrincipalPaid` + `marketAndPropertyEffect`, and the net worth of today is exactly
+ * `liquidNetWorth` + `realEstateNetEquity`.
+ */
+export interface WealthAttribution {
+  scope: WealthScope
+  from: string
+  to: string
+  startNetWorth: number
+  endNetWorth: number
+  totalDelta: number
+  financialSavings: number
+  mortgagePrincipalPaid: number
+  marketAndPropertyEffect: number
+  /** Accounts first recorded after `from`: they count from their first record. */
+  partialAccounts: number
+  liquidNetWorth: number
+  realEstateNetEquity: number
+  cashReserve: number
+  monthlyBurnRate: number
+  /** Absent without any spending to divide by. */
+  emergencyFundMonths?: number | null
+  /** How many complete pay cycles the averages read, 12 at most. */
+  trailingMonths: number
+  trailingAnnualExpenses: number
+  trailingMonthlySavings: number
+  activeLoans: ActiveLoan[]
+  taxBuckets: TaxBucket[]
+}
+
 export interface Projection {
   /** Investable only: no property, no loans, no alternative assets. */
   baseValueEur: number

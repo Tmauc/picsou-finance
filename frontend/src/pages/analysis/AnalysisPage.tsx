@@ -14,12 +14,13 @@ import { PyramidSection } from './PyramidSection'
 import { DiversificationSection } from './DiversificationSection'
 import { ProjectionSection } from './ProjectionSection'
 import { SimulationSection } from './SimulationSection'
+import { AttributionSection } from './AttributionSection'
 import {
   AllocationTargetsModal,
   type AllocationTargetsFocusField,
 } from './AllocationTargetsModal'
 
-type AnalysisTab = 'pyramid' | 'diversification' | 'projection' | 'simulation'
+type AnalysisTab = 'pyramid' | 'diversification' | 'projection' | 'simulation' | 'attribution'
 
 export function AnalysisPage() {
   const { t } = useTranslation()
@@ -54,6 +55,7 @@ export function AnalysisPage() {
     { id: 'diversification', label: t('analysis.tabs.diversification') },
     { id: 'projection', label: t('analysis.tabs.projection') },
     { id: 'simulation', label: t('analysis.tabs.simulation') },
+    { id: 'attribution', label: t('analysis.tabs.attribution') },
   ]
   const tablist = useTablist({ ids: tabs.map((tab) => tab.id), activeId: activeTab, onChange: setActiveTab })
 
@@ -148,6 +150,8 @@ export function AnalysisPage() {
                 pyramid={pyramid.data}
                 onConfigureExpenses={targets.data ? () => openTargets('expenses') : undefined}
               />}
+
+            {activeTab === 'attribution' && <AttributionSection />}
           </div>
         </div>
       )}

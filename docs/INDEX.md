@@ -161,6 +161,7 @@
 | Price alias (a line follows another instrument's price) | 2026-12-02 | [price-alias.md](./features/price-alias.md) |
 | Encryption at rest | 2026-04-08 | [encryption-at-rest.md](./features/encryption-at-rest.md) |
 | Crypto tracking and exchange adapters | 2026-11-20 | [crypto-tracking.md](./features/crypto-tracking.md) |
+| Net worth attribution and FIRE simulator | 2026-12-15 | [wealth-attribution.md](./features/wealth-attribution.md) |
 | Wealth pyramid (Analysis) | 2026-12-01 | [wealth-pyramid.md](./features/wealth-pyramid.md) |
 | Portfolio diversification (sector + geography) | 2026-11-25 | [portfolio-diversification.md](./features/portfolio-diversification.md) |
 | Tracked fund (an account that holds one fund) | 2026-11-25 | [tracked-fund.md](./features/tracked-fund.md) |

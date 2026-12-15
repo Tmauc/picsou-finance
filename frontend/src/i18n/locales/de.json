@@ -562,7 +562,8 @@
       "pyramid": "Pyramide",
       "diversification": "Diversifikation",
       "projection": "Projektion",
-      "simulation": "Simulationen"
+      "simulation": "Simulationen",
+      "attribution": "Entwicklung & FIRE"
     },
     "alertsTitle": "Wichtige Hinweise",
     "allocationCardTitle": "Aufteilung nach Anlageklasse",
@@ -614,6 +615,61 @@
         "monthlyExpenses": "Monatliche Ausgaben (€)",
         "invalid": "Korrigieren Sie die markierten Felder, um das Ergebnis zu sehen: Ein Schock liegt zwischen −100 % und +200 %, die Monate ohne Einkommen sind eine ganze Zahl von 0 bis 120."
       }
+    },
+    "attribution": {
+      "title": "Vermögensentwicklung erklärt",
+      "netWorth": "Nettovermögen",
+      "liquid": "Liquide, ohne Immobilien",
+      "emergency": "Sicherheitspolster",
+      "emergencyUnknown": "Noch keine Ausgaben erfasst",
+      "months": "{{value}} Monate",
+      "range": "Vom {{from}} bis {{to}}:",
+      "period": "Zeitraum",
+      "periods": {
+        "1m": "1M",
+        "3m": "3M",
+        "6m": "6M",
+        "1y": "1J",
+        "ytd": "YTD",
+        "all": "Alle"
+      },
+      "steps": {
+        "start": "Anfang",
+        "savings": "Ersparnis",
+        "principal": "Getilgtes Darlehenskapital",
+        "markets": "Märkte und Immobilien",
+        "end": "Ende"
+      },
+      "note": "Die Ersparnis ist, was Sie auf Ihre Konten eingezahlt haben. Märkte und Immobilien sind der Rest: Kurse, Neubewertungen und Kaufnebenkosten. Die Skala umfasst die Werte des Zeitraums und beginnt nicht bei null.",
+      "partial_one": "{{count}} Konto hat am Anfang keinen Stand: Es zählt ab dem ersten.",
+      "partial_other": "{{count}} Konten haben am Anfang keinen Stand: Sie zählen ab dem ersten.",
+      "unlinkedLoan": "Ein Darlehen ohne Verknüpfung mit einer Immobilie wird vom liquiden Vermögen abgezogen. Verknüpfen Sie es auf seiner Kontoseite, wenn es eine finanziert hat."
+    },
+    "fire": {
+      "title": "Finanzielle Unabhängigkeit",
+      "savings": "Monatliche Ersparnis",
+      "basis_one": "Vorausgefüllt mit Ihrem letzten vollständigen Monat. Jedes Feld lässt sich ändern.",
+      "basis_other": "Vorausgefüllt mit Ihren letzten {{count}} vollständigen Monaten. Jedes Feld lässt sich ändern.",
+      "expenses": "Jährliche Ausgaben",
+      "target": "Zielkapital",
+      "targetAuto": "Berechnet",
+      "withdrawalRate": "Entnahmerate",
+      "realReturn": "Rendite über der Inflation",
+      "tax": "Latente Steuern",
+      "gross": "Brutto",
+      "net": "Netto",
+      "noExpenses": "Noch keine Ausgaben erfasst: Geben Sie Ihre jährlichen Ausgaben oder ein Zielkapital ein.",
+      "invalid": "Geben Sie eine gültige Zahl ein, um das Ergebnis zu sehen.",
+      "date": "Unabhängigkeit",
+      "unreachable": "Nicht mit diesen Zahlen",
+      "now": "Bereits erreicht",
+      "required": "Benötigtes Kapital",
+      "capital": "Heutiges Kapital",
+      "progress": "Fortschritt zum heute benötigten Kapital",
+      "loansTitle": "Ausgaben, die mit Ihren Darlehen enden",
+      "perMonthLess": "{{amount}} weniger pro Monat",
+      "expensesAfterLoans": "Jährliche Ausgaben nach Tilgung der Darlehen",
+      "disclaimer": "In heutigen Euro. Die Darlehensraten gelten als Teil der Ausgaben. Das Kapital enthält keine Immobilien. Netto werden die heutigen Gewinne mit 30 % (Wertpapierdepot) oder 17,2 % (PEA, Lebensversicherung) besteuert, künftige Gewinne nicht. Dies ist eine Simulation, keine Beratung."
     }
   },
   "accountTypes": {

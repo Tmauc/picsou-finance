@@ -5,6 +5,7 @@
 
 pub mod ai_job;
 pub mod allocation;
+pub mod attribution;
 pub mod cashflow;
 pub mod categories;
 pub mod categorization;
@@ -42,6 +43,7 @@ pub fn register(routes: &mut Routes) {
     couple::register(routes);
     insights::register(routes);
     forecast::register(routes);
+    attribution::register(routes);
     logos::register(routes);
 }
 

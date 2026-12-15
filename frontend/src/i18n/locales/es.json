@@ -562,7 +562,8 @@
       "pyramid": "Pirámide",
       "diversification": "Diversificación",
       "projection": "Proyección",
-      "simulation": "Simulaciones"
+      "simulation": "Simulaciones",
+      "attribution": "Evolución y FIRE"
     },
     "alertsTitle": "Puntos de atención",
     "allocationCardTitle": "Distribución por clase de activo",
@@ -614,6 +615,61 @@
         "monthlyExpenses": "Gastos mensuales (€)",
         "invalid": "Corrija los campos señalados para ver el resultado: un choque va de −100 % a +200 % y los meses sin ingresos son un número entero de 0 a 120."
       }
+    },
+    "attribution": {
+      "title": "Atribución del patrimonio",
+      "netWorth": "Patrimonio neto",
+      "liquid": "Líquido, sin inmuebles",
+      "emergency": "Colchón de seguridad",
+      "emergencyUnknown": "Aún no hay gastos registrados",
+      "months": "{{value}} meses",
+      "range": "Del {{from}} al {{to}}:",
+      "period": "Período",
+      "periods": {
+        "1m": "1M",
+        "3m": "3M",
+        "6m": "6M",
+        "1y": "1A",
+        "ytd": "YTD",
+        "all": "Todo"
+      },
+      "steps": {
+        "start": "Inicio",
+        "savings": "Ahorro",
+        "principal": "Capital de préstamos amortizado",
+        "markets": "Mercados e inmuebles",
+        "end": "Fin"
+      },
+      "note": "El ahorro es lo que ha ingresado en sus cuentas. Mercados e inmuebles es lo que queda: cotizaciones, revalorizaciones y gastos de compra. La escala abarca los niveles del período y no parte de cero.",
+      "partial_one": "{{count}} cuenta no tiene registro al inicio: cuenta desde el primero.",
+      "partial_other": "{{count}} cuentas no tienen registro al inicio: cuentan desde el primero.",
+      "unlinkedLoan": "Un préstamo no vinculado a un inmueble se descuenta del patrimonio líquido. Vincúlelo desde la página de su cuenta si financió uno."
+    },
+    "fire": {
+      "title": "Independencia financiera",
+      "savings": "Ahorro mensual",
+      "basis_one": "Rellenado con su último mes completo. Puede cambiar cada campo.",
+      "basis_other": "Rellenado con sus últimos {{count}} meses completos. Puede cambiar cada campo.",
+      "expenses": "Gastos anuales",
+      "target": "Capital objetivo",
+      "targetAuto": "Calculado",
+      "withdrawalRate": "Tasa de retirada",
+      "realReturn": "Rentabilidad sobre la inflación",
+      "tax": "Impuestos latentes",
+      "gross": "Bruto",
+      "net": "Neto",
+      "noExpenses": "Aún no hay gastos registrados: indique sus gastos anuales o un capital objetivo.",
+      "invalid": "Introduzca un número válido para ver el resultado.",
+      "date": "Independencia",
+      "unreachable": "No con estas cifras",
+      "now": "Ya alcanzada",
+      "required": "Capital necesario",
+      "capital": "Capital actual",
+      "progress": "Avance hacia el capital necesario hoy",
+      "loansTitle": "Gastos que terminan con sus préstamos",
+      "perMonthLess": "{{amount}} menos al mes",
+      "expensesAfterLoans": "Gastos anuales con los préstamos pagados",
+      "disclaimer": "En euros de hoy. Las cuotas de los préstamos se consideran parte de los gastos. El capital no incluye inmuebles. En neto, las plusvalías actuales tributan al 30 % (cuenta de valores) o al 17,2 % (PEA, seguro de vida); las futuras, no. Es una simulación, no un consejo."
     }
   },
   "accountTypes": {

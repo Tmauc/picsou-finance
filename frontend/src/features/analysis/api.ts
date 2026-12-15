@@ -2,6 +2,7 @@ import { api } from '@/lib/api-client'
 import type {
   AllocationTargets,
   AllocationTargetsRequest,
+  AttributionPeriod,
   Diversification,
   EssentialExpenseEstimate,
   HoldingClassificationRequest,
@@ -10,7 +11,9 @@ import type {
   HoldingClassificationView,
   Projection,
   SecurityProfileRefresh,
+  WealthAttribution,
   WealthPyramid,
+  WealthScope,
 } from '@/types/api'
 
 export const analysisApi = {
@@ -21,6 +24,11 @@ export const analysisApi = {
 
   projection: (years: number) =>
     api.get<Projection>('/analysis/projection', { params: { years } }).then(r => r.data),
+
+  attribution: (period: AttributionPeriod, scope: WealthScope) =>
+    api
+      .get<WealthAttribution>('/wealth/attribution', { params: { period, scope } })
+      .then(r => r.data),
 
   targets: () => api.get<AllocationTargets>('/analysis/allocation-targets').then(r => r.data),
 

@@ -584,7 +584,8 @@
       "pyramid": "Pyramide",
       "diversification": "Diversification",
       "projection": "Projection",
-      "simulation": "Simulations"
+      "simulation": "Simulations",
+      "attribution": "Évolution et FIRE"
     },
     "alertsTitle": "Points d'attention",
     "allocationCardTitle": "Répartition par classe d'actifs",
@@ -636,6 +637,61 @@
         "monthlyExpenses": "Dépenses mensuelles (€)",
         "invalid": "Corrigez les champs signalés pour voir le résultat : un choc va de −100 % à +200 % et les mois sans revenus sont un nombre entier de 0 à 120."
       }
+    },
+    "attribution": {
+      "title": "Attribution du patrimoine",
+      "netWorth": "Patrimoine net",
+      "liquid": "Financier liquide hors RP",
+      "emergency": "Matelas de sécurité",
+      "emergencyUnknown": "Aucune dépense enregistrée",
+      "months": "{{value}} mois",
+      "range": "Du {{from}} au {{to}} :",
+      "period": "Période",
+      "periods": {
+        "1m": "1M",
+        "3m": "3M",
+        "6m": "6M",
+        "1y": "1A",
+        "ytd": "YTD",
+        "all": "Tout"
+      },
+      "steps": {
+        "start": "Début",
+        "savings": "Épargne",
+        "principal": "Capital immo amorti",
+        "markets": "Marchés et immobilier",
+        "end": "Fin"
+      },
+      "note": "L'épargne est ce que vous avez versé sur vos comptes. Le capital amorti compte tous vos prêts. Marchés et immobilier est ce qui reste : cours, réévaluations et frais d'achat. L'échelle couvre les niveaux de la période et ne part pas de zéro.",
+      "partial_one": "{{count}} compte n'a pas de relevé au début : il compte à partir du premier.",
+      "partial_other": "{{count}} comptes n'ont pas de relevé au début : ils comptent à partir du premier.",
+      "unlinkedLoan": "Un prêt qui n'est pas relié à un bien est déduit du financier liquide. Reliez-le depuis la page de son compte s'il en a financé un."
+    },
+    "fire": {
+      "title": "Indépendance financière",
+      "savings": "Épargne mensuelle",
+      "basis_one": "Prérempli à partir de votre dernier mois complet. Chaque champ est modifiable.",
+      "basis_other": "Prérempli à partir de vos {{count}} derniers mois complets. Chaque champ est modifiable.",
+      "expenses": "Dépenses annuelles",
+      "target": "Capital visé",
+      "targetAuto": "Calculé",
+      "withdrawalRate": "Taux de retrait",
+      "realReturn": "Rendement hors inflation",
+      "tax": "Fiscalité latente",
+      "gross": "Brut",
+      "net": "Net",
+      "noExpenses": "Aucune dépense enregistrée : saisissez vos dépenses annuelles ou un capital visé.",
+      "invalid": "Saisissez un nombre valide pour voir le résultat.",
+      "date": "Indépendance",
+      "unreachable": "Pas avec ces chiffres",
+      "now": "Déjà atteinte",
+      "required": "Capital nécessaire",
+      "capital": "Capital actuel",
+      "progress": "Avancement vers le capital nécessaire aujourd'hui",
+      "loansTitle": "Charges qui s'arrêtent avec vos prêts",
+      "perMonthLess": "{{amount}} de moins par mois",
+      "expensesAfterLoans": "Dépenses annuelles une fois les prêts remboursés",
+      "disclaimer": "En euros d'aujourd'hui. Les mensualités de prêt sont supposées comprises dans les dépenses. Le capital ne compte pas l'immobilier. En net, les plus-values actuelles sont taxées à 30 % (compte-titres) ou 17,2 % (PEA, assurance-vie) ; les gains futurs ne le sont pas. Ceci est une simulation, pas un conseil."
     }
   },
   "accountTypes": {
