@@ -160,3 +160,24 @@ describe('TransactionRow keyboard activation', () => {
     expect(event.defaultPrevented).toBe(false)
   })
 })
+
+describe('TransactionRow personal share', () => {
+  it('shows the share badge, weighted amount, and raw amount when personalSharePercent < 100', () => {
+    render(
+      <TransactionRow
+        transaction={{ ...tx(-23.45), personalSharePercent: 68.0171 }}
+      />,
+    )
+    expect(screen.getByText(/68\s?%/)).toBeInTheDocument()
+    expect(screen.getByText(/15\.95|15,95/)).toBeInTheDocument()
+    expect(screen.getByText('budget.recurring.ofRawAmount')).toBeInTheDocument()
+  })
+
+  it('omits the share badge and raw caption when personalSharePercent is null or 100', () => {
+    const { rerender } = render(<TransactionRow transaction={tx(-23.45)} />)
+    expect(screen.queryByText('budget.recurring.ofRawAmount')).not.toBeInTheDocument()
+
+    rerender(<TransactionRow transaction={{ ...tx(-23.45), personalSharePercent: 100 }} />)
+    expect(screen.queryByText('budget.recurring.ofRawAmount')).not.toBeInTheDocument()
+  })
+})

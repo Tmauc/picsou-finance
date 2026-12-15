@@ -412,6 +412,8 @@ export interface Account {
   institution?: { name: string; hasLogo: boolean } | null
   /** Display-only visibility flag; hidden account still syncs normally. */
   hidden: boolean
+  /** Excluded from net worth, wealth charts, allocation and family view; stays in budget & transactions. */
+  excludeFromNetWorth?: boolean
   /** Member-defined position in the account list; null keeps natural order. Display-only. */
   listPosition: number | null
   /** Collapsed in the account list only; still counted in every total, budget and chart. */
@@ -467,6 +469,8 @@ export interface AccountRequest {
    * the field wipe it. The form can change the date but not blank it.
    */
   openedAt?: string | null
+  /** Exclude from net worth / wealth charts while keeping transactions in budget. */
+  excludeFromNetWorth?: boolean
 }
 
 export interface RealEstateMetadataRequest {
@@ -1913,6 +1917,10 @@ export interface Transaction {
    * investment wrapper's internal move, or an immediate-debit card's purchase (#667).
    */
   budgetNeutral: boolean
+  /** Optional per-transaction personal share override (0..=100); absent inherits account ownership share. */
+  personalSharePercent?: number | null
+  /** True when the member explicitly set the personal share (prevents auto-sync overwrite). */
+  personalShareManual?: boolean
   /** The peer loan this row belongs to, if any: hides the link actions, links to the loan. */
   peerLoanLink?: PeerLoanLink | null
 }

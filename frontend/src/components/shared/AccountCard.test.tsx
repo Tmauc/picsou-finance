@@ -455,5 +455,13 @@ describe('AccountCard', () => {
       fireEvent.keyDown(card, { key: ' ' })
       expect(onCardClick).toHaveBeenCalledTimes(2)
     })
+
+    it('renders the budget-only badge only when excludeFromNetWorth is enabled', () => {
+      const { queryByText, rerender } = render(<AccountCard account={baseAccount} />)
+      expect(queryByText('accounts.budgetOnlyBadge')).not.toBeInTheDocument()
+
+      rerender(<AccountCard account={{ ...baseAccount, excludeFromNetWorth: true }} />)
+      expect(queryByText('accounts.budgetOnlyBadge')).toBeInTheDocument()
+    })
   })
 })

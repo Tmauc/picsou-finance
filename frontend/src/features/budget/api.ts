@@ -69,6 +69,8 @@ export const budgetApi = {
     api.get<UncategorizedTransaction[]>('/transactions/uncategorized').then(r => r.data),
   categorize: (id: number, data: CategorizeRequest) =>
     api.put(`/transactions/${id}/category`, data),
+  updatePersonalShare: (id: number, personalSharePercent: number | null) =>
+    api.patch<Transaction>(`/transactions/${id}`, { personalSharePercent }).then(r => r.data),
   /** Start an async AI categorization job (202 + AiJobStatus). */
   startCategorizeAi: () =>
     api.post<AiJobStatus>('/transactions/categorize-ai').then(r => r.data),

@@ -667,7 +667,8 @@ pub async fn category_detail(
         let Some(resp) = refs.response(tx) else {
             continue;
         };
-        let share = shares.get(&tx.account_id).copied().unwrap_or_default();
+        let account_share = shares.get(&tx.account_id).copied().unwrap_or_default();
+        let share = repo::effective_share(tx.personal_share_percent, account_share);
         let weighted = repo::weigh_eur(tx.amount, share);
         total += weighted;
         transactions.push(resp);

@@ -141,7 +141,7 @@ pub async fn get_dashboard(
     let mut conn = state.db.pool_handle();
     let mut visible = access::readable_accounts(&mut conn, member_id).await?;
     super::scale::fix_accounts(&mut visible);
-    visible.retain(|a| !a.hidden);
+    visible.retain(|a| !a.hidden && !a.exclude_from_net_worth);
     let shares = access::shares_for(&mut conn, &visible, member_id).await?;
     let batch = valuation::ValuationBatch::load(&mut conn, &visible).await?;
     valuation::prefetch_batch(prices, &visible, &batch, today).await;

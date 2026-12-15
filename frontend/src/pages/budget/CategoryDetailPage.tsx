@@ -8,7 +8,13 @@ import { BackLink } from '@/components/shared/BackLink'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { TransactionsList } from '@/components/shared/TransactionsList'
-import { useCategoryDetail, useCategories, useCategorize, useMerchantLogoUrl } from '@/features/budget/hooks'
+import {
+  useCategoryDetail,
+  useCategories,
+  useCategorize,
+  useMerchantLogoUrl,
+  useUpdateTransactionShare,
+} from '@/features/budget/hooks'
 import type { CashflowPeriod, ChildSpend } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
 import { PeriodToggle } from './budget-utils'
@@ -57,9 +63,14 @@ export function CategoryDetailPage() {
   const logoUrlFor = useMerchantLogoUrl()
   const { data: categories } = useCategories()
   const categorizeMutation = useCategorize()
+  const updateShareMutation = useUpdateTransactionShare()
 
   function handleCategorize(txId: number, categoryId: number) {
     categorizeMutation.mutate({ id: txId, data: { categoryId, createRule: false } })
+  }
+
+  function handleUpdatePersonalShare(txId: number, personalSharePercent: number | null) {
+    return updateShareMutation.mutateAsync({ id: txId, personalSharePercent })
   }
 
   const backLink = <BackLink to="/budget/spending" />
@@ -148,6 +159,7 @@ export function CategoryDetailPage() {
               logoUrlFor={logoUrlFor}
               categories={categories}
               onCategorize={handleCategorize}
+              onUpdatePersonalShare={handleUpdatePersonalShare}
             />
           )}
         </>

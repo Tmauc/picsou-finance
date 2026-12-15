@@ -28,6 +28,7 @@ pub fn register(routes: &mut Routes) {
     routes
         .get("/api/transactions", search)
         .get("/api/transactions/uncategorized", uncategorized)
+        .patch("/api/transactions/{id}", patch_transaction)
         .put("/api/transactions/{id}/category", categorize)
         .post("/api/transactions/categorize-ai", ai_job::start_handler)
         .get(
@@ -256,4 +257,55 @@ pub async fn categorize(
     }
     conn.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchTransactionRequest {
+    pub personal_share_percent: Option<rust_decimal::Decimal>,
+}
+
+impl Validate for PatchTransactionRequest {
+    fn validate(&self, errors: &mut Errors) {
+        if let Some(share) = self.personal_share_percent
+            && (share < rust_decimal::Decimal::ZERO || share > rust_decimal::Decimal::ONE_HUNDRED)
+        {
+            errors.add("personalSharePercent", "must be between 0 and 100");
+        }
+    }
+}
+
+pub async fn patch_transaction(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<i64>,
+    Json(req): Json<PatchTransactionRequest>,
+) -> AppResult<axum::Json<TransactionResponse>> {
+    let member_id = auth.member_id;
+    let normalized = req.personal_share_percent.map(|p| {
+        crate::ledger::decimal::set_scale(p, 4, crate::ledger::decimal::HALF_UP).normalize()
+    });
+    let manual = normalized.is_some();
+
+    let mut conn = state.db.begin().await?;
+    let mut tx = transactions::find_by_id_and_member(&mut conn, id, member_id)
+        .await?
+        .ok_or_else(transaction_not_found)?;
+    crate::db::query(
+        "UPDATE \"transaction\" SET personal_share_percent = $2, personal_share_manual = $3 WHERE id = $1",
+    )
+    .bind(tx.id)
+    .bind(normalized)
+    .bind(manual)
+    .execute(&mut conn)
+    .await?;
+    tx.personal_share_percent = normalized;
+    tx.personal_share_manual = manual;
+    conn.commit().await?;
+
+    let refs = Refs::load(&state.db, std::slice::from_ref(&tx)).await?;
+    let mut links = peer_loan_links(&state, &[tx.id]).await?;
+    let mut response = refs.response(&tx).ok_or_else(transaction_not_found)?;
+    response.peer_loan_link = links.remove(&tx.id);
+    Ok(axum::Json(response))
 }

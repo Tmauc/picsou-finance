@@ -63,6 +63,10 @@ pub struct AccountRequest {
     pub opened_at: Option<NaiveDate>,
     /// The ISIN of the single fund the account holds: missing keeps it, blank clears it.
     pub tracked_isin: Option<String>,
+    /// Exclude from net worth / wealth charts while keeping transactions in budget; missing keeps
+    /// the stored value on update and defaults to false on create.
+    #[serde(default)]
+    pub exclude_from_net_worth: Option<bool>,
 }
 
 impl ValidateAt for AccountRequest {
@@ -409,6 +413,7 @@ pub async fn create(
     new.logo_key = normalize_logo_key(req.logo_key.as_deref(), None, kind);
     new.logo_url = logo_url;
     new.opened_at = req.opened_at;
+    new.exclude_from_net_worth = req.exclude_from_net_worth.unwrap_or(false);
     let mut account = accounts::insert(&mut tx, &new, state.clock.now()).await?;
     // NewAccount leaves the tracked fund unset: a requested one is written onto the new row.
     if let Some(isin) = req.tracked_isin() {
@@ -554,6 +559,9 @@ pub async fn update(
     // A request without the field keeps the tracked fund; a blank one clears it.
     if req.tracked_isin.is_some() {
         account.tracked_isin = req.tracked_isin();
+    }
+    if let Some(exclude) = req.exclude_from_net_worth {
+        account.exclude_from_net_worth = exclude;
     }
     match account.account_type {
         AccountType::Scpi => {

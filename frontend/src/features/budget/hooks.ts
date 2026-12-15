@@ -156,6 +156,18 @@ export function useCategorize() {
   })
 }
 
+export function useUpdateTransactionShare() {
+  const queryClient = useQueryClient()
+  return useInvalidatingMutation({
+    mutationFn: ({ id, personalSharePercent }: { id: number; personalSharePercent: number | null }) =>
+      budgetApi.updatePersonalShare(id, personalSharePercent),
+    onSuccess: () => {
+      void invalidateAccountTransactions(queryClient)
+    },
+    invalidates: [ROOT],
+  })
+}
+
 /** Poll the async AI categorization job; auto-refetches every 2 s while running. */
 export function useCategorizeAiStatus(enabled: boolean) {
   return useQuery({

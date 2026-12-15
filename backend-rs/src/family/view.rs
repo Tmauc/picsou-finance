@@ -277,7 +277,7 @@ pub async fn dashboard(
         .filter(|m| m.id != auth.member_id)
         .map(|m| m.id)
         .collect();
-    let (accounts, goals) = match owners.as_slice() {
+    let (mut accounts, goals) = match owners.as_slice() {
         [] => (Vec::new(), Vec::new()),
         [owner] => shared_by_one(&mut conn, *owner).await?,
         _ => (
@@ -285,13 +285,15 @@ pub async fn dashboard(
             shared_goals(&mut conn, &owners).await?,
         ),
     };
+    accounts.retain(|a| !a.exclude_from_net_worth);
 
     // Viewer's own visible accounts co-owned with another family member (share_percent > 0):
     // list each partner's slice under that partner so joint assets held under one member still
     // appear on the family dashboard. Strictly personal accounts (no co-owner row) stay private.
     let mut co_owned_entries: Vec<(i64, Account, Decimal)> = Vec::new();
     if !owners.is_empty() {
-        let own_visible = accounts::find_visible_by_member(&mut conn, auth.member_id).await?;
+        let mut own_visible = accounts::find_visible_by_member(&mut conn, auth.member_id).await?;
+        own_visible.retain(|a| !a.exclude_from_net_worth);
         if !own_visible.is_empty() {
             let own_ids: Vec<i64> = own_visible.iter().map(|a| a.id).collect();
             let own_by_id: HashMap<i64, Account> =

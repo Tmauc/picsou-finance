@@ -147,6 +147,7 @@ mod tests {
             deleted_at: None,
             parent_account_id: None,
             hidden: false,
+            exclude_from_net_worth: false,
             tracked_isin: None,
             created_at: now,
             updated_at: now,

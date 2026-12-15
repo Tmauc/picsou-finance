@@ -186,6 +186,15 @@
     "allCategories": "Toutes les catégories",
     "empty": "Aucune transaction sur cette période.",
     "error": "Impossible de charger les transactions.",
+    "personalShare": {
+      "title": "Part personnelle",
+      "percentLabel": "Part (%)",
+      "myShareLabel": "Votre part",
+      "reimbursedLabel": "Remboursé",
+      "preview": "Impact budget",
+      "resetDefault": "Par défaut du compte",
+      "invalidPercent": "Saisissez un pourcentage entre 0 et 100."
+    },
     "viewAll": "Voir toutes les transactions",
     "deleteTitle": "Supprimer la transaction",
     "deleteConfirm": "Supprimer cette transaction ? Cette action est irréversible."
@@ -259,6 +268,9 @@
     "priceStale": "Prix datant de {{time}}",
     "priceAsOf": "Cours du {{date}} (le fournisseur de prix n'a pas répondu)",
     "manual": "Manuel",
+    "excludeFromNetWorth": "Exclure du patrimoine (budget uniquement)",
+    "excludeFromNetWorthHint": "Conserve les transactions dans le budget, le cashflow et les enveloppes tout en excluant le solde du patrimoine net, des courbes, de l'allocation et de la vue Famille.",
+    "budgetOnlyBadge": "Budget uniquement",
     "takeOverHint": "Cochez pour tenir ce compte à la main quand la banque ne le met plus à jour. Le dernier solde importé devient le point de départ, et les transactions saisies ensuite s'y ajoutent. La synchronisation ne touchera plus ce compte.",
     "takeOverUnsupported": "Seuls les comptes de liquidités synchronisés via Enable Banking peuvent passer en gestion manuelle.",
     "accountName": "Nom du compte",

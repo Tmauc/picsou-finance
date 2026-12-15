@@ -8,6 +8,8 @@ import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   Sheet,
   SheetContent,
@@ -19,7 +21,7 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { buildBackState } from '@/lib/back-navigation'
 import { formatApiError } from '@/lib/errors'
 import { transactionDescription } from '@/lib/transactions'
-import { formatLocalDate, localeFromLanguage } from '@/lib/utils'
+import { formatLocalDate, formatPercent, localeFromLanguage, parseAmount } from '@/lib/utils'
 
 interface TransactionDetailSheetProps {
   transaction: Transaction | null
@@ -28,6 +30,7 @@ interface TransactionDetailSheetProps {
   logoUrlFor?: (brandId: number | null | undefined) => string | null
   categories?: Category[]
   onCategorize?: (txId: number, categoryId: number) => void
+  onUpdatePersonalShare?: (txId: number, personalSharePercent: number | null) => void | Promise<unknown>
   onCreatePeerLoan?: (tx: Transaction) => void
   /** Whether this row can start a loan; defaults to "any outgoing movement". */
   canCreatePeerLoan?: (tx: Transaction) => boolean
@@ -52,6 +55,7 @@ export function TransactionDetailSheet({
   logoUrlFor,
   categories,
   onCategorize,
+  onUpdatePersonalShare,
   onCreatePeerLoan,
   canCreatePeerLoan,
   onAssignRepayment,
@@ -66,6 +70,11 @@ export function TransactionDetailSheet({
   const isMobile = useIsMobile()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const [pendingCategoryId, setPendingCategoryId] = useState<number | ''>('')
+  const [sharePercentInput, setSharePercentInput] = useState('')
+  const [myShareInput, setMyShareInput] = useState('')
+  const [reimbursedInput, setReimbursedInput] = useState('')
+  const [savingShare, setSavingShare] = useState(false)
+  const [shareError, setShareError] = useState<string | null>(null)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -78,18 +87,20 @@ export function TransactionDetailSheet({
     }
   }, [open, tx])
 
-  // Re-derive the pending category and reset transient confirmation state whenever `tx`,
-  // `categories`, or `open` change, without discarding an in-progress edit on every re-render.
+  // Re-derive the pending category and personal share state whenever `tx`, `categories`,
+  // or `open` change, without discarding an in-progress edit on every re-render.
   const [derivedFrom, setDerivedFrom] = useState<{
     txId: number | null
     categoryId: number | null | undefined
     category: string | null | undefined
+    personalSharePercent: number | null | undefined
     categories: typeof categories
     open: boolean
   }>({
     txId: null,
     categoryId: undefined,
     category: undefined,
+    personalSharePercent: undefined,
     categories: undefined,
     open: false,
   })
@@ -98,18 +109,40 @@ export function TransactionDetailSheet({
     txId !== derivedFrom.txId ||
     tx?.categoryId !== derivedFrom.categoryId ||
     tx?.category !== derivedFrom.category ||
+    tx?.personalSharePercent !== derivedFrom.personalSharePercent ||
     categories !== derivedFrom.categories ||
     open !== derivedFrom.open
   ) {
-    setDerivedFrom({ txId, categoryId: tx?.categoryId, category: tx?.category, categories, open })
+    setDerivedFrom({
+      txId,
+      categoryId: tx?.categoryId,
+      category: tx?.category,
+      personalSharePercent: tx?.personalSharePercent,
+      categories,
+      open,
+    })
     const match = tx && categories
       ? categories.find(c => (tx.categoryId != null && c.id === tx.categoryId) || c.name === tx.category)
       : undefined
     setPendingCategoryId(match ? match.id : '')
+    if (tx && tx.personalSharePercent != null) {
+      const absAmt = Math.abs(tx.amount)
+      const myShare = Math.round(absAmt * tx.personalSharePercent) / 100
+      const reimbursed = Math.max(0, Math.round((absAmt - myShare) * 100) / 100)
+      setSharePercentInput(String(tx.personalSharePercent))
+      setMyShareInput(absAmt > 0 ? myShare.toFixed(2) : '')
+      setReimbursedInput(absAmt > 0 ? reimbursed.toFixed(2) : '')
+    } else {
+      setSharePercentInput('')
+      setMyShareInput('')
+      setReimbursedInput('')
+    }
+    setShareError(null)
     if (!open || txId !== derivedFrom.txId) {
       setShowDeleteConfirm(false)
       setDeleting(false)
       setDeleteError(null)
+      setSavingShare(false)
     }
   }
 
@@ -119,8 +152,105 @@ export function TransactionDetailSheet({
   // The category is editable on any transaction, manual or synced: the endpoint stamps
   // `category_manual`, so a re-sync or the categorizer never overwrites the choice.
   const canCategorize = !!onCategorize && !!categories
+  const canEditPersonalShare = !!onUpdatePersonalShare && !tx.budgetNeutral
   const canStartLoan = !!onCreatePeerLoan && (canCreatePeerLoan ? canCreatePeerLoan(tx) : tx.amount < 0)
   const canAssign = !!onAssignRepayment && (canAssignRepayment ? canAssignRepayment(tx) : tx.amount > 0)
+  const absAmount = Math.abs(tx.amount)
+
+  function applyPercentShortcut(pct: number) {
+    setSharePercentInput(String(pct))
+    if (absAmount > 0) {
+      const myShare = Math.round(absAmount * pct) / 100
+      const reimbursed = Math.max(0, Math.round((absAmount - myShare) * 100) / 100)
+      setMyShareInput(myShare.toFixed(2))
+      setReimbursedInput(reimbursed.toFixed(2))
+    }
+    setShareError(null)
+  }
+
+  function handlePercentChange(raw: string) {
+    setSharePercentInput(raw)
+    setShareError(null)
+    const parsed = parseAmount(raw)
+    if (raw.trim() === '' || parsed == null || Number.isNaN(parsed)) {
+      setMyShareInput('')
+      setReimbursedInput('')
+      return
+    }
+    if (absAmount > 0 && parsed >= 0 && parsed <= 100) {
+      const myShare = Math.round(absAmount * parsed) / 100
+      const reimbursed = Math.max(0, Math.round((absAmount - myShare) * 100) / 100)
+      setMyShareInput(myShare.toFixed(2))
+      setReimbursedInput(reimbursed.toFixed(2))
+    }
+  }
+
+  function handleMyShareChange(raw: string) {
+    setMyShareInput(raw)
+    setShareError(null)
+    const parsed = parseAmount(raw)
+    if (raw.trim() === '' || parsed == null || Number.isNaN(parsed) || absAmount <= 0) {
+      setSharePercentInput('')
+      setReimbursedInput('')
+      return
+    }
+    const clamped = Math.min(Math.max(parsed, 0), absAmount)
+    const pct = Math.round((clamped / absAmount) * 100 * 10000) / 10000
+    const reimbursed = Math.max(0, Math.round((absAmount - clamped) * 100) / 100)
+    setSharePercentInput(String(pct))
+    setReimbursedInput(reimbursed.toFixed(2))
+  }
+
+  function handleReimbursedChange(raw: string) {
+    setReimbursedInput(raw)
+    setShareError(null)
+    const parsed = parseAmount(raw)
+    if (raw.trim() === '' || parsed == null || Number.isNaN(parsed) || absAmount <= 0) {
+      setSharePercentInput('')
+      setMyShareInput('')
+      return
+    }
+    const clampedReimb = Math.min(Math.max(parsed, 0), absAmount)
+    const myShare = Math.max(0, Math.round((absAmount - clampedReimb) * 100) / 100)
+    const pct = Math.round((myShare / absAmount) * 100 * 10000) / 10000
+    setMyShareInput(myShare.toFixed(2))
+    setSharePercentInput(String(pct))
+  }
+
+  async function savePersonalShare(value: number | null) {
+    if (!tx || !onUpdatePersonalShare) return
+    const targetTxId = tx.id
+    setSavingShare(true)
+    setShareError(null)
+    try {
+      await onUpdatePersonalShare(targetTxId, value)
+      if (activeTxIdRef.current !== targetTxId) return
+      onClose()
+    } catch (err) {
+      if (activeTxIdRef.current !== targetTxId) return
+      setShareError(formatApiError(err, t))
+    } finally {
+      if (activeTxIdRef.current === targetTxId) {
+        setSavingShare(false)
+      }
+    }
+  }
+
+  function handleSaveShareClick() {
+    const parsed = parseAmount(sharePercentInput)
+    if (parsed == null || Number.isNaN(parsed) || parsed < 0 || parsed > 100) {
+      setShareError(t('transactions.personalShare.invalidPercent'))
+      return
+    }
+    const rounded = Math.round(parsed * 10000) / 10000
+    void savePersonalShare(rounded)
+  }
+
+  const parsedPreviewPct = parseAmount(sharePercentInput)
+  const previewShareAmount =
+    parsedPreviewPct != null && !Number.isNaN(parsedPreviewPct) && parsedPreviewPct >= 0 && parsedPreviewPct <= 100
+      ? Math.round(tx.amount * parsedPreviewPct) / 100
+      : null
 
   function confirmCategory() {
     if (!tx || pendingCategoryId === '') return
@@ -200,6 +330,121 @@ export function TransactionDetailSheet({
           <span className="font-medium">{tx.category}</span>
         </div>
       ) : null}
+
+      {/* Per-transaction personal share */}
+      {canEditPersonalShare && (
+        <>
+          <Separator />
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium">{t('transactions.personalShare.title')}</p>
+              {tx.personalSharePercent != null && (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {formatPercent(Math.round(tx.personalSharePercent * 10) / 10, {
+                    fractionDigits: Number.isInteger(Math.round(tx.personalSharePercent * 10) / 10) ? 0 : 1,
+                  })}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {[100, 50, 0].map((pct) => (
+                <Button
+                  key={pct}
+                  type="button"
+                  variant={parsedPreviewPct === pct ? 'default' : 'outline'}
+                  size="sm"
+                  disabled={savingShare}
+                  onClick={() => applyPercentShortcut(pct)}
+                >
+                  {formatPercent(pct, { fractionDigits: 0 })}
+                </Button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="space-y-1">
+                <Label htmlFor="tx-personal-share-pct">
+                  {t('transactions.personalShare.percentLabel')}
+                </Label>
+                <Input
+                  id="tx-personal-share-pct"
+                  inputMode="decimal"
+                  value={sharePercentInput}
+                  onChange={(e) => handlePercentChange(e.target.value)}
+                  disabled={savingShare}
+                />
+              </div>
+              {absAmount > 0 && (
+                <>
+                  <div className="space-y-1">
+                    <Label htmlFor="tx-personal-share-amount">
+                      {t('transactions.personalShare.myShareLabel')}
+                    </Label>
+                    <Input
+                      id="tx-personal-share-amount"
+                      inputMode="decimal"
+                      value={myShareInput}
+                      onChange={(e) => handleMyShareChange(e.target.value)}
+                      disabled={savingShare}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="tx-personal-share-reimbursed">
+                      {t('transactions.personalShare.reimbursedLabel')}
+                    </Label>
+                    <Input
+                      id="tx-personal-share-reimbursed"
+                      inputMode="decimal"
+                      value={reimbursedInput}
+                      onChange={(e) => handleReimbursedChange(e.target.value)}
+                      disabled={savingShare}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+
+            {previewShareAmount != null && (
+              <p className="text-xs text-muted-foreground">
+                {t('common.labelColon', { label: t('transactions.personalShare.preview') })}{' '}
+                <CurrencyDisplay
+                  value={previewShareAmount}
+                  currency={tx.nativeCurrency}
+                  showSign
+                  className="font-medium text-foreground tabular-nums"
+                />
+              </p>
+            )}
+
+            {shareError && (
+              <p role="alert" className="text-sm text-destructive">
+                {shareError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={savingShare || (tx.personalSharePercent == null && sharePercentInput === '')}
+                onClick={() => void savePersonalShare(null)}
+              >
+                {t('transactions.personalShare.resetDefault')}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={savingShare || sharePercentInput.trim() === ''}
+                onClick={handleSaveShareClick}
+              >
+                {savingShare ? t('common.loading') : t('common.save')}
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* A loan can start from the outflow itself: the transaction becomes the cash leg
           instead of being copied, so net worth stays neutral. */}

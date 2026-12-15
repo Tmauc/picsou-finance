@@ -313,6 +313,7 @@ pub struct Account {
     /// Revolut pockets only: the parent wallet account.
     pub parent_account_id: Option<i64>,
     pub hidden: bool,
+    pub exclude_from_net_worth: bool,
     /// The ISIN of the single fund the account holds, uppercase and valid; set by its member.
     pub tracked_isin: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -361,14 +362,14 @@ pub(crate) const ACCOUNT_COLUMNS: &str = "a.id, a.member_id, a.name, a.type::tex
     a.reward_points, a.external_account_id, a.is_manual, a.color, a.iban, a.ticker, a.logo_url, a.logo_key, \
     a.institution_name, a.institution_domain, a.requisition_id, a.opened_at, a.provider_invested_eur, \
     a.provider_paid_in_eur, a.scheduled_payment_eur, a.scheduled_payment_cadence, a.deleted_at, \
-    a.parent_account_id, a.hidden, a.tracked_isin, a.created_at, a.updated_at";
+    a.parent_account_id, a.hidden, a.exclude_from_net_worth, a.tracked_isin, a.created_at, a.updated_at";
 
 pub(crate) const ACCOUNT_RETURNING: &str = "id, member_id, name, type::text AS type, provider, currency, \
     current_balance, cash_balance, last_synced_at, payment_due_amount, payment_due_date, card_nature, \
     reward_points, external_account_id, is_manual, color, iban, ticker, logo_url, logo_key, \
     institution_name, institution_domain, requisition_id, opened_at, provider_invested_eur, \
     provider_paid_in_eur, scheduled_payment_eur, scheduled_payment_cadence, deleted_at, \
-    parent_account_id, hidden, tracked_isin, created_at, updated_at";
+    parent_account_id, hidden, exclude_from_net_worth, tracked_isin, created_at, updated_at";
 
 #[derive(Debug, Clone, PartialEq, crate::db::DbFromRow)]
 pub struct AccountHolding {
@@ -487,19 +488,23 @@ pub struct Transaction {
     pub quantity: Option<Decimal>,
     pub price_per_unit: Option<Decimal>,
     pub fees: Option<Decimal>,
+    /// Optional per-transaction personal share override (0..=100); None inherits account ownership share.
+    pub personal_share_percent: Option<Decimal>,
+    /// True when the member explicitly set the personal share; prevents automated syncs from overwriting it.
+    pub personal_share_manual: bool,
 }
 
 pub(crate) const TRANSACTION_COLUMNS: &str = "t.id, t.account_id, t.date, t.description, t.amount, t.type, \
     t.category, t.category_id, t.category_manual, t.counterparty, t.merchant_label, t.merchant_brand_id, \
     t.ai_suggested_category_id, t.ai_confidence, t.external_id, t.recurring_series_id, t.native_currency, \
     t.created_at, t.is_manual, t.budget_neutral, t.external_transaction_id, t.tx_type, t.ticker, t.name, \
-    t.quantity, t.price_per_unit, t.fees";
+    t.quantity, t.price_per_unit, t.fees, t.personal_share_percent, t.personal_share_manual";
 
 pub(crate) const TRANSACTION_RETURNING: &str = "id, account_id, date, description, amount, type, \
     category, category_id, category_manual, counterparty, merchant_label, merchant_brand_id, \
     ai_suggested_category_id, ai_confidence, external_id, recurring_series_id, native_currency, \
     created_at, is_manual, budget_neutral, external_transaction_id, tx_type, ticker, name, \
-    quantity, price_per_unit, fees";
+    quantity, price_per_unit, fees, personal_share_percent, personal_share_manual";
 
 /// A transaction to insert: every column but the id.
 #[derive(Debug, Clone, PartialEq)]

@@ -531,6 +531,7 @@ fn parse_account_request(args: &Map<String, Value>) -> AppResult<AccountRequest>
         institution_id: None,
         opened_at: None,
         tracked_isin: None,
+        exclude_from_net_worth: None,
     })
 }
 

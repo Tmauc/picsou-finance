@@ -522,6 +522,8 @@ mod tests {
             quantity: None,
             price_per_unit: None,
             fees: None,
+            personal_share_percent: None,
+            personal_share_manual: false,
         }
     }
 

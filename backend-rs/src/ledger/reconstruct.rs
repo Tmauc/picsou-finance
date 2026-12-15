@@ -1629,6 +1629,8 @@ mod tests {
             quantity: Some(quantity.parse().unwrap()),
             price_per_unit: Some(price.parse().unwrap()),
             fees: None,
+            personal_share_percent: None,
+            personal_share_manual: false,
         }
     }
 
@@ -1667,6 +1669,8 @@ mod tests {
             quantity: Some(quantity.parse().unwrap()),
             price_per_unit: None,
             fees: None,
+            personal_share_percent: None,
+            personal_share_manual: false,
         }
     }
 

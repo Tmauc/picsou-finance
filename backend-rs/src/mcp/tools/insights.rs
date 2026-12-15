@@ -202,7 +202,9 @@ async fn resolve_account_ids(
     let listed: HashSet<i64> = accounts.iter().map(|a| a.id).collect();
     Ok(accounts
         .into_iter()
-        .filter(|a| a.parent_account_id.is_none_or(|p| !listed.contains(&p)))
+        .filter(|a| {
+            !a.exclude_from_net_worth && a.parent_account_id.is_none_or(|p| !listed.contains(&p))
+        })
         .map(|a| a.id)
         .collect())
 }

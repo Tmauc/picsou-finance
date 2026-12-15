@@ -53,6 +53,10 @@ pub struct AccountResponse {
     pub reward_points: Option<i64>,
     pub parent_account_id: Option<i64>,
     pub hidden: bool,
+    /// Excluded from net worth, wealth history, allocation and family view, while still counted in
+    /// budget and transactions; omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub exclude_from_net_worth: bool,
     pub list_position: Option<i32>,
     pub list_collapsed: bool,
     #[serde(with = "jdecimal::option")]
@@ -106,6 +110,7 @@ impl AccountResponse {
             reward_points: a.reward_points,
             parent_account_id: a.parent_account_id,
             hidden: a.hidden,
+            exclude_from_net_worth: a.exclude_from_net_worth,
             list_position: None,
             list_collapsed: false,
             share_percent: None,

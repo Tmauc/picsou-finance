@@ -186,6 +186,15 @@
     "allCategories": "All categories",
     "empty": "No transactions for this period.",
     "error": "Could not load transactions.",
+    "personalShare": {
+      "title": "Personal share",
+      "percentLabel": "Share (%)",
+      "myShareLabel": "Your share",
+      "reimbursedLabel": "Reimbursed",
+      "preview": "Budget impact",
+      "resetDefault": "Account default",
+      "invalidPercent": "Enter a percentage between 0 and 100."
+    },
     "viewAll": "View all transactions",
     "deleteTitle": "Delete transaction",
     "deleteConfirm": "Delete this transaction? This action cannot be undone."
@@ -259,6 +268,9 @@
     "history": "History",
     "valueAndInvested": "Value and invested capital",
     "manual": "Manual",
+    "excludeFromNetWorth": "Exclude from net worth (budget only)",
+    "excludeFromNetWorthHint": "Keeps transactions in budget, cashflow and envelopes while excluding the balance from net worth, charts, allocation and family view.",
+    "budgetOnlyBadge": "Budget only",
     "takeOverHint": "Tick to keep this account by hand when the bank no longer updates it. The last imported balance becomes the starting point, and the transactions entered afterwards add to it. Syncs will no longer touch this account.",
     "takeOverUnsupported": "Only cash accounts synced through Enable Banking can be switched to manual.",
     "accountName": "Account name",

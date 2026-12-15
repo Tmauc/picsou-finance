@@ -53,6 +53,8 @@ fn trade(tx_type: TransactionType, ticker: Option<&str>, qty: Option<&str>) -> T
         quantity: qty.map(d),
         price_per_unit: None,
         fees: None,
+        personal_share_percent: None,
+        personal_share_manual: false,
     }
 }
 

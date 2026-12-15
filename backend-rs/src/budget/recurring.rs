@@ -370,8 +370,8 @@ async fn series_shares(
     if series_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let links: Vec<(i64, i64)> = crate::db::query_as(
-        "SELECT t.recurring_series_id, t.account_id \
+    let links: Vec<(i64, i64, Option<Decimal>)> = crate::db::query_as(
+        "SELECT t.recurring_series_id, t.account_id, t.personal_share_percent \
          FROM \"transaction\" t JOIN account a ON a.id = t.account_id AND a.deleted_at IS NULL \
          WHERE t.recurring_series_id = ANY($1) ORDER BY t.date DESC, t.id DESC",
     )
@@ -381,22 +381,25 @@ async fn series_shares(
     if links.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut account_by_series: HashMap<i64, i64> = HashMap::new();
-    for (series_id, account_id) in links {
-        account_by_series.entry(series_id).or_insert(account_id);
+    let mut latest_by_series: HashMap<i64, (i64, Option<Decimal>)> = HashMap::new();
+    for (series_id, account_id, tx_share) in links {
+        latest_by_series
+            .entry(series_id)
+            .or_insert((account_id, tx_share));
     }
-    let mut account_ids: Vec<i64> = account_by_series.values().copied().collect();
+    let mut account_ids: Vec<i64> = latest_by_series.values().map(|(id, _)| *id).collect();
     account_ids.sort_unstable();
     account_ids.dedup();
     let linked_accounts = accounts::find_by_ids(db, &account_ids).await?;
     let account_shares = access::shares_for(db, &linked_accounts, member_id).await?;
-    Ok(account_by_series
+    Ok(latest_by_series
         .into_iter()
-        .map(|(series_id, account_id)| {
-            let share = account_shares
+        .map(|(series_id, (account_id, tx_share))| {
+            let account_share = account_shares
                 .get(&account_id)
                 .copied()
                 .unwrap_or(Decimal::ONE_HUNDRED);
+            let share = repo::effective_share(tx_share, account_share);
             (series_id, share)
         })
         .collect())

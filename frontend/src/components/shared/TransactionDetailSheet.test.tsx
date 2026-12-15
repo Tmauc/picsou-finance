@@ -210,3 +210,32 @@ describe('TransactionDetailSheet drawer and delete confirmation', () => {
     expect(onDelete).toHaveBeenCalledWith(77)
   })
 })
+
+describe('TransactionDetailSheet personal share editor', () => {
+  it('computes exact percentage from reimbursed amount and submits it, or resets to null', async () => {
+    const onUpdatePersonalShare = vi.fn().mockResolvedValue(undefined)
+    const onClose = vi.fn()
+    render(
+      <TransactionDetailSheet
+        open
+        onClose={onClose}
+        transaction={{ ...transaction('2026-01-10'), id: 88, amount: -23.45 }}
+        onUpdatePersonalShare={onUpdatePersonalShare}
+      />,
+    )
+
+    // Typing reimbursed amount 7.50 on 23.45 -> my share 15.95 -> 68.0171%
+    const reimbursedInput = screen.getByLabelText('transactions.personalShare.reimbursedLabel')
+    fireEvent.change(reimbursedInput, { target: { value: '7.50' } })
+    expect((screen.getByLabelText('transactions.personalShare.percentLabel') as HTMLInputElement).value).toBe('68.0171')
+    expect((screen.getByLabelText('transactions.personalShare.myShareLabel') as HTMLInputElement).value).toBe('15.95')
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() => expect(onUpdatePersonalShare).toHaveBeenCalledWith(88, 68.0171))
+
+    // Reset button sends null to inherit account ownership
+    onUpdatePersonalShare.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'transactions.personalShare.resetDefault' }))
+    await waitFor(() => expect(onUpdatePersonalShare).toHaveBeenCalledWith(88, null))
+  })
+})

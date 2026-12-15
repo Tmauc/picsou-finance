@@ -2309,3 +2309,300 @@ async fn recurring_series_exposes_share_percent_and_raw_amount_only_when_weighte
     assert!(owned.get("sharePercent").is_none());
     assert!(owned.get("rawAmount").is_none());
 }
+
+#[tokio::test]
+async fn exclude_from_net_worth_hides_account_from_wealth_but_keeps_it_in_budget() {
+    let c = ctx().await;
+    let (_, _bob_id) = c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+
+    // Share all of Alice's accounts with Bob so family dashboard visibility is exercised too.
+    let share_res = c
+        .client
+        .put("/api/family/sharing")
+        .json(&json!({
+            "resourceType": "ACCOUNT",
+            "sharingLevel": "ALL"
+        }))
+        .send()
+        .await;
+    assert_eq!(share_res.status, 200, "{}", share_res.text());
+
+    // Regular checking account (1000 EUR).
+    let regular_res = c
+        .client
+        .post("/api/accounts")
+        .json(&json!({
+            "name": "Regular Checking",
+            "type": "CHECKING",
+            "currency": "EUR",
+            "currentBalance": 1000,
+            "isManual": true,
+            "color": "#6366f1"
+        }))
+        .send()
+        .await;
+    assert_eq!(regular_res.status, 201, "{}", regular_res.text());
+    let regular = regular_res.json();
+    assert!(regular.get("excludeFromNetWorth").is_none());
+
+    // Budget-only account (500 EUR balance, excluded from net worth).
+    let budget_only_res = c
+        .client
+        .post("/api/accounts")
+        .json(&json!({
+            "name": "Meal Vouchers",
+            "type": "CHECKING",
+            "currency": "EUR",
+            "currentBalance": 500,
+            "isManual": true,
+            "color": "#10b981",
+            "excludeFromNetWorth": true
+        }))
+        .send()
+        .await;
+    assert_eq!(budget_only_res.status, 201, "{}", budget_only_res.text());
+    let budget_only = budget_only_res.json();
+    assert_eq!(budget_only["excludeFromNetWorth"], true);
+    let budget_only_id = budget_only["id"].as_i64().unwrap();
+
+    // Add a categorized expense on the budget-only account and an envelope for it.
+    let food = c.category("Food", "EXPENSE", None).await;
+    let budget_acct =
+        picsou::ledger::accounts::get_or_throw(&c.app.state.db, budget_only_id, c.member)
+            .await
+            .unwrap();
+    c.tx(
+        &budget_acct,
+        "2026-01-12",
+        "-120.00",
+        "Supermarket",
+        Some(food),
+    )
+    .await;
+    let env_res = c
+        .client
+        .post("/api/budgets")
+        .json(&json!({ "categoryId": food, "monthlyLimit": 300 }))
+        .send()
+        .await;
+    assert_eq!(env_res.status, 201, "{}", env_res.text());
+
+    // Dashboard net worth and assets only see the 1000 EUR regular checking account.
+    let dash = c.get("/api/dashboard").await;
+    assert_eq!(d(&num(&dash["totalNetWorth"])), d("1000"));
+    assert_eq!(dash["assets"].as_array().unwrap().len(), 1);
+    assert_eq!(dash["assets"][0]["name"], "Regular Checking");
+
+    // Wealth allocation stock only sees 1000 EUR.
+    let alloc = c.get("/api/allocation").await;
+    assert_eq!(d(&num(&alloc["totalStock"])), d("1000"));
+
+    // Family dashboard excludes the budget-only account from shared wealth.
+    let fam = bob.get("/api/family/dashboard").send().await.json();
+    assert_eq!(d(&num(&fam["totalSharedNetWorth"])), d("1000"));
+    assert_eq!(fam["sharedAccounts"].as_array().unwrap().len(), 1);
+    assert_eq!(fam["sharedAccounts"][0]["name"], "Regular Checking");
+
+    // Cashflow, Sankey flow, envelopes and global transactions all include the -120 EUR expense.
+    let cf = c.get("/api/cashflow").await;
+    assert_eq!(d(&num(&cf["expense"])), d("120"));
+
+    let flow = c.get("/api/cashflow/flow").await;
+    assert_eq!(d(&num(&flow["expense"])), d("120"));
+
+    let envelopes = c.get("/api/budgets").await;
+    let food_env = envelopes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["categoryId"] == food)
+        .expect("food envelope");
+    assert_eq!(d(&num(&food_env["spent"])), d("120"));
+
+    let txs = c
+        .get("/api/transactions?from=2026-01-01&to=2026-01-31")
+        .await;
+    assert!(
+        txs.as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["description"] == "Supermarket"),
+        "budget-only account transactions must stay visible in /api/transactions"
+    );
+
+    // Updating the account to excludeFromNetWorth=false restores it to net worth.
+    let path = format!("/api/accounts/{budget_only_id}");
+    let updated_res = c
+        .client
+        .put(&path)
+        .json(&json!({
+            "name": "Meal Vouchers",
+            "type": "CHECKING",
+            "currency": "EUR",
+            "currentBalance": 500,
+            "isManual": true,
+            "color": "#10b981",
+            "excludeFromNetWorth": false
+        }))
+        .send()
+        .await;
+    assert_eq!(updated_res.status, 200, "{}", updated_res.text());
+    let updated = updated_res.json();
+    assert!(updated.get("excludeFromNetWorth").is_none());
+
+    let dash_after = c.get("/api/dashboard").await;
+    assert_eq!(d(&num(&dash_after["totalNetWorth"])), d("1500"));
+}
+
+#[tokio::test]
+async fn per_transaction_personal_share_weights_budget_and_falls_back_to_account_ownership() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+
+    let personal = c.account("Personal Checking", AccountType::Checking).await;
+    let joint = c.account("Joint Checking", AccountType::Checking).await;
+    for member_id in [c.member, bob_id] {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4)",
+        )
+        .bind(joint.id)
+        .bind(member_id)
+        .bind(d("50"))
+        .bind(epoch())
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    let groceries = c.category("Groceries", "EXPENSE", None).await;
+    let env_res = c
+        .client
+        .post("/api/budgets")
+        .json(&json!({ "categoryId": groceries, "monthlyLimit": 200 }))
+        .send()
+        .await;
+    assert_eq!(env_res.status, 201, "{}", env_res.text());
+
+    // 23.45 EUR grocery run on personal account where 7.50 EUR is reimbursed -> 15.95 EUR (68.0171%).
+    let tx_id = c
+        .tx(
+            &personal,
+            "2026-01-10",
+            "-23.45",
+            "Corner Market",
+            Some(groceries),
+        )
+        .await;
+
+    // Invalid percentages are rejected with 422.
+    let patch_path = format!("/api/transactions/{tx_id}");
+    let too_high = c
+        .client
+        .patch(&patch_path)
+        .json(&json!({ "personalSharePercent": 101 }))
+        .send()
+        .await;
+    assert_eq!(too_high.status, 422, "{}", too_high.text());
+
+    let negative = c
+        .client
+        .patch(&patch_path)
+        .json(&json!({ "personalSharePercent": -1 }))
+        .send()
+        .await;
+    assert_eq!(negative.status, 422, "{}", negative.text());
+
+    // Another member cannot patch Alice's transaction.
+    let foreign = bob
+        .patch(&patch_path)
+        .json(&json!({ "personalSharePercent": 50 }))
+        .send()
+        .await;
+    assert_eq!(foreign.status, 404, "{}", foreign.text());
+
+    // Apply 68.0171% personal share -> counts as -15.95 EUR in cashflow, flow, envelopes & drill-down.
+    let patched_res = c
+        .client
+        .patch(&patch_path)
+        .json(&json!({ "personalSharePercent": 68.0171 }))
+        .send()
+        .await;
+    assert_eq!(patched_res.status, 200, "{}", patched_res.text());
+    let patched = patched_res.json();
+    assert_eq!(num(&patched["personalSharePercent"]), "68.0171");
+    assert_eq!(patched["personalShareManual"], true);
+
+    let cf = c.get("/api/cashflow").await;
+    assert_eq!(d(&num(&cf["expense"])), d("15.95"));
+
+    let flow = c.get("/api/cashflow/flow").await;
+    assert_eq!(d(&num(&flow["expense"])), d("15.95"));
+
+    let envelopes = c.get("/api/budgets").await;
+    let env = envelopes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["categoryId"] == groceries)
+        .expect("groceries envelope");
+    assert_eq!(d(&num(&env["spent"])), d("15.95"));
+
+    let detail = c.get(&format!("/api/spending/category/{groceries}")).await;
+    assert_eq!(d(&num(&detail["total"])), d("-15.95"));
+    assert_eq!(
+        num(&detail["transactions"][0]["personalSharePercent"]),
+        "68.0171"
+    );
+
+    // 0% personal share counts as 0 EUR in budget.
+    let zero_res = c
+        .client
+        .patch(&patch_path)
+        .json(&json!({ "personalSharePercent": 0 }))
+        .send()
+        .await;
+    assert_eq!(zero_res.status, 200, "{}", zero_res.text());
+    let cf_zero = c.get("/api/cashflow").await;
+    assert_eq!(d(&num(&cf_zero["expense"])), d("0"));
+
+    // Resetting to null restores account default (100% on personal -> 23.45 EUR).
+    let reset_res = c
+        .client
+        .patch(&patch_path)
+        .json(&json!({ "personalSharePercent": null }))
+        .send()
+        .await;
+    assert_eq!(reset_res.status, 200, "{}", reset_res.text());
+    let reset = reset_res.json();
+    assert!(reset.get("personalSharePercent").is_none());
+    assert!(reset.get("personalShareManual").is_none());
+    let cf_reset = c.get("/api/cashflow").await;
+    assert_eq!(d(&num(&cf_reset["expense"])), d("23.45"));
+
+    // On a 50/50 joint account, NULL falls back to 50%, while an explicit 100% override overrides it.
+    let joint_tx = c
+        .tx(
+            &joint,
+            "2026-01-11",
+            "-100.00",
+            "Joint Groceries",
+            Some(groceries),
+        )
+        .await;
+    let cf_joint_default = c.get("/api/cashflow").await;
+    assert_eq!(d(&num(&cf_joint_default["expense"])), d("73.45")); // 23.45 + 50% of 100
+
+    let joint_patch_path = format!("/api/transactions/{joint_tx}");
+    let override_res = c
+        .client
+        .patch(&joint_patch_path)
+        .json(&json!({ "personalSharePercent": 100 }))
+        .send()
+        .await;
+    assert_eq!(override_res.status, 200, "{}", override_res.text());
+    let cf_joint_override = c.get("/api/cashflow").await;
+    assert_eq!(d(&num(&cf_joint_override["expense"])), d("123.45")); // 23.45 + 100% of 100
+}

@@ -62,6 +62,7 @@ const accountSchema = z.object({
   linkedAccountId: z.number().optional(),
   // ISO date. Offered only for the wrappers whose tax treatment is a function of their age.
   openedAt: z.string().optional(),
+  excludeFromNetWorth: z.boolean().optional(),
 })
 
 /**
@@ -115,6 +116,7 @@ const EMPTY_DEFAULTS: AccountFormData = {
   fileFees: undefined,
   startDate: '',
   endDate: '',
+  excludeFromNetWorth: false,
 }
 
 export function AccountForm({ open, onOpenChange, onSubmit, defaultValues, canTakeOver, title, loading, accounts = [] }: AccountFormProps) {
@@ -491,6 +493,19 @@ function AccountFormBody({ onOpenChange, onSubmit, defaultValues, canTakeOver, l
               )}
             </div>
           )}
+
+          <div className="space-y-1">
+            <div className="flex min-h-10 items-center gap-2">
+              <input
+                id="excludeFromNetWorth"
+                type="checkbox"
+                {...register('excludeFromNetWorth')}
+                className="h-5 w-5 rounded accent-primary"
+              />
+              <Label htmlFor="excludeFromNetWorth">{t('accounts.excludeFromNetWorth')}</Label>
+            </div>
+            <p className="text-sm text-muted-foreground">{t('accounts.excludeFromNetWorthHint')}</p>
+          </div>
 
           {firstErrorField && firstErrorField !== 'name' && firstErrorField !== 'currentBalance' && (
             <p role="alert" className="text-sm text-destructive">{t('common.error')}</p>

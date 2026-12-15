@@ -9,7 +9,12 @@ import {
   useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata, holdingToPortfolioLine,
 } from '@/features/accounts/hooks'
 import { euroFundLabelKey, hasSyncedEuroFund } from '@/features/accounts/euro-fund'
-import { useCategories, useCategorize, useMerchantLogoUrl } from '@/features/budget/hooks'
+import {
+  useCategories,
+  useCategorize,
+  useMerchantLogoUrl,
+  useUpdateTransactionShare,
+} from '@/features/budget/hooks'
 import { useHistory } from '@/features/history/hooks'
 import { BalanceHistoryChart } from '@/components/shared/BalanceHistoryChart'
 import { NetWorthChart } from '@/components/shared/NetWorthChart'
@@ -121,6 +126,7 @@ export function AccountDetailPage() {
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const { data: categories } = useCategories()
   const categorizeMutation = useCategorize()
+  const updateShareMutation = useUpdateTransactionShare()
   const logoUrlFor = useMerchantLogoUrl()
 
   const [showHistory, setShowHistory] = useState(false)
@@ -145,6 +151,7 @@ export function AccountDetailPage() {
       ticker: account.ticker ?? '',
       logoKey: account.logoKey ?? '',
       openedAt: account.openedAt ?? '',
+      excludeFromNetWorth: Boolean(account.excludeFromNetWorth),
       ...(debt
         ? {
             borrowedAmount: debt.borrowedAmount,
@@ -174,6 +181,7 @@ export function AccountDetailPage() {
       logoKey: data.logoKey || undefined,
       institutionId: data.institutionId,
       openedAt: data.openedAt || undefined,
+      excludeFromNetWorth: Boolean(data.excludeFromNetWorth),
     }
     try {
       await updateAccount.mutateAsync({ id: account.id, data: request })
@@ -394,6 +402,9 @@ export function AccountDetailPage() {
             onEdit={(tx) => setEditingTx(tx)}
             categories={categories}
             onCategorize={handleCategorize}
+            onUpdatePersonalShare={(txId, personalSharePercent) =>
+              updateShareMutation.mutateAsync({ id: txId, personalSharePercent })
+            }
             onCreatePeerLoan={setPeerLoanTx}
             onAssignRepayment={setRepaymentTx}
             canAssignRepayment={(tx) => tx.amount > 0 && canStartPeerLoan}

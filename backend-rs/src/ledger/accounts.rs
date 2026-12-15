@@ -483,6 +483,7 @@ pub struct NewAccount {
     pub parent_account_id: Option<i64>,
     pub card_nature: Option<CardNature>,
     pub opened_at: Option<NaiveDate>,
+    pub exclude_from_net_worth: bool,
 }
 
 impl NewAccount {
@@ -509,6 +510,7 @@ impl NewAccount {
             parent_account_id: None,
             card_nature: None,
             opened_at: None,
+            exclude_from_net_worth: false,
         }
     }
 }
@@ -521,9 +523,9 @@ pub async fn insert<'e>(
     crate::db::query_as(&format!(
         "INSERT INTO account (member_id, name, type, provider, currency, current_balance, cash_balance, \
          last_synced_at, external_account_id, is_manual, color, iban, ticker, logo_url, logo_key, institution_name, \
-         institution_domain, requisition_id, parent_account_id, card_nature, opened_at, hidden, created_at, updated_at) \
+         institution_domain, requisition_id, parent_account_id, card_nature, opened_at, hidden, exclude_from_net_worth, created_at, updated_at) \
          VALUES ($1, $2, $3::account_type, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, \
-         $20, $21, false, $22, $22) RETURNING {ACCOUNT_RETURNING}"
+         $20, $21, false, $22, $23, $23) RETURNING {ACCOUNT_RETURNING}"
     ))
     .bind(account.member_id)
     .bind(&account.name)
@@ -546,6 +548,7 @@ pub async fn insert<'e>(
     .bind(account.parent_account_id)
     .bind(account.card_nature)
     .bind(account.opened_at)
+    .bind(account.exclude_from_net_worth)
     .bind(now)
     .fetch_one(db)
     .await
@@ -564,7 +567,7 @@ pub async fn update<'e>(
          color = $16, iban = $17, ticker = $18, logo_url = $19, logo_key = $20, institution_name = $21, \
          institution_domain = $22, requisition_id = $23, opened_at = $24, provider_invested_eur = $25, \
          provider_paid_in_eur = $26, scheduled_payment_eur = $27, scheduled_payment_cadence = $28, deleted_at = $29, \
-         parent_account_id = $30, hidden = $31, tracked_isin = $32, updated_at = $33 WHERE id = $1 RETURNING {ACCOUNT_RETURNING}"
+         parent_account_id = $30, hidden = $31, exclude_from_net_worth = $32, tracked_isin = $33, updated_at = $34 WHERE id = $1 RETURNING {ACCOUNT_RETURNING}"
     ))
     .bind(account.id)
     .bind(account.member_id)
@@ -597,6 +600,7 @@ pub async fn update<'e>(
     .bind(account.deleted_at)
     .bind(account.parent_account_id)
     .bind(account.hidden)
+    .bind(account.exclude_from_net_worth)
     .bind(&account.tracked_isin)
     .bind(now)
     .fetch_one(db)

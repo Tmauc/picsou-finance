@@ -172,6 +172,9 @@ export function AccountCard({ account, closed = false, footer, to, onClick }: Ac
             )}
             <AccountTypeBadge type={account.type} />
             {closed && <Badge variant="secondary">{t('peerLoan.summary.closed')}</Badge>}
+            {account.excludeFromNetWorth && (
+              <Badge variant="secondary">{t('accounts.budgetOnlyBadge')}</Badge>
+            )}
             {/* Present only below 100%, so the balance above is knowingly a shared figure. */}
             {account.sharePercent != null && (
               <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">

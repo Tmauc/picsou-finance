@@ -17,6 +17,7 @@ column	account	created_at	timestamptz
 column	account	currency	varchar
 column	account	current_balance	numeric
 column	account	deleted_at	timestamp
+column	account	exclude_from_net_worth	bool
 column	account	external_account_id	varchar
 column	account	hidden	bool
 column	account	iban	varchar
@@ -687,6 +688,8 @@ column	transaction	merchant_brand_id	int8
 column	transaction	merchant_label	varchar
 column	transaction	name	varchar
 column	transaction	native_currency	varchar
+column	transaction	personal_share_manual	bool
+column	transaction	personal_share_percent	numeric
 column	transaction	price_per_unit	numeric
 column	transaction	quantity	numeric
 column	transaction	recurring_series_id	int8

@@ -3,7 +3,9 @@ import { useTranslation } from 'react-i18next'
 import type { Transaction } from '@/types/api'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
-import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
+import { useMoney } from '@/hooks/use-money'
+import { cn, formatPercent } from '@/lib/utils'
 import { isCorumLifeOperation, transactionDescription } from '@/lib/transactions'
 
 interface TransactionRowProps {
@@ -23,11 +25,24 @@ interface TransactionRowProps {
  */
 export const TransactionRow = memo(function TransactionRow({ transaction: tx, logoUrlFor, onClick, index = 0, accountProvider }: TransactionRowProps) {
   const { t } = useTranslation()
+  const money = useMoney()
   const corum = isCorumLifeOperation(tx, accountProvider)
   const label = corum
     ? transactionDescription(tx, t, accountProvider)
     : tx.merchantLabel || transactionDescription(tx, t, accountProvider)
   const badge = corum ? 'inContract' : 'notInBudget'
+  const isWeighted = tx.personalSharePercent != null && tx.personalSharePercent < 100
+  const displayAmount = isWeighted
+    ? Math.round(tx.amount * tx.personalSharePercent!) / 100
+    : tx.amount
+  const shareLabel = isWeighted
+    ? (() => {
+        const rounded = Math.round(tx.personalSharePercent! * 10) / 10
+        return formatPercent(rounded, {
+          fractionDigits: Number.isInteger(rounded) ? 0 : 1,
+        })
+      })()
+    : null
   return (
     <div
       role={onClick ? 'button' : undefined}
@@ -69,6 +84,11 @@ export const TransactionRow = memo(function TransactionRow({ transaction: tx, lo
                 {t('accounts.manual')}
               </span>
             )}
+            {shareLabel != null && (
+              <Badge variant="secondary" className="shrink-0 tabular-nums">
+                {shareLabel}
+              </Badge>
+            )}
           </div>
           {(tx.accountName || tx.category) && (
             <p className="text-xs text-muted-foreground py-0.5">
@@ -77,13 +97,22 @@ export const TransactionRow = memo(function TransactionRow({ transaction: tx, lo
           )}
         </div>
       </div>
-      <CurrencyDisplay
-        value={tx.amount}
-        currency={tx.nativeCurrency}
-        showSign
-        colorBySign="inflow"
-        className="ml-4 shrink-0 text-base font-semibold tabular-nums text-foreground"
-      />
+      <div className="ml-4 shrink-0 text-right">
+        <CurrencyDisplay
+          value={displayAmount}
+          currency={tx.nativeCurrency}
+          showSign
+          colorBySign="inflow"
+          className="block text-base font-semibold tabular-nums text-foreground"
+        />
+        {isWeighted && (
+          <span className="block text-xs text-muted-foreground tabular-nums">
+            {t('budget.recurring.ofRawAmount', {
+              amount: money.amount(Math.abs(tx.amount), tx.nativeCurrency),
+            })}
+          </span>
+        )}
+      </div>
     </div>
   )
 })

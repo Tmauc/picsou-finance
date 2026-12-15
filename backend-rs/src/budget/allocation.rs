@@ -122,7 +122,11 @@ fn percent_of(amount: Decimal, total: Decimal) -> Decimal {
 async fn stock(state: &AppState, member_id: i64) -> AppResult<Vec<AllocationStock>> {
     let mut conn = state.db.pool_handle();
     let mut accounts = access::readable_accounts(&mut conn, member_id).await?;
-    accounts.retain(|a| !a.hidden && AssetClass::of(a.account_type) != AssetClass::Other);
+    accounts.retain(|a| {
+        !a.hidden
+            && !a.exclude_from_net_worth
+            && AssetClass::of(a.account_type) != AssetClass::Other
+    });
     let shares = access::shares_for(&mut conn, &accounts, member_id).await?;
     accounts.retain(|a| shares.get(&a.id).copied().unwrap_or_default() > Decimal::ZERO);
     let by_id: HashMap<i64, &Account> = accounts.iter().map(|a| (a.id, a)).collect();

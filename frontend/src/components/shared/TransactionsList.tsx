@@ -18,6 +18,7 @@ interface TransactionsListProps {
   logoUrlFor?: (brandId: number | null | undefined) => string | null
   categories?: Category[]
   onCategorize?: (txId: number, categoryId: number) => void
+  onUpdatePersonalShare?: (txId: number, personalSharePercent: number | null) => void | Promise<unknown>
   /** Turns an outgoing transaction into a peer loan. Absent where the action has no route. */
   onCreatePeerLoan?: (tx: Transaction) => void
   /** Whether this row can start a loan; defaults to "any outgoing movement". */
@@ -43,6 +44,7 @@ export function TransactionsList({
   logoUrlFor,
   categories,
   onCategorize,
+  onUpdatePersonalShare,
   onCreatePeerLoan,
   canCreatePeerLoan,
   onAssignRepayment,
@@ -149,6 +151,7 @@ export function TransactionsList({
         logoUrlFor={logoUrlFor}
         categories={categories}
         onCategorize={onCategorize}
+        onUpdatePersonalShare={onUpdatePersonalShare}
         onCreatePeerLoan={onCreatePeerLoan}
         canCreatePeerLoan={canCreatePeerLoan}
         onAssignRepayment={onAssignRepayment}

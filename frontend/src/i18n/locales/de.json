@@ -246,6 +246,9 @@
     "history": "Verlauf",
     "valueAndInvested": "Wert und investiertes Kapital",
     "manual": "Manuell",
+    "excludeFromNetWorth": "Vom Nettovermögen ausschließen (nur Budget)",
+    "excludeFromNetWorthHint": "Behält Buchungen in Budget, Cashflow und Umschlägen bei, schließt den Saldo jedoch aus Nettovermögen, Diagrammen, Allokation und Familienansicht aus.",
+    "budgetOnlyBadge": "Nur Budget",
     "takeOverHint": "Aktivieren, um dieses Konto von Hand zu führen, wenn die Bank es nicht mehr aktualisiert. Der zuletzt importierte Saldo wird zum Ausgangspunkt, danach erfasste Buchungen kommen hinzu. Die Synchronisierung ändert dieses Konto nicht mehr.",
     "takeOverUnsupported": "Nur über Enable Banking synchronisierte Geldkonten können auf manuelle Verwaltung umgestellt werden.",
     "accountName": "Kontoname",
@@ -3774,6 +3777,15 @@
     "allCategories": "All categories",
     "empty": "No transactions for this period.",
     "error": "Could not load transactions.",
+    "personalShare": {
+      "title": "Persönlicher Anteil",
+      "percentLabel": "Anteil (%)",
+      "myShareLabel": "Ihr Anteil",
+      "reimbursedLabel": "Erstattet",
+      "preview": "Budgetauswirkung",
+      "resetDefault": "Kontostandard",
+      "invalidPercent": "Geben Sie einen Prozentsatz zwischen 0 und 100 ein."
+    },
     "viewAll": "View all transactions",
     "deleteTitle": "Transaktion löschen",
     "deleteConfirm": "Diese Transaktion löschen? Diese Aktion kann nicht rückgängig gemacht werden."

@@ -132,6 +132,10 @@ pub struct TransactionResponse {
     #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
     pub fees: Option<Decimal>,
     pub budget_neutral: bool,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
+    pub personal_share_percent: Option<Decimal>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub personal_share_manual: bool,
     pub peer_loan_link: Option<PeerLoanLink>,
 }
 
@@ -170,6 +174,8 @@ impl TransactionResponse {
             account_name: account_name.to_owned(),
             fees: tx.fees,
             budget_neutral: tx.budget_neutral,
+            personal_share_percent: tx.personal_share_percent.map(|d| d.normalize()),
+            personal_share_manual: tx.personal_share_manual,
             peer_loan_link,
         }
     }

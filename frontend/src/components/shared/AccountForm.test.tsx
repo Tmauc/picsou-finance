@@ -433,4 +433,20 @@ describe('AccountForm bank field', () => {
     chooseSelectOption(screen.getByLabelText('accounts.accountType'), 'CHECKING')
     expect(screen.getByLabelText('accounts.manual')).not.toBeChecked()
   })
+
+  it('submits excludeFromNetWorth when toggled on', async () => {
+    institutionSearch.current = { data: undefined }
+    const onSubmit = vi.fn()
+    render(<AccountForm open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
+
+    fireEvent.change(screen.getByLabelText('accounts.accountName'), { target: { value: 'Tricount' } })
+    const toggle = screen.getByLabelText('accounts.excludeFromNetWorth')
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle)
+    expect(toggle).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ name: 'Tricount', excludeFromNetWorth: true })
+  })
 })

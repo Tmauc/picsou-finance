@@ -36,6 +36,7 @@ vi.mock('@/components/accounts/PinToDashboardButton', () => ({ PinToDashboardBut
 vi.mock('@/features/budget/hooks', () => ({
   useCategories: () => ({ data: [] }),
   useCategorize: () => idle,
+  useUpdateTransactionShare: () => idle,
   useMerchantLogoUrl: () => () => null,
 }))
 vi.mock('@/features/history/hooks', () => ({ useHistory: () => ({ data: undefined }) }))

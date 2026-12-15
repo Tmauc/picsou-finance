@@ -45,9 +45,12 @@ const V15_TRADE_REPUBLIC_TRADES_AS_TRANSFER: &str =
 const V16_IBKR_CASH_HISTORY: &str = include_str!("migrations/V16__ibkr_cash_history.sql");
 const V17_PREMIERE_BRIQUE_SIDECAR_SESSION: &str =
     include_str!("migrations/V17__premiere_brique_sidecar_session.sql");
-
 const V18_LAST_SUCCESSFUL_SIDECAR_SYNC: &str =
     include_str!("migrations/V18__last_successful_sidecar_sync.sql");
+const V9018_ADD_EXCLUDE_FROM_NET_WORTH: &str =
+    include_str!("migrations/V9018__add_exclude_from_net_worth.sql");
+const V9019_ADD_TRANSACTION_PERSONAL_SHARE: &str =
+    include_str!("migrations/V9019__add_transaction_personal_share.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -238,6 +241,20 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "last successful sidecar sync",
             sql: V18_LAST_SUCCESSFUL_SIDECAR_SYNC,
             checksum: sha256_checksum(V18_LAST_SUCCESSFUL_SIDECAR_SYNC),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "9018",
+            description: "add exclude from net worth",
+            sql: V9018_ADD_EXCLUDE_FROM_NET_WORTH,
+            checksum: sha256_checksum(V9018_ADD_EXCLUDE_FROM_NET_WORTH),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "9019",
+            description: "add transaction personal share",
+            sql: V9019_ADD_TRANSACTION_PERSONAL_SHARE,
+            checksum: sha256_checksum(V9019_ADD_TRANSACTION_PERSONAL_SHARE),
             mode: MigrationMode::Transactional,
         },
     ]
@@ -632,7 +649,7 @@ mod tests {
 
             let mut plan = migrations();
             plan.push(SqliteMigration {
-                version: "99",
+                version: "99999",
                 description: "rebuild family_member with notes column",
                 sql: rebuild_sql,
                 checksum: sha256_checksum(rebuild_sql),
@@ -647,13 +664,13 @@ mod tests {
             let fk_on: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
             assert_eq!(fk_on, 1, "PRAGMA foreign_keys must be restored to ON");
 
-            // History table contains all built-in migrations plus synthetic 99.
+            // History table contains all built-in migrations plus the synthetic one, the highest.
             let versions: Vec<String> = conn
                 .prepare("SELECT version FROM picsou_sqlite_migrations ORDER BY CAST(version AS INTEGER)")?
                 .query_map([], |r| r.get(0))?
                 .collect::<Result<_, _>>()?;
             let mut expected_versions = builtin_versions.clone();
-            expected_versions.push("99".to_owned());
+            expected_versions.push("99999".to_owned());
             assert_eq!(versions, expected_versions);
 
             // Existing data and foreign-key integrity are preserved.

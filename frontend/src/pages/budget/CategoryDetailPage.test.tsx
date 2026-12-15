@@ -21,6 +21,7 @@ vi.mock('@/features/budget/hooks', () => ({
   useCategoryDetail: hooks.useCategoryDetail,
   useCategories: () => ({ data: [] }),
   useCategorize: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateTransactionShare: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useMerchantLogoUrl: () => () => null,
 }))
 

@@ -230,8 +230,11 @@ export function AccountsPage() {
   )
   const isOverflowFilterActive = overflowFilters.includes(filter)
 
-  // All non-pocket IDs for history query (split mode for per-account breakdown; full history so ALL reaches past 12 months)
-  const allAccountIds = useMemo(() => nonPocketAccounts.map((a) => a.id), [nonPocketAccounts])
+  // All non-pocket IDs counted in net worth for history query (split mode for per-account breakdown; full history so ALL reaches past 12 months)
+  const allAccountIds = useMemo(
+    () => nonPocketAccounts.filter((a) => !a.excludeFromNetWorth).map((a) => a.id),
+    [nonPocketAccounts],
+  )
   const { data: historyData, isLoading: isHistoryLoading } = useHistory(allAccountIds, 1200, true)
 
   // Non-pocket accounts filtered by type
@@ -286,7 +289,9 @@ export function AccountsPage() {
   const collapsedCount = collapsedStandalone.length + collapsedWalletGroups.length
   const collapsedTotal = useMemo(() => {
     const signed = (a: Account) =>
-      a.type === 'LOAN' ? -(a.currentBalanceEur ?? 0) : (a.currentBalanceEur ?? 0)
+      a.excludeFromNetWorth
+        ? 0
+        : a.type === 'LOAN' ? -(a.currentBalanceEur ?? 0) : (a.currentBalanceEur ?? 0)
     return (
       collapsedStandalone.reduce((sum, a) => sum + signed(a), 0) +
       collapsedWalletGroups.reduce((sum, g) => sum + signed(g.wallet), 0)
@@ -329,16 +334,19 @@ export function AccountsPage() {
   const showBalanceChart = !hasPnl && isCashFilter && filteredNonPockets.length > 0
   const [balanceRange, setBalanceRange] = useState<TimeRange>('1Y')
   const cashAccountIds = useMemo(
-    () => (showBalanceChart ? filteredNonPockets.map((a) => a.id) : []),
+    () => (showBalanceChart ? filteredNonPockets.filter((a) => !a.excludeFromNetWorth).map((a) => a.id) : []),
     [showBalanceChart, filteredNonPockets],
   )
   // The full history is fetched once and NetWorthChart crops it to the selected range, so
   // switching ranges never refetches nor unmounts the selector.
   const { data: cashHistoryData, isLoading: isCashHistoryLoading } = useHistory(cashAccountIds, 1200)
 
-  // Summary card values (pockets excluded — their balance is already in the wallet)
+  // Summary card values (pockets and budget-only accounts excluded)
   const totalBalance = filteredNonPockets.reduce(
-    (sum, a) => (a.type === 'LOAN' ? sum - a.currentBalanceEur : sum + a.currentBalanceEur),
+    (sum, a) => {
+      if (a.excludeFromNetWorth) return sum
+      return a.type === 'LOAN' ? sum - a.currentBalanceEur : sum + a.currentBalanceEur
+    },
     0,
   )
 

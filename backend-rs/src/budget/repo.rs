@@ -69,8 +69,9 @@ fn member_range(columns: &str) -> String {
     )
 }
 
-/// Applies an account's ownership share to a EUR budget amount, rounding split amounts to cents.
-/// At 100% the value passes through untouched so existing scales never shift.
+/// Applies an account's ownership share (or per-transaction personal share override) to a EUR
+/// budget amount, rounding split amounts to cents. At 100% the value passes through untouched so
+/// existing scales never shift.
 pub(super) fn weigh_eur(amount: Decimal, share_percent: Decimal) -> Decimal {
     if share_percent == Decimal::ONE_HUNDRED {
         return amount;
@@ -79,6 +80,12 @@ pub(super) fn weigh_eur(amount: Decimal, share_percent: Decimal) -> Decimal {
         return Decimal::ZERO;
     }
     set_scale(access::weigh(amount, share_percent), 2, HALF_UP)
+}
+
+/// Resolves the effective personal share of a transaction: per-transaction override when set,
+/// otherwise the account's ownership share.
+pub(super) fn effective_share(tx_share: Option<Decimal>, account_share: Decimal) -> Decimal {
+    tx_share.unwrap_or(account_share)
 }
 
 /// Visible (non-hidden, non-deleted) readable accounts for `member_id` with a positive ownership
@@ -148,7 +155,7 @@ pub async fn member_between<'e>(
         .await
 }
 
-/// Summaries only need six fields. The external id pairs a trade's cash and investment legs.
+/// Summaries only need seven fields. The external id pairs a trade's cash and investment legs.
 #[derive(DbFromRow)]
 pub(super) struct Movement {
     pub account_id: i64,
@@ -157,6 +164,7 @@ pub(super) struct Movement {
     native_currency: String,
     category_id: Option<i64>,
     pub external_id: Option<String>,
+    personal_share_percent: Option<Decimal>,
 }
 
 impl Movement {
@@ -186,8 +194,7 @@ pub(super) async fn movements(
     if account_ids.is_empty() {
         return Ok((Vec::new(), Refs::empty()));
     }
-    const FIELDS: &str =
-        "t.account_id, t.date, t.amount, t.native_currency, t.category_id, t.external_id";
+    const FIELDS: &str = "t.account_id, t.date, t.amount, t.native_currency, t.category_id, t.external_id, t.personal_share_percent";
     let sql = match selection {
         Selection::All => format!(
             "SELECT {FIELDS} {} WHERE t.account_id = ANY($1) AND a.hidden = false AND t.budget_neutral = false \
@@ -217,7 +224,8 @@ pub(super) async fn movements(
             &row.native_currency,
         )
         .await;
-        let share = shares.get(&row.account_id).copied().unwrap_or_default();
+        let account_share = shares.get(&row.account_id).copied().unwrap_or_default();
+        let share = effective_share(row.personal_share_percent, account_share);
         row.amount = weigh_eur(eur, share);
     }
     let refs = Refs::from_ids(
@@ -264,12 +272,12 @@ pub async fn sums_by_categories_between(
         return Ok(HashMap::new());
     }
     let sql = format!(
-        "SELECT t.category_id, t.account_id, t.native_currency, t.amount {} \
+        "SELECT t.category_id, t.account_id, t.native_currency, t.amount, t.personal_share_percent {} \
          WHERE t.category_id = ANY($1) AND t.account_id = ANY($2) \
          AND a.hidden = false AND t.budget_neutral = false AND t.date BETWEEN $3 AND $4",
         member_join()
     );
-    let rows: Vec<(i64, i64, String, Decimal)> = crate::db::query_as(&sql)
+    let rows: Vec<(i64, i64, String, Decimal, Option<Decimal>)> = crate::db::query_as(&sql)
         .bind(category_ids)
         .bind(&account_ids)
         .bind(from)
@@ -277,9 +285,10 @@ pub async fn sums_by_categories_between(
         .fetch_all(db)
         .await?;
     let mut out: HashMap<i64, Decimal> = HashMap::new();
-    for (category_id, account_id, currency, amount) in rows {
+    for (category_id, account_id, currency, amount, personal_share) in rows {
         let eur = amount_in_eur(prices, today, amount, &currency).await;
-        let share = shares.get(&account_id).copied().unwrap_or_default();
+        let account_share = shares.get(&account_id).copied().unwrap_or_default();
+        let share = effective_share(personal_share, account_share);
         let weighted = weigh_eur(eur, share);
         *out.entry(category_id).or_insert(Decimal::ZERO) += weighted;
     }

@@ -246,6 +246,9 @@
     "history": "Historial",
     "valueAndInvested": "Valor y capital invertido",
     "manual": "Manual",
+    "excludeFromNetWorth": "Excluir del patrimonio neto (solo presupuesto)",
+    "excludeFromNetWorthHint": "Mantiene las transacciones en presupuesto, flujo de caja y sobres, excluyendo el saldo del patrimonio neto, gráficos, asignación y vista familiar.",
+    "budgetOnlyBadge": "Solo presupuesto",
     "takeOverHint": "Márcalo para llevar esta cuenta a mano cuando el banco ya no la actualiza. El último saldo importado pasa a ser el punto de partida y las transacciones que añadas después se suman a él. La sincronización ya no modificará esta cuenta.",
     "takeOverUnsupported": "Solo las cuentas de efectivo sincronizadas mediante Enable Banking pueden pasar a gestión manual.",
     "accountName": "Nombre de la cuenta",
@@ -3774,6 +3777,15 @@
     "allCategories": "All categories",
     "empty": "No transactions for this period.",
     "error": "Could not load transactions.",
+    "personalShare": {
+      "title": "Parte personal",
+      "percentLabel": "Parte (%)",
+      "myShareLabel": "Tu parte",
+      "reimbursedLabel": "Reembolsado",
+      "preview": "Impacto en el presupuesto",
+      "resetDefault": "Predeterminado de la cuenta",
+      "invalidPercent": "Introduce un porcentaje entre 0 y 100."
+    },
     "viewAll": "View all transactions",
     "deleteTitle": "Eliminar transacción",
     "deleteConfirm": "¿Eliminar esta transacción? Esta acción no se puede deshacer."
