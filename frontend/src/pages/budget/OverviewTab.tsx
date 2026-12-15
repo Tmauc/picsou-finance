@@ -142,7 +142,7 @@ export function OverviewTab() {
   const money = useMoney()
   const { period, anchor, customRange } = useBudgetPeriod()
   const cashflowQ = useCashflow(period, anchor, customRange)
-  const budgetsQ = useBudgets()
+  const budgetsQ = useBudgets(period, anchor, customRange)
   const upcomingQ = useRecurringCalendar(30)
   const allocationQ = useAllocation(period, anchor, customRange)
   const uncategorizedQ = useUncategorized()
@@ -153,9 +153,9 @@ export function OverviewTab() {
   const allocation = allocationQ.data
   const uncategorized = uncategorizedQ.data
 
-  // Envelope-usage and upcoming-charges data are always server-computed for the *current*
-  // cycle, so they can't follow the period navigator's anchor. When the displayed cycle has
-  // already ended (its `to` is before today), hide those cards to avoid mixing past + present.
+  // Upcoming charges and forecasts are always server-computed from today, so they can't follow the
+  // period navigator's anchor. When the displayed cycle has already ended (its `to` is before
+  // today), hide those cards to avoid mixing past + present.
   const todayIso = new Date().toLocaleDateString('en-CA')
   const viewingPast = !!cashflowQ.data?.to && cashflowQ.data.to < todayIso
 
@@ -197,7 +197,6 @@ export function OverviewTab() {
           </p>
         </RecapCard>
 
-        {!viewingPast && (
         <RecapCard label={t('budget.overview.envelopes')} index={1}
           onClick={() => navigate('envelopes')}>
           <p className="text-2xl font-bold">
@@ -210,7 +209,6 @@ export function OverviewTab() {
               : t('budget.overview.onTrack')}
           </p>
         </RecapCard>
-        )}
 
         {!viewingPast && (
         <RecapCard label={t('budget.overview.upcoming30')} index={2}
@@ -260,8 +258,8 @@ export function OverviewTab() {
         </button>
       )}
 
-      {/* Top envelopes preview — envelope-budget data, current cycle only (see viewingPast). */}
-      {!viewingPast && topEnvelopes.length > 0 && (
+      {/* Top envelopes preview */}
+      {topEnvelopes.length > 0 && (
         <Card>
           <CardContent>
             <p className="mb-3 text-sm font-medium">{t('budget.overview.topEnvelopes')}</p>

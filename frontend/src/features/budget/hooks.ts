@@ -189,12 +189,14 @@ export function useStartCategorizeAi() {
 
 // ─── Envelopes ───────────────────────────────────────────────────────────────
 
-export function useBudgets() {
+export function useBudgets(period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
   const lens = useBudgetLens()
   return useQuery({
-    queryKey: ['budget', 'budgets', lens],
-    queryFn: () => budgetApi.listBudgets(lens),
+    queryKey: ['budget', 'budgets', period, rangeKey(period, anchor, range), lens],
+    queryFn: () => budgetApi.listBudgets(period, lens, anchor, range),
     staleTime: QUERY_STALE_TIMES.budget,
+    placeholderData: keepPreviousData,
+    enabled: isRangeReady(period, range),
   })
 }
 

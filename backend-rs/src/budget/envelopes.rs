@@ -1,14 +1,14 @@
-//! BudgetController and BudgetService: one monthly cap per category, scored against the active
-//! payday cycle. Spent is derived on read (outflows are negative, so spent = -sum), and a parent
-//! envelope covers its whole subtree. Each scope has its own envelopes; the joint ones belong to
-//! everybody who runs the shared bank accounts. An envelope can carry what the cycle before left
-//! unspent.
+//! BudgetController and BudgetService: one monthly cap per category, scored against the payday
+//! cycle or the range on screen, where the cap counts once per month. Spent is derived on read
+//! (outflows are negative, so spent = -sum), and a parent envelope covers its whole subtree. Each
+//! scope has its own envelopes; the joint ones belong to everybody who runs the shared bank
+//! accounts. An envelope can carry what the cycle before left unspent.
 
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -88,7 +88,41 @@ impl BudgetRow {
     }
 }
 
-/// The signed sums of an envelope's rows, over the cycle under way and, when it carries its
+/// What the envelopes are scored over: one payday cycle, or any range of the period selector.
+#[derive(Clone, Copy)]
+struct Window {
+    range: CycleRange,
+    /// The months the range touches. One begun counts in full, as it does in a cycle: the rent is
+    /// paid on the first day, not a bit each day.
+    months: i32,
+    /// The cycle before, which leaves its rollover. Only when the range is exactly one cycle.
+    previous: Option<CycleRange>,
+}
+
+impl Window {
+    fn new(from: NaiveDate, to: NaiveDate, cycle_start_day: u32) -> Self {
+        let range = CycleRange {
+            start: from,
+            end: to,
+        };
+        let cycle = cycle::cycle_for(from, cycle_start_day);
+        Self {
+            range,
+            months: (12 * (to.year() - from.year()) + to.month0() as i32 - from.month0() as i32
+                + i32::from(to.day() >= from.day()))
+            .max(1),
+            previous: ((cycle.start, cycle.end) == (from, to)).then(|| previous_cycle(cycle)),
+        }
+    }
+
+    /// The part of the cycle gone by, today included; none outside the cycle under way.
+    fn progress(&self, today: NaiveDate) -> Option<Decimal> {
+        (self.previous.is_some() && self.range.contains(today))
+            .then(|| cycle_progress(self.range, today))
+    }
+}
+
+/// The signed sums of an envelope's rows, over the window and, when it carries its
 /// leftover, over the one before.
 #[derive(Clone, Copy)]
 struct Signed {
@@ -122,12 +156,12 @@ pub struct BudgetResponse {
     /// What the cycle before left unspent, never negative; zero without the rollover.
     #[serde(with = "jdec")]
     pub rollover_amount: Decimal,
-    /// The limit and the rollover together, which `remaining`, `percent` and `over_budget` read.
+    /// The limit of every month on screen and the rollover together, which `remaining`, `percent` and `over_budget` read.
     #[serde(with = "jdec")]
     pub effective_limit: Decimal,
-    /// The part of the cycle gone by, today included.
-    #[serde(with = "jdec")]
-    pub cycle_progress_percent: Decimal,
+    /// The part of the cycle gone by, today included. Absent outside the cycle under way.
+    #[serde(with = "jdec::option")]
+    pub cycle_progress_percent: Option<Decimal>,
     pub cycle_start: NaiveDate,
     pub cycle_end: NaiveDate,
 }
@@ -154,14 +188,15 @@ impl Validate for BudgetRequest {
     }
 }
 
-async fn current_cycle(state: &AppState, member_id: i64) -> AppResult<CycleRange> {
+async fn current_window(state: &AppState, member_id: i64) -> AppResult<Window> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
-    Ok(cycle::cycle_for(state.clock.today(), day))
+    let cycle = cycle::cycle_for(state.clock.today(), day);
+    Ok(Window::new(cycle.start, cycle.end, day))
 }
 
 fn previous_cycle(cycle: CycleRange) -> CycleRange {
     let end = cycle.start.pred_opt().unwrap_or(cycle.start);
-    cycle::cycle_for(end, chrono::Datelike::day(&cycle.start))
+    cycle::cycle_for(end, cycle.start.day())
 }
 
 fn cycle_progress(cycle: CycleRange, today: NaiveDate) -> Decimal {
@@ -179,10 +214,10 @@ fn build_response(
     category: &Category,
     rollup: bool,
     signed: Signed,
-    cycle: CycleRange,
+    window: Window,
     today: NaiveDate,
 ) -> BudgetResponse {
-    let limit = row.monthly_limit;
+    let limit = row.monthly_limit * Decimal::from(window.months);
     let spent = jdec::negate(signed.current);
     let rollover = signed.previous.map(|previous| {
         // Refunds above the spending are income, not a larger leftover.
@@ -202,7 +237,7 @@ fn build_response(
         category_kind: category.kind,
         category_color: category.color.clone(),
         category_icon: category.icon.clone(),
-        monthly_limit: limit,
+        monthly_limit: row.monthly_limit,
         spent,
         remaining: effective - spent,
         percent,
@@ -213,9 +248,9 @@ fn build_response(
         rollover_enabled: row.rollover_enabled,
         rollover_amount: rollover.unwrap_or_default(),
         effective_limit: effective,
-        cycle_progress_percent: cycle_progress(cycle, today),
-        cycle_start: cycle.start,
-        cycle_end: cycle.end,
+        cycle_progress_percent: window.progress(today),
+        cycle_start: window.range.start,
+        cycle_end: window.range.end,
     }
 }
 
@@ -225,7 +260,7 @@ async fn response(
     category: &Category,
     member_id: i64,
 ) -> AppResult<BudgetResponse> {
-    let cycle = current_cycle(state, member_id).await?;
+    let window = current_window(state, member_id).await?;
     let children = repo::children(&state.db, category.member_id, category.id).await?;
     let rollup = !children.is_empty();
     let mut ids = vec![category.id];
@@ -240,13 +275,11 @@ async fn response(
                 .await?;
         AppResult::Ok(sums.values().copied().sum::<Decimal>())
     };
-    let previous = previous_cycle(cycle);
     let signed = Signed {
-        current: signed(cycle).await?,
-        previous: if row.carries(previous) {
-            Some(signed(previous).await?)
-        } else {
-            None
+        current: signed(window.range).await?,
+        previous: match window.previous {
+            Some(previous) if row.carries(previous) => Some(signed(previous).await?),
+            _ => None,
         },
     };
     Ok(build_response(
@@ -254,7 +287,7 @@ async fn response(
         category,
         rollup,
         signed,
-        cycle,
+        window,
         state.clock.today(),
     ))
 }
@@ -288,8 +321,11 @@ pub async fn find_all(
     auth: Auth,
     params: Params,
 ) -> AppResult<axum::Json<Vec<BudgetResponse>>> {
-    let cycle = current_cycle(&state, auth.member_id).await?;
-    let lens = params.lens()?;
+    let req = params.period_request(state.clock.today())?;
+    let lens = req.lens;
+    let day = settings::cycle_start_day(&state.db, auth.member_id).await?;
+    let (_, from, to) = repo::resolve_period(&state.db, auth.member_id, req, day).await?;
+    let window = Window::new(from, to, day);
     let rows = visible(&state, auth.member_id, lens.scope).await?;
     if rows.is_empty() {
         return Ok(axum::Json(Vec::new()));
@@ -323,12 +359,11 @@ pub async fn find_all(
         )
         .await
     };
-    let current = sums(cycle).await?;
-    let previous_cycle = previous_cycle(cycle);
-    let previous = if rows.iter().any(|row| row.carries(previous_cycle)) {
-        sums(previous_cycle).await?
-    } else {
-        HashMap::new()
+    let current = sums(window.range).await?;
+    let carries = |row: &BudgetRow| window.previous.is_some_and(|cycle| row.carries(cycle));
+    let previous = match window.previous {
+        Some(cycle) if rows.iter().any(carries) => sums(cycle).await?,
+        _ => HashMap::new(),
     };
     let mut out = Vec::with_capacity(rows.len());
     for mut row in rows {
@@ -348,7 +383,7 @@ pub async fn find_all(
         };
         let signed = Signed {
             current: signed(&current),
-            previous: row.carries(previous_cycle).then(|| signed(&previous)),
+            previous: carries(&row).then(|| signed(&previous)),
         };
         row.monthly_limit = repo::column_scale(row.monthly_limit, 2);
         out.push(build_response(
@@ -356,7 +391,7 @@ pub async fn find_all(
             category,
             rollup,
             signed,
-            cycle,
+            window,
             state.clock.today(),
         ));
     }

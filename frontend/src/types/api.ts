@@ -2135,7 +2135,7 @@ export interface UncategorizedTransaction {
   aiConfidence: number | null
 }
 
-/** A monthly envelope with its current-cycle progress (computed on read). */
+/** A monthly envelope scored over the period asked, the current cycle by default (computed on read). */
 export interface Budget {
   id: number
   categoryId: number
@@ -2150,6 +2150,7 @@ export interface Budget {
   overBudget: boolean
   /** True when the category is a parent — `spent` then covers its whole subtree. */
   rollup: boolean
+  /** The range scored: one cycle, or the several months of a longer period. */
   cycleStart: string
   cycleEnd: string
   scope: BudgetScope
@@ -2157,10 +2158,10 @@ export interface Budget {
   rolloverEnabled: boolean
   /** What the cycle before left unspent, never negative; 0 without the rollover. */
   rolloverAmount: number
-  /** The limit and the rollover together, which `remaining`, `percent` and `overBudget` read. */
+  /** The limit of every month on screen and the rollover together, which `remaining`, `percent` and `overBudget` read. */
   effectiveLimit: number
-  /** The part of the cycle gone by, today included. */
-  cycleProgressPercent: number
+  /** The part of the cycle gone by, today included. Absent outside the cycle under way. */
+  cycleProgressPercent?: number
 }
 
 /** FIXED is a charge that is paid or not; FLEX a spending that goes on all cycle. */

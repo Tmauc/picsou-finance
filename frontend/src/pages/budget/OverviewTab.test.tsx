@@ -197,6 +197,8 @@ describe('OverviewTab capital income', () => {
     render(<OverviewTab />)
     expect(screen.queryByText('budget.overview.capitalIncome')).not.toBeInTheDocument()
     expect(screen.getByText('budget.overview.pastPeriodNote')).toBeInTheDocument()
+    // The envelopes follow the period, so they stay.
+    expect(screen.getByText('budget.overview.envelopes')).toBeInTheDocument()
   })
 })
 

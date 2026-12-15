@@ -30,7 +30,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
       fr: [
         'Partage d’un compte courant ou d’un livret avec un membre de la famille, à 50 / 50 ou selon vos pourcentages.',
         'Budget, cashflow et récurrents calculés sur votre seule part des comptes partagés.',
-        'Sélecteur Moi, Joint ou Foyer conservé d’une page à l’autre, et interrupteur pour les comptes hors patrimoine.',
+        'Sélecteur Moi, Joint ou Foyer conservé d’un onglet Budget à l’autre, remis sur Moi en quittant la section, et interrupteur pour les comptes hors patrimoine.',
         'Onglet Couple : dépenses mensuelles du compte joint, autonomie, versements comparés aux besoins.',
         'Simulateur de contribution à parts égales ou au prorata des revenus, et solde de chaque Tricount.',
         'Dépenses communes par catégorie pour tout le couple, le compte joint ou Tricount, sans compter deux fois la même.',
@@ -42,7 +42,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
       en: [
         'Share a current or savings account with a family member, 50 / 50 or with your own percentages.',
         'Budget, cashflow and recurring payments count only your part of shared accounts.',
-        'A Me, Joint or Household selector kept from page to page, and a switch for accounts excluded from net worth.',
+        'A Me, Joint or Household selector kept between the Budget tabs, back on Me when you leave the section, and a switch for accounts excluded from net worth.',
         'Couple tab: what the joint account costs per month, how long it lasts, what you pay in against what it needs.',
         'Contribution simulator, in equal parts or by income, and the balance of each Tricount.',
         'Shared spending by category for the whole couple, the joint account or Tricount, never counted twice.',
@@ -54,7 +54,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
       de: [
         'Ein Giro- oder Sparkonto mit einem Familienmitglied teilen, 50 / 50 oder nach eigenen Prozentsätzen.',
         'Budget, Cashflow und wiederkehrende Zahlungen zählen nur Ihren Anteil an geteilten Konten.',
-        'Auswahl Ich, Gemeinsam oder Haushalt, die beim Seitenwechsel erhalten bleibt, und ein Schalter für Konten außerhalb des Vermögens.',
+        'Auswahl Ich, Gemeinsam oder Haushalt, die zwischen den Budget-Tabs erhalten bleibt und beim Verlassen wieder auf Ich steht, und ein Schalter für Konten außerhalb des Vermögens.',
         'Tab Paar: monatliche Kosten des Gemeinschaftskontos, Reichweite, Einzahlungen im Vergleich zum Bedarf.',
         'Beitragssimulator zu gleichen Teilen oder nach Einkommen und der Saldo jedes Tricounts.',
         'Gemeinsame Ausgaben nach Kategorie für das ganze Paar, das Gemeinschaftskonto oder Tricount, nie doppelt gezählt.',
@@ -66,7 +66,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
       es: [
         'Compartir una cuenta corriente o de ahorro con un miembro de la familia, al 50 / 50 o con sus porcentajes.',
         'Presupuesto, flujo de caja y recurrentes calculados solo con su parte de las cuentas compartidas.',
-        'Selector Yo, Conjunto u Hogar que se conserva de una página a otra, y un interruptor para las cuentas fuera del patrimonio.',
+        'Selector Yo, Conjunto u Hogar que se conserva entre las pestañas de Presupuesto y vuelve a Yo al salir, y un interruptor para las cuentas fuera del patrimonio.',
         'Pestaña Pareja: gasto mensual de la cuenta conjunta, autonomía y aportaciones frente a las necesidades.',
         'Simulador de aportación a partes iguales o según los ingresos, y saldo de cada Tricount.',
         'Gastos comunes por categoría de toda la pareja, de la cuenta conjunta o de Tricount, sin contarlos dos veces.',
@@ -194,7 +194,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Calendrier des échéances, hausses de prix, renouvellements proches et charges annuelles lissées.',
         'Part personnelle réglable sur chaque transaction, logos des marchands et récurrents ignorés repliés.',
         'Barre unique pour les onglets, la portée et la période, et des enveloppes propres à chaque portée.',
-        'Enveloppes fixes suivies par statut, enveloppes variables avec un repère du jour, et report du reste au mois suivant.',
+        'Enveloppes fixes suivies par statut, enveloppes variables avec un repère du jour, et report du reste au mois suivant. Elles suivent la période choisie.',
       ],
       en: [
         'Type to search every category list, accents ignored.',
@@ -204,7 +204,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Calendar of due dates, price rises, upcoming renewals and smoothed yearly charges.',
         'Your own share on any transaction, merchant logos, and ignored recurring payments folded away.',
         'One toolbar for the tabs, the scope and the period, and separate envelopes for each scope.',
-        'Fixed envelopes followed by status, flexible ones with a mark for today, and the leftover carried into the next month.',
+        'Fixed envelopes followed by status, flexible ones with a mark for today, and the leftover carried into the next month. They follow the chosen period.',
       ],
       de: [
         'Suche per Tastatur in allen Kategorielisten, Akzente werden ignoriert.',
@@ -214,7 +214,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Kalender der Fälligkeiten, Preiserhöhungen, anstehende Verlängerungen und geglättete Jahreskosten.',
         'Eigener Anteil je Buchung, Händlerlogos und eingeklappte ignorierte Zahlungen.',
         'Eine Leiste für Tabs, Umfang und Zeitraum sowie eigene Envelopes je Umfang.',
-        'Fixe Envelopes mit Status, variable mit einer Markierung für heute, und Übertrag des Rests in den nächsten Monat.',
+        'Fixe Envelopes mit Status, variable mit einer Markierung für heute, und Übertrag des Rests in den nächsten Monat. Sie folgen dem gewählten Zeitraum.',
       ],
       es: [
         'Búsqueda con el teclado en todas las listas de categorías, sin tener en cuenta los acentos.',
@@ -224,7 +224,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Calendario de vencimientos, subidas de precio, renovaciones próximas y cargos anuales repartidos.',
         'Su parte en cada transacción, logotipos de comercios y recurrentes ignorados plegados.',
         'Una sola barra para las pestañas, el ámbito y el periodo, y envelopes propios de cada ámbito.',
-        'Envelopes fijos con su estado, variables con una marca del día, y traslado de lo que queda al mes siguiente.',
+        'Envelopes fijos con su estado, variables con una marca del día, y traslado de lo que queda al mes siguiente. Siguen el periodo elegido.',
       ],
     },
   },

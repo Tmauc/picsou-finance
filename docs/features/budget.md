@@ -117,9 +117,10 @@ when there are items to correct; in the ideal "grandmother" case there is nothin
 ### Scope (`budget/lens.rs`)
 
 `/api/cashflow`, `/cashflow/flow`, `/spending/*`, `/allocation`, `/budgets`, `/recurring`,
-`/recurring/calendar` and `/recurring/activity` take two optional parameters, kept for the browser
-session with the period and offered by `BudgetToolbar` on the overview, cashflow, subscriptions and
-envelopes tabs:
+`/recurring/calendar` and `/recurring/activity` take two optional parameters, offered by
+`BudgetToolbar` on the overview, cashflow, subscriptions and envelopes tabs. The scope is kept from tab
+to tab and is `me` again once the section is left or the page reloaded; the off-net-worth switch is kept
+for the browser session, with the period:
 
 | Parameter | Value | What counts |
 |-----------|-------|-------------|
@@ -165,6 +166,12 @@ the member who moved it. `me` and `household` envelopes are never shared.
   `rolloverAmount = max(0, monthlyLimit - spent)`. It is computed on read from today's limit and does
   not build up over several cycles. An envelope created after that cycle carries nothing.
 - `remaining`, `percent` and `overBudget` read `effectiveLimit`, the limit and the rollover together.
+- `GET /api/budgets` takes the same `period`, `anchor`, `from` and `to` as `/api/cashflow`, the current
+  cycle by default, and `cycleStart`/`cycleEnd` echo the range. Exactly one cycle, past or current, is
+  scored as above. Over any other range the monthly limit counts once per month the range touches, a
+  month begun in full, and nothing is carried over: fixed charges fall on one day, so a limit cut by the
+  day would show them as overspent. `monthlyLimit` stays the limit of one month, `effectiveLimit` is the
+  one to compare with. `cycleProgressPercent` is absent outside the cycle under way, and so is the mark.
 - `kind` and `rolloverEnabled` are optional in the request: absent, a new envelope takes the defaults
   and an edited one keeps its own, which is how the MCP tools leave them alone. The form hides the
   rollover of a fixed envelope and turns it off.
@@ -466,7 +473,7 @@ after every member sync (`MemberSyncService`) and at the end of each Fortuneo an
 
 ### Period navigation
 
-All five period-aware budget views — Overview (cycle only), Cashflow/Spending flow, Allocation,
+All six period-aware budget views — Overview, Cashflow/Spending flow, Envelopes, Allocation,
 Spending breakdown, and the per-category drill — follow one **`PeriodNavigator`**. It sits
 next to the Cycle / Year toggle and lets the user step through past periods without leaving the page.
 
@@ -485,6 +492,7 @@ Every period endpoint accepts `?anchor=YYYY-MM-DD` (default: today):
 |---|---|---|
 | `GET /api/cashflow` | `cycleFor(anchor)` | Jan 1 → anchor |
 | `GET /api/cashflow/flow` | `cycleFor(anchor)` | Jan 1 → anchor |
+| `GET /api/budgets` | `cycleFor(anchor)` | Jan 1 → anchor |
 | `GET /api/allocation` | `cycleFor(anchor)` | Jan 1 → anchor |
 | `GET /api/spending/by-category` | `cycleFor(anchor)` | Jan 1 → anchor |
 | `GET /api/spending/category/{id}` | `cycleFor(anchor)` | Jan 1 → anchor |
@@ -520,7 +528,7 @@ is **shared and persisted**:
   `frontend/src/pages/budget/BudgetPeriodContext.tsx`) exposes `useBudgetPeriod()` —
   `{ period, setPeriod, anchor, setAnchor, customFrom, setCustomFrom, customTo, setCustomTo, customRange }`
   — consumed by every period-aware nested route page (`OverviewTab`, `SpendingPage`,
-  `CategoryDetailPage`, `AllocationTab`).
+  `CategoryDetailPage`, `EnvelopesTab`, `AllocationTab`).
 - All four fields are backed by `sessionStorage` (`picsou_budget_period`, `picsou_budget_anchor`,
   `picsou_budget_custom_from`, `picsou_budget_custom_to`), so the active filter survives category
   drill-downs, tab switches within the same browser session, and page reloads.

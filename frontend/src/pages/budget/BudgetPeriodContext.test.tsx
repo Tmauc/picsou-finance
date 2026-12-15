@@ -107,7 +107,7 @@ describe('BudgetPeriodContext', () => {
     expect(result.current.customTo).toMatch(/^\d{4}-\d{2}-\d{2}$/)
   })
 
-  it('keeps the scope and the off-net-worth switch when the section is left and opened again', () => {
+  it('opens on the scope of the member again once the section is left, and keeps the off-net-worth switch', () => {
     const first = renderHook(() => ({ ...useBudgetPeriod(), lens: useBudgetLens() }), { wrapper: BudgetPeriodProvider })
     expect(first.result.current.lens).toEqual({ scope: 'me', includeOffNetWorth: true })
     act(() => {
@@ -118,13 +118,7 @@ describe('BudgetPeriodContext', () => {
     first.unmount()
 
     const second = renderHook(() => useBudgetPeriod(), { wrapper: BudgetPeriodProvider })
-    expect(second.result.current.scope).toBe('joint')
+    expect(second.result.current.scope).toBe('me')
     expect(second.result.current.includeOffNetWorth).toBe(false)
-  })
-
-  it('ignores an unknown stored scope', () => {
-    sessionStorage.setItem('picsou_budget_scope', 'everyone')
-    const { result } = renderHook(() => useBudgetPeriod(), { wrapper: BudgetPeriodProvider })
-    expect(result.current.scope).toBe('me')
   })
 })

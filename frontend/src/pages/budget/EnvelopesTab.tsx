@@ -44,6 +44,7 @@ import { formatApiError } from '@/lib/errors'
 import { capitalizeFirst, cn, formatPercent, parseAmount } from '@/lib/utils'
 import { useMoney } from '@/hooks/use-money'
 import type { Budget, EnvelopeKind } from '@/types/api'
+import { useBudgetPeriod } from './BudgetPeriodContext'
 import { ColorDot } from './budget-utils'
 
 const KINDS: EnvelopeKind[] = ['FIXED', 'FLEX']
@@ -65,14 +66,15 @@ function EnvelopeForm({
   open,
   onOpenChange,
   editing,
+  budgets,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   editing: Budget | null
+  budgets: Budget[] | undefined
 }) {
   const { t } = useTranslation()
   const { data: categories } = useCategories()
-  const { data: budgets } = useBudgets()
   const { scope: activeScope } = useBudgetLens()
   const scope = editing?.scope ?? activeScope
   const createBudget = useCreateBudget()
@@ -184,7 +186,9 @@ function EnvelopeForm({
   )
 }
 
-function todayLabel(budget: Budget, t: TFunction): string {
+/** Where the cycle stands today, or null for a period that is not the cycle under way. */
+function todayLabel(budget: Budget, t: TFunction): string | null {
+  if (budget.cycleProgressPercent == null) return null
   return t('budget.envelope.today', {
     percent: formatPercent(budget.cycleProgressPercent, { fractionDigits: 0 }),
   })
@@ -210,20 +214,22 @@ function PacingBar({ budget, percent }: { budget: Budget; percent: string }) {
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
-        aria-valuetext={`${percent}, ${today}`}
+        aria-valuetext={today ? `${percent}, ${today}` : percent}
       >
         <div
           className={`h-full rounded-full transition-[width] ${barTone}`}
           style={{ width: `${pct}%` }}
         />
       </div>
-      <span
-        data-testid="today-marker"
-        title={today}
-        aria-hidden="true"
-        className="absolute -top-1 z-10 h-4 w-0.5 -translate-x-1/2 rounded-full bg-foreground ring-2 ring-card"
-        style={{ left: `${budget.cycleProgressPercent}%` }}
-      />
+      {today && (
+        <span
+          data-testid="today-marker"
+          title={today}
+          aria-hidden="true"
+          className="absolute -top-1 z-10 h-4 w-0.5 -translate-x-1/2 rounded-full bg-foreground ring-2 ring-card"
+          style={{ left: `${budget.cycleProgressPercent}%` }}
+        />
+      )}
     </div>
   )
 }
@@ -333,7 +339,8 @@ function EnvelopeRow({
 
 export function EnvelopesTab() {
   const { t } = useTranslation()
-  const { data: budgets, isLoading, isError, refetch } = useBudgets()
+  const { period, anchor, customRange } = useBudgetPeriod()
+  const { data: budgets, isLoading, isError, refetch } = useBudgets(period, anchor, customRange)
   const deleteBudget = useDeleteBudget()
 
   const [formOpen, setFormOpen] = useState(false)
@@ -369,6 +376,8 @@ export function EnvelopesTab() {
     kind,
     envelopes: (budgets ?? []).filter((b) => b.kind === kind),
   })).filter((group) => group.envelopes.length > 0)
+  // Every envelope is scored over the same period.
+  const today = budgets?.[0] ? todayLabel(budgets[0], t) : null
 
   return (
     <div className="@container space-y-4">
@@ -408,10 +417,10 @@ export function EnvelopesTab() {
             {groups.length > 1 && (
               <h3 className="text-sm font-medium">{t(`budget.envelope.group.${kind}`)}</h3>
             )}
-            {kind === 'FLEX' && (
+            {kind === 'FLEX' && today && (
               <p className="flex items-center gap-2 text-xs">
                 <span aria-hidden="true" className="h-3 w-0.5 rounded-full bg-foreground" />
-                {capitalizeFirst(todayLabel(envelopes[0], t))}
+                {capitalizeFirst(today)}
               </p>
             )}
           </div>
@@ -436,6 +445,7 @@ export function EnvelopesTab() {
         open={formOpen}
         onOpenChange={setFormOpen}
         editing={editing}
+        budgets={budgets}
       />
 
       <ConfirmDialog

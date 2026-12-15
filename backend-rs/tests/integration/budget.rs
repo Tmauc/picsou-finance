@@ -3758,6 +3758,98 @@ async fn each_scope_has_its_own_envelopes() {
 }
 
 #[tokio::test]
+async fn the_envelopes_follow_the_period_on_screen() {
+    let c = ctx().await;
+    let own = c.account("Own", AccountType::Checking).await;
+    let food = c.category("Meals", "EXPENSE", None).await;
+    // The clock is on 15 January 2026.
+    for (day, spent) in [
+        ("2025-10-20", "-10"),
+        ("2025-11-10", "-150"),
+        ("2025-12-10", "-60"),
+        ("2026-01-05", "-20"),
+    ] {
+        c.tx(&own, day, spent, "Market", Some(food)).await;
+    }
+    let made = c
+        .client
+        .post("/api/budgets")
+        .json(&json!({"categoryId": food, "monthlyLimit": 200, "rolloverEnabled": true}))
+        .send()
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    picsou::db::query("UPDATE budget SET created_at = $1")
+        .bind(chrono::DateTime::from_timestamp(1_759_276_800, 0).unwrap()) // 2025-10-01
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+
+    // (range asked, from, to, spent, carried over, limit, part of the cycle gone by)
+    for (range, from, to, spent, carried, limit, today) in [
+        ("", "2026-01-01", "2026-01-31", "20", "140", "340", true),
+        (
+            "?period=CYCLE&anchor=2025-12-20",
+            "2025-12-01",
+            "2025-12-31",
+            "60",
+            "50",
+            "250",
+            false,
+        ),
+        (
+            "?period=CUSTOM&from=2025-11-01&to=2026-01-31",
+            "2025-11-01",
+            "2026-01-31",
+            "230",
+            "0",
+            "600",
+            false,
+        ),
+        // A month begun counts in full, and the year so far is no cycle.
+        (
+            "?period=YTD",
+            "2026-01-01",
+            "2026-01-15",
+            "20",
+            "0",
+            "200",
+            false,
+        ),
+        (
+            "?period=ALL",
+            "2025-10-20",
+            "2026-01-15",
+            "240",
+            "0",
+            "600",
+            false,
+        ),
+    ] {
+        let list = c.get(&format!("/api/budgets{range}")).await;
+        let envelope = &list[0];
+        assert_eq!(envelope["cycleStart"], from, "{range}");
+        assert_eq!(envelope["cycleEnd"], to, "{range}");
+        assert_eq!(amount(&envelope["spent"]), d(spent), "{range}");
+        assert_eq!(amount(&envelope["rolloverAmount"]), d(carried), "{range}");
+        assert_eq!(amount(&envelope["effectiveLimit"]), d(limit), "{range}");
+        assert_eq!(
+            amount(&envelope["remaining"]),
+            d(limit) - d(spent),
+            "{range}"
+        );
+        // The limit of one month stays readable, for the form.
+        assert_eq!(amount(&envelope["monthlyLimit"]), d("200"), "{range}");
+        assert_eq!(
+            envelope.get("cycleProgressPercent").is_some(),
+            today,
+            "{range}"
+        );
+    }
+    let refused = c.client.get("/api/budgets?period=CUSTOM").send().await;
+    assert_eq!(refused.status, 400);
+}
+
+#[tokio::test]
 async fn an_envelope_carries_what_the_cycle_before_left_in_its_own_scope() {
     let c = ctx().await;
     let (_, bob_id) = c.app.create_member("bob", "password-1234").await;

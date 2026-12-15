@@ -1251,7 +1251,7 @@
       "toCategorize_one": "{{count}} transaction to categorize",
       "toCategorize_other": "{{count}} transactions to categorize",
       "topEnvelopes": "Most-used envelopes",
-      "pastPeriodNote": "Envelope budgets and upcoming charges always reflect the current cycle.",
+      "pastPeriodNote": "Upcoming charges always start from today, so they are not shown for a past period.",
       "error": "Couldn't load the overview.",
       "capitalIncome": "Capital income ahead",
       "capitalIncomeGross": "Gross estimated amounts",

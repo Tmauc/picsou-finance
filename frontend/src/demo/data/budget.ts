@@ -130,17 +130,21 @@ const inboxSeed: UncategorizedTransaction[] = [
 // subtree (here Loyer + Énergie under Logement). Leaf envelopes pass false.
 function envelope(
   id: number, cat: Category, limit: number, spent: number, rollup = false,
-  kind: EnvelopeKind = 'FLEX', rolloverAmount = 0,
+  kind: EnvelopeKind = 'FLEX', rollover = 0, period: CashflowPeriod = 'CYCLE',
 ): Budget {
-  const effectiveLimit = limit + rolloverAmount
+  // Only a single cycle carries a leftover and shows where it stands today.
+  const cycle = period !== 'YTD'
+  const rolloverAmount = cycle ? rollover : 0
+  const effectiveLimit = limit * cyclesIn(period) + rolloverAmount
+  const { from, to } = periodRange(period)
   const remaining = Math.round((effectiveLimit - spent) * 100) / 100
   const percent = effectiveLimit > 0 ? Math.round((spent / effectiveLimit) * 100) : 0
   return {
     kind,
-    rolloverEnabled: rolloverAmount > 0,
+    rolloverEnabled: rollover > 0,
     rolloverAmount,
     effectiveLimit,
-    cycleProgressPercent: Math.round((NOW.getDate() / CYCLE_END.getDate()) * 10000) / 100,
+    ...(cycle && { cycleProgressPercent: Math.round((NOW.getDate() / CYCLE_END.getDate()) * 10000) / 100 }),
     id,
     categoryId: cat.id,
     categoryName: cat.name,
@@ -154,8 +158,8 @@ function envelope(
     overBudget: spent > effectiveLimit,
     rollup,
     scope: 'me',
-    cycleStart: isoDate(CYCLE_START),
-    cycleEnd: isoDate(CYCLE_END),
+    cycleStart: from,
+    cycleEnd: to,
   }
 }
 
@@ -653,12 +657,12 @@ export function mockCategoryDetail(categoryId: number, period: CashflowPeriod): 
   }
 }
 
-export function mockBudgetSummaries(): Budget[] {
+export function mockBudgetSummaries(period: CashflowPeriod = 'CYCLE'): Budget[] {
   return mockBudgets.map((budget) => {
     const cat = mockCategories.find((category) => category.id === budget.categoryId)!
-    const expenses = mockCategoryDetail(cat.id, 'CYCLE').transactions.filter((tx) => tx.amount < 0 && !isTransfer(tx))
+    const expenses = mockCategoryDetail(cat.id, period).transactions.filter((tx) => tx.amount < 0 && !isTransfer(tx))
     const spent = r2(expenses.reduce((sum, tx) => sum - tx.amount, 0))
-    return envelope(budget.id, cat, budget.monthlyLimit, spent, budget.rollup, budget.kind, budget.rolloverAmount)
+    return envelope(budget.id, cat, budget.monthlyLimit, spent, budget.rollup, budget.kind, budget.rolloverAmount, period)
   })
 }
 

@@ -50,7 +50,7 @@ to the fork goes in both places, and gets a line in the [tracking matrix](#8-ups
   sum the same day (`ledger/transfers.rs`).
 - **Joint envelopes shared** by both partners, one per category. Those of the `Me` scope stay private.
 - **Scope selector** `Me | Joint | Household` (`BudgetToolbar.tsx`, `budget/lens.rs`), kept from tab to tab
-  for the session, with a switch for the accounts excluded from net worth. Writes always answer with
+  and back on `Me` when the section is left, with a switch for the accounts excluded from net worth. Writes always answer with
   the member's own view, whatever the scope on screen.
 - **Couple balance** (`/budget/couple`, `budget/couple.rs`): joint balance, monthly spending rate over
   3, 6 and 12 cycles, provisions for quarterly and yearly charges, runway, money received against the
@@ -121,6 +121,8 @@ Note: [docs/features/budget.md](docs/features/budget.md).
 - **Fixed and flexible envelopes** (`V9179`, `budget.kind`): fixed charges are followed by status, the
   flexible ones by a bar with a mark for today. `budget.rollover_enabled` carries the leftover of the
   cycle before into the limit, per envelope and per scope.
+- **Envelopes follow the period selector**: a past cycle has its own limit and leftover, and a longer range
+  counts the monthly limit once per month.
 - **All-time and custom periods**, kept while browsing and in a category's detail.
 - **Personal share per transaction** (`V9172`), set from its detail, with a badge in the list.
 - **Search in the category pickers** (`CategorySelect.tsx`): several letters or words, accents

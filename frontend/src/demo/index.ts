@@ -2341,7 +2341,7 @@ handlers.set(key('GET', '/transactions/categorize-ai/status'), () => ({
 // Envelopes
 // The demo envelopes are the member's own: the two other scopes start empty.
 handlers.set(key('GET', '/budgets'), (config) =>
-  (config.params?.scope ?? 'me') === 'me' ? mockBudgetSummaries() : [])
+  (config.params?.scope ?? 'me') === 'me' ? mockBudgetSummaries(config.params?.period ?? 'CYCLE') : [])
 handlers.set(key('POST', '/budgets'), (config) => {
   const body = JSON.parse(config.data || '{}')
   const cat = mockCategories.find((c) => c.id === body.categoryId)

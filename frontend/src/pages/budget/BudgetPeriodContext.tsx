@@ -9,10 +9,8 @@ const PERIOD_KEY = 'picsou_budget_period'
 const CUSTOM_FROM_KEY = 'picsou_budget_custom_from'
 const CUSTOM_TO_KEY = 'picsou_budget_custom_to'
 
-const SCOPE_KEY = 'picsou_budget_scope'
 const OFF_NET_WORTH_KEY = 'picsou_budget_off_net_worth'
 
-const VALID_SCOPES: ReadonlySet<string> = new Set<BudgetScope>(['me', 'joint', 'household'])
 const VALID_PERIODS: ReadonlySet<string> = new Set<CashflowPeriod>(['CYCLE', 'YTD', 'ALL', 'CUSTOM'])
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -59,11 +57,6 @@ function readPeriod(): CashflowPeriod {
   return stored && VALID_PERIODS.has(stored) ? (stored as CashflowPeriod) : 'CYCLE'
 }
 
-function readScope(): BudgetScope {
-  const stored = readStorage(SCOPE_KEY)
-  return stored && VALID_SCOPES.has(stored) ? (stored as BudgetScope) : 'me'
-}
-
 function readIsoDate(key: string, fallback: () => string): string {
   const stored = readStorage(key)
   return stored && ISO_DATE_RE.test(stored) ? stored : fallback()
@@ -95,8 +88,8 @@ const BudgetPeriodContext = createContext<BudgetPeriodContextValue | null>(null)
  * Mount once in BudgetLayout (outside the keyed div that remounts on tab
  * change). The full selection (mode, anchor, custom date range, scope) survives
  * sub-route navigation within /budget/* (such as drilling into a category and
- * returning), and is persisted to sessionStorage so it also survives leaving
- * /budget entirely and returning.
+ * returning). The period is also persisted to sessionStorage, so it survives
+ * leaving /budget entirely; the scope is not, and the section opens on `me` again.
  */
 export function BudgetPeriodProvider({ children }: { children: ReactNode }) {
   // Lazy initializers: read sessionStorage once at mount, not on every render.
@@ -105,7 +98,7 @@ export function BudgetPeriodProvider({ children }: { children: ReactNode }) {
   const [customFrom, setCustomFromState] = useState<string>(() => readIsoDate(CUSTOM_FROM_KEY, defaultCustomFrom))
   const [customTo, setCustomToState] = useState<string>(() => readIsoDate(CUSTOM_TO_KEY, defaultCustomTo))
 
-  const [scope, setScopeState] = useState<BudgetScope>(() => readScope())
+  const [scope, setScope] = useState<BudgetScope>('me')
   const [includeOffNetWorth, setIncludeOffNetWorthState] = useState(() => readStorage(OFF_NET_WORTH_KEY) !== 'false')
 
   const setPeriod = useCallback((value: CashflowPeriod) => {
@@ -126,11 +119,6 @@ export function BudgetPeriodProvider({ children }: { children: ReactNode }) {
   const setCustomTo = useCallback((value: string) => {
     writeStorage(CUSTOM_TO_KEY, ISO_DATE_RE.test(value) ? value : undefined)
     setCustomToState(value)
-  }, [])
-
-  const setScope = useCallback((value: BudgetScope) => {
-    writeStorage(SCOPE_KEY, value)
-    setScopeState(value)
   }, [])
 
   const setIncludeOffNetWorth = useCallback((value: boolean) => {

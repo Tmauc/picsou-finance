@@ -1,12 +1,14 @@
 import '@testing-library/jest-dom/vitest'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { BudgetLensContext } from '@/features/budget/lens'
 import type { Budget } from '@/types/api'
+import { BudgetPeriodProvider, useBudgetPeriod } from './BudgetPeriodContext'
 
 const deleteMutateAsync = vi.fn()
 const createMutate = vi.fn()
+const useBudgets = vi.fn()
 let budgetsData: Budget[] = [
   {
     id: 1,
@@ -49,7 +51,10 @@ vi.mock('@/components/shared/CurrencyDisplay', () => ({
 }))
 
 vi.mock('@/features/budget/hooks', () => ({
-  useBudgets: () => ({ data: budgetsData, isLoading: false, isError: false, refetch: vi.fn() }),
+  useBudgets: (...args: unknown[]) => {
+    useBudgets(...args)
+    return { data: budgetsData, isLoading: false, isError: false, refetch: vi.fn() }
+  },
   useCategories: () => ({
     data: [
       { id: 10, name: 'Abonnements', kind: 'EXPENSE', archived: false },
@@ -66,9 +71,17 @@ const { EnvelopesTab } = await import('./EnvelopesTab')
 function renderTab() {
   return render(
     <MemoryRouter initialEntries={['/budget/envelopes']}>
-      <EnvelopesTab />
+      <BudgetPeriodProvider>
+        <EnvelopesTab />
+        <PeriodProbe />
+      </BudgetPeriodProvider>
     </MemoryRouter>,
   )
+}
+
+function PeriodProbe() {
+  const { setPeriod } = useBudgetPeriod()
+  return <button type="button" onClick={() => setPeriod('CUSTOM')}>custom range</button>
 }
 
 function openActionsMenu() {
@@ -85,12 +98,36 @@ vi.mock('@/components/budget/CategorySelect', () => ({
 }))
 
 describe('EnvelopesTab', () => {
+  beforeEach(() => window.sessionStorage.clear())
+
+  it('asks for the envelopes of the period on screen', () => {
+    window.sessionStorage.setItem('picsou_budget_anchor', '2026-10-31')
+    window.sessionStorage.setItem('picsou_budget_custom_from', '2026-09-01')
+    window.sessionStorage.setItem('picsou_budget_custom_to', '2026-11-30')
+    renderTab()
+    expect(useBudgets).toHaveBeenLastCalledWith('CYCLE', '2026-10-31', undefined)
+    fireEvent.click(screen.getByRole('button', { name: 'custom range' }))
+    expect(useBudgets).toHaveBeenLastCalledWith('CUSTOM', '2026-10-31', { from: '2026-09-01', to: '2026-11-30' })
+  })
+
+  it('marks today only on the cycle under way', () => {
+    const [current] = budgetsData
+    budgetsData = [{ ...current, cycleProgressPercent: undefined }]
+    renderTab()
+    budgetsData = [current]
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuetext')).not.toContain('today')
+    expect(screen.queryByTestId('today-marker')).not.toBeInTheDocument()
+    expect(screen.queryByText(/envelope\.today/i)).not.toBeInTheDocument()
+  })
+
   it('creates the envelope in the scope on screen', () => {
     render(
       <MemoryRouter>
-        <BudgetLensContext.Provider value={{ scope: 'joint', includeOffNetWorth: true }}>
-          <EnvelopesTab />
-        </BudgetLensContext.Provider>
+        <BudgetPeriodProvider>
+          <BudgetLensContext.Provider value={{ scope: 'joint', includeOffNetWorth: true }}>
+            <EnvelopesTab />
+          </BudgetLensContext.Provider>
+        </BudgetPeriodProvider>
       </MemoryRouter>,
     )
     fireEvent.click(screen.getByRole('button', { name: 'budget.envelope.add' }))

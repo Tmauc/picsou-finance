@@ -97,8 +97,8 @@ export const budgetApi = {
     api.get<AiJobStatus>('/transactions/categorize-ai/status').then(r => r.data),
 
   // ─── Envelopes ────────────────────────────────────────────────────────────
-  listBudgets: (lens: BudgetLens) =>
-    api.get<Budget[]>('/budgets', { params: lensParams(lens) }).then(r => r.data),
+  listBudgets: (period: CashflowPeriod, lens: BudgetLens, anchor?: string, range?: DateRange) =>
+    api.get<Budget[]>('/budgets', { params: periodParams(period, lens, anchor, range) }).then(r => r.data),
   createBudget: (data: BudgetRequest) => api.post<Budget>('/budgets', data).then(r => r.data),
   updateBudget: (id: number, data: BudgetRequest) =>
     api.put<Budget>(`/budgets/${id}`, data).then(r => r.data),

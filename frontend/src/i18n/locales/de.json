@@ -4181,7 +4181,7 @@
       "toCategorize_one": "{{count}} transaction to categorize",
       "toCategorize_other": "{{count}} transactions to categorize",
       "topEnvelopes": "Most-used envelopes",
-      "pastPeriodNote": "Envelope budgets and upcoming charges always reflect the current cycle.",
+      "pastPeriodNote": "Anstehende Zahlungen gehen immer von heute aus und werden für einen vergangenen Zeitraum nicht angezeigt.",
       "error": "Couldn't load the overview.",
       "capitalIncome": "Bevorstehende Kapitaleinkünfte",
       "capitalIncomeGross": "Geschätzte Bruttobeträge",
