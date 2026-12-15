@@ -2158,9 +2158,39 @@
         },
         "hints": {
           "all": "Un écart disparaît dès que les transactions liées couvrent le montant Tricount.",
-          "tricountAboveBank": "Il manque sans doute une transaction (titres-restaurant, seconde ligne bancaire) : ajoutez le complément. Sinon, corrigez le montant dans Tricount puis synchronisez.",
+          "tricountAboveBank": "Il manque sans doute une transaction (titres-restaurant, seconde ligne bancaire) : ajoutez le complément. Sinon, corrigez le montant sur Tricount.",
           "bankAboveTricount": "Seule une partie de l’achat est partagée : rien à faire si c’est voulu, votre part en tient déjà compte."
+        },
+        "sortLabel": "Trier les écarts",
+        "sorts": {
+          "largest": "Écart décroissant",
+          "smallest": "Écart croissant",
+          "newest": "Plus récent",
+          "oldest": "Plus ancien"
         }
+      },
+      "corrections": {
+        "action": "Corriger sur Tricount",
+        "limitLabel": "Écart maximal à corriger",
+        "limitValue": "{{value}} €",
+        "otherLimit": "Autre écart maximal, en euros",
+        "otherLimitPlaceholder": "Autre (€)",
+        "bulkAction_one": "Corriger {{count}} écart ≤ {{limit}}",
+        "bulkAction_other": "Corriger les {{count}} écarts ≤ {{limit}}",
+        "title_one": "Corriger {{count}} dépense sur Tricount",
+        "title_other": "Corriger {{count}} dépenses sur Tricount",
+        "description": "Le montant payé à la banque remplace celui de Tricount. Tous les participants verront le changement.",
+        "partialWarning": "La banque affiche plus que Tricount : il peut s’agir d’un achat dont vous n’avez volontairement partagé qu’une partie. La correction partagerait tout l’achat.",
+        "becomes": "devient",
+        "copayerShare": "Part du co-payeur",
+        "netImpact": "Impact sur le solde du couple",
+        "progress": "{{done}} sur {{total}} traités",
+        "corrected_one": "{{count}} corrigé",
+        "corrected_other": "{{count}} corrigés",
+        "errors_one": "{{count}} erreur",
+        "errors_other": "{{count}} erreurs",
+        "confirm_one": "Corriger {{count}} dépense",
+        "confirm_other": "Corriger {{count}} dépenses"
       },
       "links": {
         "chosen": "Transactions choisies",

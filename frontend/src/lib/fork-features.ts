@@ -72,6 +72,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Plusieurs transactions pour une même dépense : le montant restant guide vers le complément, et votre part s’applique à toutes.',
         'Un lien que vous défaites n’est plus jamais refait par la synchronisation ; virements, prélèvements et retraits ne sont plus liés d’office.',
         'Écarts de montant entre Tricount et la banque, triés entre ceux à vérifier et les achats partagés en partie.',
+        'Un écart se corrige directement sur Tricount, un par un ou tous ceux sous un seuil, après un aperçu de ce qui change.',
       ],
       en: [
         'Connect with a sharing link, no password needed.',
@@ -82,6 +83,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Several transactions for one expense: what is left to match leads to the missing one, and your part applies to all of them.',
         'The sync never makes again a link you undid; transfers, direct debits and cash withdrawals are no longer linked on their own.',
         'Amount gaps between Tricount and the bank, sorted into those to check and purchases shared in part.',
+        'A gap can be corrected right on Tricount, one at a time or all those under a limit, after a preview of what changes.',
       ],
       de: [
         'Verbindung über einen Freigabelink, ohne Passwort.',
@@ -92,6 +94,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Mehrere Buchungen für eine Ausgabe: der offene Betrag führt zur fehlenden Buchung, und Ihr Anteil gilt für alle.',
         'Eine von Ihnen gelöste Verknüpfung stellt die Synchronisierung nie wieder her; Überweisungen, Lastschriften und Abhebungen werden nicht mehr automatisch verknüpft.',
         'Abweichungen zwischen Tricount und der Bank, getrennt nach zu prüfenden Beträgen und nur teilweise geteilten Einkäufen.',
+        'Eine Abweichung lässt sich direkt auf Tricount korrigieren, einzeln oder alle unter einer Grenze, nach einer Vorschau der Änderungen.',
       ],
       es: [
         'Conexión con un enlace para compartir, sin contraseña.',
@@ -102,6 +105,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Varias transacciones para un mismo gasto: lo que queda por conciliar lleva a la que falta, y su parte se aplica a todas.',
         'La sincronización nunca repite un vínculo que usted deshizo; transferencias, adeudos y retiradas de efectivo ya no se vinculan solos.',
         'Diferencias entre Tricount y el banco, separadas entre las que hay que revisar y las compras compartidas en parte.',
+        'Una diferencia se corrige directamente en Tricount, de una en una o todas las que no superen un límite, tras ver qué cambia.',
       ],
     },
   },

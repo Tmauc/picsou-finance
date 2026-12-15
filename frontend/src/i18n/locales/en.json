@@ -2158,9 +2158,39 @@
         },
         "hints": {
           "all": "A gap goes away once the linked transactions cover the Tricount amount.",
-          "tricountAboveBank": "A transaction is probably missing (meal voucher, second bank debit): add it. Otherwise, correct the amount in Tricount, then sync.",
+          "tricountAboveBank": "A transaction is probably missing (meal voucher, second bank debit): add it. Otherwise, correct the amount on Tricount.",
           "bankAboveTricount": "Only a part of the purchase is shared: nothing to do if that is on purpose, your share already allows for it."
+        },
+        "sortLabel": "Sort the gaps",
+        "sorts": {
+          "largest": "Largest gap",
+          "smallest": "Smallest gap",
+          "newest": "Newest",
+          "oldest": "Oldest"
         }
+      },
+      "corrections": {
+        "action": "Correct on Tricount",
+        "limitLabel": "Widest gap to correct",
+        "limitValue": "€{{value}}",
+        "otherLimit": "Other widest gap, in euros",
+        "otherLimitPlaceholder": "Other (€)",
+        "bulkAction_one": "Correct {{count}} gap ≤ {{limit}}",
+        "bulkAction_other": "Correct the {{count}} gaps ≤ {{limit}}",
+        "title_one": "Correct {{count}} expense on Tricount",
+        "title_other": "Correct {{count}} expenses on Tricount",
+        "description": "The amount the bank shows replaces the one in Tricount. Everyone in the Tricount will see the change.",
+        "partialWarning": "The bank shows more than Tricount: you may have shared only a part of the purchase on purpose. The correction would share all of it.",
+        "becomes": "becomes",
+        "copayerShare": "Co-payer’s part",
+        "netImpact": "Impact on the couple balance",
+        "progress": "{{done}} of {{total}} processed",
+        "corrected_one": "{{count}} corrected",
+        "corrected_other": "{{count}} corrected",
+        "errors_one": "{{count}} error",
+        "errors_other": "{{count}} errors",
+        "confirm_one": "Correct {{count}} expense",
+        "confirm_other": "Correct {{count}} expenses"
       },
       "links": {
         "chosen": "Chosen transactions",

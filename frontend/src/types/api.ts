@@ -3063,6 +3063,24 @@ export interface TricountEntryDetail {
   candidates: TricountReviewCandidate[]
 }
 
+/** What a correction changed, in the currency of the entry. */
+export interface TricountCorrectionResult {
+  entryId: number
+  oldAmount: number
+  newAmount: number
+  oldSelfShare: number
+  newSelfShare: number
+  oldOtherShare: number
+  newOtherShare: number
+}
+
+export interface TricountBulkCorrection {
+  succeeded: TricountCorrectionResult[]
+  failed: { entryId: number; error: string }[]
+  /** Set by the app when a request of the batch failed: what came before it is done. */
+  interruption?: unknown
+}
+
 export interface TricountGapTotals {
   count: number
   amount: number

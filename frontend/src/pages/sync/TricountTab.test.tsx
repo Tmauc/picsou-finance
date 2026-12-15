@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { sortGaps } from '@/features/tricount/gaps'
 import { TricountTab } from './TricountTab'
 import type {
   TricountConnection,
@@ -46,6 +47,7 @@ const mocks = vi.hoisted(() => ({
   unlinkMutateAsync: vi.fn(),
   ignoreMutateAsync: vi.fn(),
   deleteMutateAsync: vi.fn(),
+  correctMutateAsync: vi.fn(),
 }))
 
 vi.mock('react-i18next', () => ({
@@ -122,6 +124,10 @@ vi.mock('@/features/tricount/hooks', () => ({
   }),
   useIgnoreTricountEntry: () => ({
     mutateAsync: mocks.ignoreMutateAsync,
+    isPending: false,
+  }),
+  useCorrectTricountEntries: () => ({
+    mutateAsync: mocks.correctMutateAsync,
     isPending: false,
   }),
   useDeleteTricountConnection: () => ({
@@ -523,6 +529,157 @@ describe('TricountTab', () => {
         transactionIds: [301, 303],
       }),
     )
+  })
+
+  describe('corrections of the gaps', () => {
+    const gapEntry = (
+      id: number,
+      [description, entryDate]: [string, string],
+      [tricount, bank]: [number, number],
+      more: Partial<TricountEntryDetail> = {},
+    ): TricountEntryDetail => ({
+      id,
+      externalUuid: `entry-${id}`,
+      entryDate,
+      entryType: 'NORMAL',
+      description,
+      payerName: 'Alice',
+      totalAmount: tricount,
+      currency: 'EUR',
+      selfShare: tricount / 2,
+      otherShare: tricount / 2,
+      matchStatus: 'MATCHED_MANUAL',
+      matchedTransactions: [
+        {
+          id: id + 100,
+          accountId: 2,
+          accountName: 'Bank',
+          date: entryDate,
+          description: `CB ${id}`,
+          amount: -bank,
+          currency: 'EUR',
+        },
+      ],
+      gap: {
+        bankAmount: bank,
+        amount: Math.round((tricount - bank) * 100) / 100,
+        balanceImpact: Math.round((tricount - bank) * 50) / 100,
+      },
+      candidates: [],
+      ...more,
+    })
+
+    function openGaps(entries: TricountEntryDetail[]) {
+      const counts = {
+        all: 9, needsReview: 0, matched: 9, coPayerImported: 0, settlement: 0, ignored: 0,
+        gaps: entries.length,
+      }
+      const above = { ...NONE, count: entries.filter((e) => e.gap!.amount > 0).length }
+      const below = { ...NONE, count: entries.length - above.count }
+      const gapSummary = {
+        ...NONE, count: entries.length, tricountAboveBank: above, bankAboveTricount: below,
+      }
+      mocks.connections = [
+        {
+          id: 7,
+          publicKey: 'SyntheticKey12345',
+          title: 'Shared Household',
+          currency: 'EUR',
+          selfAlias: 'Alice',
+          autoNeutralizeSettlements: true,
+          matchedCount: 9,
+          coPayerImportedCount: 0,
+          needsReviewCount: 0,
+          settlementCount: 0,
+          ignoredCount: 0,
+        },
+      ]
+      mocks.entriesByStatus = {
+        MATCHED: { counts, gapSummary, entries },
+        GAP: { counts, gapSummary, entries },
+      }
+      render(<TricountTab />)
+      fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.toggle:9' }))
+      const tab = screen.getByRole('tab', { name: /tabGaps/ })
+      fireEvent.mouseDown(tab)
+      fireEvent.click(tab)
+    }
+
+    const entries = () => [
+      gapEntry(1, ['Bakery', '2026-01-12'], [10, 10.4]),
+      gapEntry(2, ['Market', '2026-01-10'], [30, 29.2]),
+      gapEntry(3, ['Furniture', '2026-01-11'], [90, 95]),
+      // An income cannot be corrected, however small its gap.
+      gapEntry(4, ['Refund', '2026-01-13'], [20, 20.1], { entryType: 'INCOME' }),
+    ]
+    const order = () =>
+      screen.getAllByText(/^(Bakery|Market|Furniture|Refund)$/).map((node) => node.textContent)
+    const bulkButton = () => screen.getByRole('button', { name: /corrections\.bulkAction/ })
+
+    it('sorts the gaps, the widest first', () => {
+      expect(sortGaps(entries(), 'smallest').map((e) => e.id)).toEqual([4, 1, 2, 3])
+      expect(sortGaps(entries(), 'newest').map((e) => e.id)).toEqual([4, 1, 3, 2])
+      expect(sortGaps(entries(), 'oldest').map((e) => e.id)).toEqual([2, 3, 1, 4])
+      openGaps(entries())
+      expect(order()).toEqual(['Furniture', 'Market', 'Bakery', 'Refund'])
+      expect(screen.getByRole('combobox', { name: 'sync.tricount.gaps.sortLabel' }))
+        .toHaveAttribute('data-value', 'largest')
+    })
+
+    it('corrects one expense after showing what changes', async () => {
+      mocks.correctMutateAsync.mockResolvedValue({ succeeded: [{ entryId: 3 }], failed: [] })
+      openGaps(entries())
+      const actions = screen.getAllByRole('button', { name: 'sync.tricount.corrections.action' })
+      expect(actions).toHaveLength(3)
+      fireEvent.click(actions[0])
+      const dialog = within(screen.getByRole('dialog'))
+      expect(dialog.getByText('Furniture')).toBeInTheDocument()
+      expect(dialog.getByText(/90\.00/)).toBeInTheDocument()
+      expect(dialog.getByText(/95\.00/)).toBeInTheDocument()
+      expect(dialog.getAllByText(/\+\D2\.50/)).toHaveLength(2)
+      expect(dialog.getByText('sync.tricount.corrections.partialWarning')).toBeInTheDocument()
+      expect(mocks.correctMutateAsync).not.toHaveBeenCalled()
+
+      fireEvent.click(dialog.getByRole('button', { name: 'sync.tricount.corrections.confirm:1' }))
+      await waitFor(() =>
+        expect(mocks.correctMutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({ connectionId: 7, entryIds: [3], maxDiffEur: undefined }),
+        ),
+      )
+      expect(await dialog.findByText(/corrections\.corrected:1/)).toBeInTheDocument()
+    })
+
+    it('corrects the gaps under the limit, among those the filter shows', async () => {
+      mocks.correctMutateAsync.mockResolvedValue({
+        succeeded: [{ entryId: 2 }],
+        failed: [{ entryId: 1, error: 'Sync it first.' }],
+      })
+      openGaps(entries())
+      expect(bulkButton()).toHaveTextContent('bulkAction:1')
+      const limit = screen.getByRole('textbox', { name: 'sync.tricount.corrections.otherLimit' })
+      fireEvent.change(limit, { target: { value: '0,39' } })
+      expect(bulkButton()).toBeDisabled()
+      fireEvent.change(limit, { target: { value: '0,8' } })
+      expect(bulkButton()).toHaveTextContent('bulkAction:2')
+
+      fireEvent.click(screen.getByRole('button', { name: /filters\.tricountAboveBank/ }))
+      expect(bulkButton()).toHaveTextContent('bulkAction:1')
+      fireEvent.click(screen.getByRole('button', { name: /filters\.all/ }))
+
+      fireEvent.click(bulkButton())
+      const dialog = within(screen.getByRole('dialog'))
+      expect(dialog.queryByText('Furniture')).not.toBeInTheDocument()
+      // +0.20 for the co-payer on one, -0.40 on the other.
+      expect(dialog.getByText(/^-\D0\.20$/)).toBeInTheDocument()
+      fireEvent.click(dialog.getByRole('button', { name: 'sync.tricount.corrections.confirm:2' }))
+      await waitFor(() =>
+        expect(mocks.correctMutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({ connectionId: 7, entryIds: [2, 1], maxDiffEur: 0.8 }),
+        ),
+      )
+      expect(await dialog.findByText(/corrections\.errors:1/)).toBeInTheDocument()
+      expect(dialog.getByText(/Sync it first/)).toBeInTheDocument()
+    })
   })
 
   it('opens the settlement breakdown modal from the Settlements tab and displays summary and items', async () => {

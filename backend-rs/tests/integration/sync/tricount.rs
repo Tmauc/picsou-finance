@@ -8,8 +8,10 @@ use picsou::ledger::transactions;
 use picsou::testing::{Client, TestApp};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
-use wiremock::matchers::{header, method, path, query_param};
+use wiremock::matchers::{header, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use crate::writer_free::{Slow, stays_writable_while};
 
 const PUBLIC_KEY: &str = "SyntheticKey12345";
 
@@ -2102,7 +2104,7 @@ struct Linked {
     alice: Client,
     conn_id: i64,
     ids: Vec<i64>,
-    _server: MockServer,
+    server: MockServer,
 }
 
 impl Linked {
@@ -2130,7 +2132,7 @@ impl Linked {
             alice,
             conn_id,
             ids,
-            _server: server,
+            server,
         }
     }
 
@@ -2350,4 +2352,297 @@ async fn the_sync_leaves_transfers_direct_debits_and_withdrawals_to_the_member()
     let link = json!({ "transactionId": t.ids[0] });
     assert_eq!(t.post(&switch, "match", link).await, 204);
     assert_eq!(t.shares().await[0], share("50"));
+}
+
+/// Makes the registry one that can be written to: entry `n` of `entries` has the id `n + 1`.
+/// `fail` is the id of an entry Tricount refuses, with this status.
+async fn writable(
+    t: &Linked,
+    entries: &[(&str, &str, &str, &str, &str)],
+    fail: Option<(i64, u16)>,
+) {
+    let mut registry = half_shared_registry(entries);
+    let root = &mut registry["Response"][0]["Registry"];
+    root["id"] = json!(42);
+    for (i, raw) in root["all_registry_entry"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        let entry = &mut raw["RegistryEntry"];
+        entry["id"] = json!(i + 1);
+        entry["status"] = json!("ACTIVE");
+        entry["type"] = json!("MANUAL");
+        entry["exchange_rate"] = json!("1");
+        entry["category"] = json!("GROCERIES");
+        entry["membership_owned"]["RegistryMembershipNonUser"]["uuid"] = json!("uuid-alice");
+        for (allocation, (kind, uuid)) in entry["allocations"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .zip([
+                ("RegistryMembershipNonUser", "uuid-alice"),
+                ("RegistryMembershipUser", "uuid-partner"),
+            ])
+        {
+            allocation["membership"][kind]["uuid"] = json!(uuid);
+            allocation["type"] = json!("RATIO");
+            allocation["share_ratio"] = json!(1);
+        }
+    }
+    t.server.reset().await;
+    mount_tricount_mocks(&t.server, registry).await;
+    Mock::given(method("POST"))
+        .and(path("/v1/user/9001/registry-synchronization"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Response": [] })))
+        .mount(&t.server)
+        .await;
+    if let Some((id, status)) = fail {
+        Mock::given(method("PUT"))
+            .and(path(format!(
+                "/v1/user/9001/registry/42/registry-entry/{id}"
+            )))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&t.server)
+            .await;
+    }
+    Mock::given(method("PUT"))
+        .and(path_regex(
+            "^/v1/user/9001/registry/42/registry-entry/[0-9]+$",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Response": [] })))
+        .mount(&t.server)
+        .await;
+}
+
+/// The requests Tricount got with this method, as (path, body).
+async fn sent(t: &Linked, verb: &str) -> Vec<(String, Value)> {
+    let all = t.server.received_requests().await.unwrap();
+    all.iter()
+        .filter(|r| r.method.as_str() == verb)
+        .map(|r| {
+            let body = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+            (r.url.path().to_owned(), body)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_expense_takes_the_amount_of_the_bank_in_tricount_and_in_picsou() {
+    let entries = [("meal", "2026-01-10", "Sushi", "38.96", "19.48")];
+    let bank = [
+        ("2026-01-10", "CB 1", "-25.00"),
+        ("2026-01-11", "CB 2", "-14.01"),
+    ];
+    let t = Linked::new(&entries, &bank).await;
+    writable(&t, &entries, None).await;
+    let meal = t.entry("meal").await;
+    let apply = format!(
+        "/api/tricount/{}/entries/{}/apply-bank-amount",
+        t.conn_id, meal["id"]
+    );
+
+    // Nothing linked yet: refused without a call to Tricount.
+    let refused = t.alice.post(&apply).send().await;
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(t.server.received_requests().await.unwrap().is_empty());
+
+    let both = json!({ "transactionIds": t.ids });
+    assert_eq!(t.post(&meal, "match", both).await, 204);
+    // The member typed the share of the second one: it stays theirs.
+    db::query(
+        "UPDATE \"transaction\" SET personal_share_percent = 80, personal_share_manual = true \
+         WHERE id = $1",
+    )
+    .bind(t.ids[1])
+    .execute(&t.app.state.db)
+    .await
+    .unwrap();
+
+    // Another member sees neither the Tricount nor the entry.
+    t.app.create_member("bob", "password-1234").await;
+    let bob = t.app.login("bob", "password-1234").await;
+    assert_eq!(bob.post(&apply).send().await.status, 404);
+    assert!(t.server.received_requests().await.unwrap().is_empty());
+
+    let done = t.alice.post(&apply).send().await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    let done = done.json();
+    let expected = [
+        ("oldAmount", "38.96"),
+        ("newAmount", "39.01"),
+        ("oldSelfShare", "19.48"),
+        ("newSelfShare", "19.51"),
+        ("oldOtherShare", "19.48"),
+        ("newOtherShare", "19.5"),
+    ];
+    assert_eq!(done["entryId"], meal["id"]);
+    for (key, value) in expected {
+        assert_eq!(num(&done[key]), value, "{key}: {done}");
+    }
+
+    let puts = sent(&t, "PUT").await;
+    assert_eq!(puts.len(), 1);
+    assert_eq!(puts[0].0, "/v1/user/9001/registry/42/registry-entry/1");
+    let part = |uuid: &str, value: &str| {
+        json!({
+            "membership_uuid": uuid,
+            "amount": { "currency": "EUR", "value": value },
+            "type": "RATIO",
+            "share_ratio": 1,
+        })
+    };
+    assert_eq!(
+        puts[0].1,
+        json!({
+            "description": "Sushi",
+            "amount": { "currency": "EUR", "value": "-39.01" },
+            "membership_uuid_owner": "uuid-alice",
+            "allocations": [part("uuid-alice", "-19.51"), part("uuid-partner", "-19.50")],
+            "type_transaction": "NORMAL",
+            "status": "ACTIVE",
+            "date": "2026-01-10 00:00:00.000000",
+            "category": "GROCERIES",
+        })
+    );
+
+    // Picsou follows at once, without a sync.
+    assert_eq!(t.list("GAP").await["counts"]["gaps"], 0);
+    assert_eq!(num(&t.entry("meal").await["totalAmount"]), "39.01");
+    // 39.01 less the 19.50 of the partner.
+    assert_eq!(t.shares().await, [share("50.0128"), share("80")]);
+    assert_eq!(t.alice.post(&apply).send().await.status, 400);
+    assert_eq!(sent(&t, "PUT").await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_expense_edited_in_tricount_since_the_last_sync_is_left_alone() {
+    let entries = [("meal", "2026-01-10", "Sushi", "38.96", "19.48")];
+    let t = Linked::new(&entries, &[("2026-01-10", "CB 1", "-25.00")]).await;
+    let meal = t.entry("meal").await;
+    let linked = json!({ "transactionIds": t.ids });
+    assert_eq!(t.post(&meal, "match", linked).await, 204);
+    writable(
+        &t,
+        &[("meal", "2026-01-10", "Sushi", "30.00", "15.00")],
+        None,
+    )
+    .await;
+    let apply = format!(
+        "/api/tricount/{}/entries/{}/apply-bank-amount",
+        t.conn_id, meal["id"]
+    );
+    let refused = t.alice.post(&apply).send().await;
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(sent(&t, "PUT").await.is_empty());
+    assert_eq!(num(&t.entry("meal").await["totalAmount"]), "38.96");
+}
+
+#[tokio::test]
+async fn small_gaps_are_corrected_together_within_one_tricount_session() {
+    let entries = [
+        ("a", "2026-01-10", "Bakery", "10.00", "5.00"),
+        ("b", "2026-01-10", "Cheese", "20.00", "10.00"),
+        ("c", "2026-01-10", "Market", "30.00", "15.00"),
+        ("d", "2026-01-10", "Furniture", "90.00", "45.00"),
+    ];
+    let bank = [
+        ("2026-01-10", "CB 1", "-10.40"),
+        ("2026-01-10", "CB 2", "-19.50"),
+        ("2026-01-10", "CB 3", "-30.50"),
+        ("2026-01-10", "CB 4", "-90.51"),
+    ];
+    let t = Linked::new(&entries, &bank).await;
+    let mut ids = Vec::new();
+    for ((uuid, ..), tx_id) in entries.iter().zip(&t.ids) {
+        let entry = t.entry(uuid).await;
+        let linked = json!({ "transactionIds": [tx_id] });
+        assert_eq!(t.post(&entry, "match", linked).await, 204);
+        ids.push(entry["id"].as_i64().unwrap());
+    }
+    writable(&t, &entries, Some((2, 500))).await;
+    let path = format!("/api/tricount/{}/discrepancies/apply-bulk", t.conn_id);
+    let bulk = |body: Value| t.alice.post(&path).json(&body).send();
+
+    for bad in [
+        json!({ "entryIds": [] }),
+        json!({ "entryIds": vec![1; 101] }),
+        json!({ "entryIds": ids, "maxDiffEur": 0 }),
+    ] {
+        assert_eq!(bulk(bad).await.status, 422);
+    }
+    // Nothing under the limit: Tricount is not called.
+    let none = bulk(json!({ "entryIds": ids, "maxDiffEur": 0.05 }))
+        .await
+        .json();
+    assert_eq!(none["failed"].as_array().unwrap().len(), 4, "{none}");
+    assert!(t.server.received_requests().await.unwrap().is_empty());
+
+    // The second one is refused by Tricount, the fourth is one cent over the limit, the last
+    // does not exist.
+    let asked: Vec<i64> = ids.iter().copied().chain([ids[0], 999_999]).collect();
+    let (slow, waiting) = Slow::answering(ResponseTemplate::new(500));
+    Mock::given(method("PUT"))
+        .and(path_regex("/registry-entry/2$"))
+        .respond_with(slow)
+        .with_priority(1)
+        .mount(&t.server)
+        .await;
+    let request = bulk(json!({ "entryIds": asked, "maxDiffEur": 0.5 }));
+    let done = stays_writable_while(&t.app.state.db, &waiting, request).await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    let done = done.json();
+    let of = |key: &str| -> Vec<i64> {
+        let rows = done[key].as_array().unwrap();
+        rows.iter()
+            .map(|r| r["entryId"].as_i64().unwrap())
+            .collect()
+    };
+    assert_eq!(of("succeeded"), [ids[0], ids[2]], "{done}");
+    assert_eq!(of("failed"), [ids[1], ids[3], 999_999], "{done}");
+    assert!(done["failed"][0]["error"].as_str().unwrap().contains("500"));
+
+    let opened: Vec<String> = sent(&t, "POST").await.into_iter().map(|(p, _)| p).collect();
+    assert_eq!(
+        opened,
+        [
+            "/v1/session-registry-installation",
+            "/v1/user/9001/registry-synchronization"
+        ]
+    );
+    assert_eq!(sent(&t, "PUT").await.len(), 3);
+    for (uuid, total) in [("a", "10.4"), ("b", "20"), ("c", "30.5"), ("d", "90")] {
+        assert_eq!(num(&t.entry(uuid).await["totalAmount"]), total, "{uuid}");
+    }
+}
+
+#[tokio::test]
+async fn a_batch_stops_when_tricount_asks_to_slow_down() {
+    let entries = [
+        ("a", "2026-01-10", "Bakery", "10.00", "5.00"),
+        ("b", "2026-01-10", "Cheese", "20.00", "10.00"),
+    ];
+    let bank = [
+        ("2026-01-10", "CB 1", "-10.40"),
+        ("2026-01-10", "CB 2", "-19.50"),
+    ];
+    let t = Linked::new(&entries, &bank).await;
+    let mut ids = Vec::new();
+    for ((uuid, ..), tx_id) in entries.iter().zip(&t.ids) {
+        let entry = t.entry(uuid).await;
+        let linked = json!({ "transactionIds": [tx_id] });
+        assert_eq!(t.post(&entry, "match", linked).await, 204);
+        ids.push(entry["id"].clone());
+    }
+    writable(&t, &entries, Some((1, 429))).await;
+    let path = format!("/api/tricount/{}/discrepancies/apply-bulk", t.conn_id);
+    let done = t
+        .alice
+        .post(&path)
+        .json(&json!({ "entryIds": ids }))
+        .send()
+        .await;
+    assert_eq!(done.json()["failed"].as_array().unwrap().len(), 2);
+    assert_eq!(sent(&t, "PUT").await.len(), 1);
 }

@@ -40,6 +40,15 @@ import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
+  centsIn,
+  correctionOf,
+  GAP_SORTS,
+  sortGaps,
+  toCents,
+  type GapSort,
+  type TricountCorrection,
+} from '@/features/tricount/gaps'
+import {
   useCreateTricountConnection,
   useDeleteTricountConnection,
   useIgnoreTricountEntry,
@@ -56,6 +65,7 @@ import {
 import { useMoney } from '@/hooks/use-money'
 import { formatApiError } from '@/lib/errors'
 import { formatDate, formatPercent } from '@/lib/utils'
+import { BulkCorrectionBar, CorrectionDialog } from './TricountCorrections'
 import type {
   TricountAmountGap,
   TricountConnection,
@@ -362,14 +372,6 @@ function chosenFromCandidate(cand: TricountReviewCandidate): ChosenTransaction {
   return { ...cand, id: cand.transactionId, label: cand.merchantLabel || cand.description }
 }
 
-const toCents = (value: number) => Math.round(value * 100)
-
-/** What transactions add up to, in cents; undefined when one is in another currency. */
-function centsIn(currency: string, transactions: { amount: number; currency: string }[]) {
-  if (transactions.some((tx) => tx.currency !== currency)) return undefined
-  return transactions.reduce((sum, tx) => sum + toCents(Math.abs(tx.amount)), 0)
-}
-
 /** A gap under five cents is a rounding, as for the server. */
 const GAP_CENTS = 5
 
@@ -673,6 +675,11 @@ function EntriesInspector({
   const [searchQuery, setSearchQuery] = useState('')
   const [editedEntry, setEditedEntry] = useState<TricountEntryDetail | null>(null)
   const [gapFilter, setGapFilter] = useState<GapFilter>('all')
+  const [gapSort, setGapSort] = useState<GapSort>('largest')
+  const [correcting, setCorrecting] = useState<{
+    corrections: TricountCorrection[]
+    maxDiffEur?: number
+  } | null>(null)
   const [breakdownEntry, setBreakdownEntry] = useState<TricountEntryDetail | null>(null)
 
   const { data, isPending, isPlaceholderData, isError, refetch } = useTricountEntries(
@@ -706,9 +713,11 @@ function EntriesInspector({
     ignored: conn.ignoredCount,
     gaps: 0,
   }
-  const entries = (data?.entries ?? []).filter(
-    (entry) => statusFilter !== 'GAP' || inGapFilter(entry, gapFilter),
-  )
+  const listed = data?.entries ?? []
+  const entries =
+    statusFilter === 'GAP'
+      ? sortGaps(listed.filter((entry) => inGapFilter(entry, gapFilter)), gapSort)
+      : listed
 
   async function handleLink(entryId: number, transactionIds: number[]) {
     try {
@@ -810,6 +819,23 @@ function EntriesInspector({
             summary={gapFilter === 'all' ? data.gapSummary : data.gapSummary[gapFilter]}
             filter={gapFilter}
           />
+          <BulkCorrectionBar
+            corrections={entries.flatMap((entry) => correctionOf(entry) ?? [])}
+            disabled={busy}
+            onReview={(corrections, maxDiffEur) => setCorrecting({ corrections, maxDiffEur })}
+          />
+          <NativeSelect
+            value={gapSort}
+            onChange={(e) => setGapSort(e.target.value as GapSort)}
+            aria-label={t('sync.tricount.gaps.sortLabel')}
+            className="w-full sm:w-56"
+          >
+            {GAP_SORTS.map((sort) => (
+              <option key={sort} value={sort}>
+                {t(`sync.tricount.gaps.sorts.${sort}`)}
+              </option>
+            ))}
+          </NativeSelect>
         </>
       )}
       {!isLoading && !isError && entries.length === 0 && (
@@ -845,6 +871,7 @@ function EntriesInspector({
               const linked = entry.matchedTransactions
               const bankCents = centsIn(entry.currency, linked)
               const isIncomplete = entry.gap != null && entry.gap.amount > 0
+              const correction = statusFilter === 'GAP' ? correctionOf(entry) : undefined
               return (
                 <div
                   key={entry.id}
@@ -952,6 +979,18 @@ function EntriesInspector({
                   {statusFilter === 'GAP' && entry.gap && <GapLine entry={entry} gap={entry.gap} />}
 
                   <div className="flex flex-wrap items-center justify-end gap-2">
+                    {correction && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setCorrecting({ corrections: [correction] })}
+                      >
+                        <Check className="size-3.5" aria-hidden="true" />
+                        {t('sync.tricount.corrections.action')}
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
@@ -991,8 +1030,8 @@ function EntriesInspector({
                 key={entry.id}
                 className="space-y-2.5 rounded-xl border border-border/60 bg-muted/20 p-3"
               >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="text-sm font-medium break-words text-foreground">
                         {entry.description}
@@ -1018,13 +1057,13 @@ function EntriesInspector({
                       )}
                     </p>
                     {linkedTx && (
-                      <p className="mt-0.5 text-xs text-muted-foreground">
+                      <p className="mt-0.5 text-xs break-words text-muted-foreground">
                         {linkedTx.accountName} · {linkedTx.merchantLabel || linkedTx.description}{' '}
                         ({formatDate(linkedTx.date)})
                       </p>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center justify-end gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                     <CurrencyDisplay
                       value={displayAmount}
                       currency={entry.currency}
@@ -1143,6 +1182,14 @@ function EntriesInspector({
         </div>
       )}
 
+      {correcting && (
+        <CorrectionDialog
+          connectionId={conn.id}
+          corrections={correcting.corrections}
+          maxDiffEur={correcting.maxDiffEur}
+          onClose={() => setCorrecting(null)}
+        />
+      )}
       {editedEntry && (
         <LinkDialog
           entry={editedEntry}

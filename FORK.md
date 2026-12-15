@@ -76,7 +76,11 @@ Code: `backend-rs/src/connectors/tricount/`, `frontend/src/pages/sync/TricountTa
   amount also updates the share of an expense linked by hand.
 - **Amount gaps**: an expense 0.05 EUR or more away from the sum of its bank transactions is listed in
   its own tab, with the effect on the balance. A filter sets apart what to check (Tricount above the
-  bank) from partial purchases (the bank above Tricount), each with its total.
+  bank) from partial purchases (the bank above Tricount), each with its total. The list sorts by size
+  or by date.
+- **Correct a gap on the real Tricount**: an expense takes the sum of its bank transactions, alone or
+  with every gap up to a chosen limit, after a preview. Each member keeps their proportion, and the
+  rest of the entry is sent back untouched. Never an income, a reimbursement or a foreign currency.
 - A share or a category chosen by hand is never overwritten.
 
 ## 3. Swile connector

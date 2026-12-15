@@ -1,6 +1,10 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
-import type { TricountCreateRequest, TricountEntryStatusFilter } from '@/types/api'
+import type {
+  TricountBulkCorrection,
+  TricountCreateRequest,
+  TricountEntryStatusFilter,
+} from '@/types/api'
 import { tricountApi } from './api'
 
 export const tricountKeys = {
@@ -104,6 +108,50 @@ export function useUnlinkTricountEntry() {
 export function useIgnoreTricountEntry() {
   return useInvalidatingMutation({
     mutationFn: (entryId: number) => tricountApi.ignoreEntry(entryId),
+    invalidates: [tricountKeys.all, ['accounts'], ['budget']],
+    awaitRefresh: true,
+  })
+}
+
+/** How many corrections one request makes: few enough to show progress and stay under a proxy timeout. */
+const CORRECTIONS_PER_REQUEST = 25
+
+interface CorrectionsRequest {
+  connectionId: number
+  entryIds: number[]
+  /** Without a limit, the entries are corrected one by one and a refusal is thrown. */
+  maxDiffEur?: number
+  onProgress: (done: number) => void
+}
+
+async function correctEntries({ connectionId, entryIds, maxDiffEur, onProgress }: CorrectionsRequest) {
+  const result: TricountBulkCorrection = { succeeded: [], failed: [] }
+  if (maxDiffEur == null) {
+    for (const entryId of entryIds) {
+      result.succeeded.push(await tricountApi.applyBankAmount(connectionId, entryId))
+    }
+    return result
+  }
+  for (let start = 0; start < entryIds.length; start += CORRECTIONS_PER_REQUEST) {
+    const ids = entryIds.slice(start, start + CORRECTIONS_PER_REQUEST)
+    try {
+      const part = await tricountApi.applyBankAmounts(connectionId, ids, maxDiffEur)
+      result.succeeded.push(...part.succeeded)
+      result.failed.push(...part.failed)
+    } catch (err) {
+      if (start === 0) throw err
+      return { ...result, interruption: err }
+    }
+    onProgress(start + ids.length)
+  }
+  return result
+}
+
+export function useCorrectTricountEntries() {
+  return useInvalidatingMutation({
+    mutationFn: correctEntries,
+    // A request that failed may have corrected some entries already.
+    when: 'settled',
     invalidates: [tricountKeys.all, ['accounts'], ['budget']],
     awaitRefresh: true,
   })

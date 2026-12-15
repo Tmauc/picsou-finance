@@ -10,7 +10,8 @@ part that is really theirs (`transaction.personal_share_percent`), so budgets co
 
 ## How it works
 
-`backend-rs/src/connectors/tricount/`: `client.rs` reads the public registry, `matching.rs` holds
+`backend-rs/src/connectors/tricount/`: `client.rs` reads the public registry and
+corrects amounts in it, `matching.rs` holds
 the matching rules (pure functions, no database), `mod.rs` the sync and the routes. Entries live in
 `tricount_entry`, the transactions behind each one in `tricount_entry_transaction` (V9178 / SQLite
 V9024), and the pairs the member refused in `tricount_entry_rejection`.
@@ -112,8 +113,36 @@ adds to the couple balance, above zero in the member's favour. It changes sign o
 A partial receipt on a larger bank debit is a gap too, since nothing tells it from a typing mistake:
 the tab has a filter for each direction.
 
+### Correct an amount on Tricount
+
+The Gaps tab can give an expense the sum of its bank transactions, one expense at a time or every gap
+shown up to a limit. Both ask for a confirmation first, since everyone in the Tricount sees the change.
+
+- `POST /api/tricount/{id}/entries/{entryId}/apply-bank-amount` corrects one.
+- `POST /api/tricount/{id}/discrepancies/apply-bulk` (`entryIds`, 100 at most, and `maxDiffEur`) corrects
+  several within one Tricount session, 150 ms apart. It answers `succeeded` and `failed`: one refusal does
+  not stop the others, except a 429, after which nothing more is sent. The app sends 25 at a time.
+
+`RegistryEditor` opens a session, reads the registry, attaches it to the session with
+`registry-synchronization` (what allows the writes), then sends one `PUT` of the whole entry for each
+correction. Everything but the amounts goes back as it came. Each part is scaled on its own amount and
+rounded to the cent, and the last member who takes part gets the cent left over, so the parts add up to the total.
+
+Refused with a 400, and nothing is written:
+
+- an income, a reimbursement, a deleted entry, or an expense without a linked transaction;
+- another currency between the entry and its Tricount, or between the entry and a transaction;
+- an amount that is no longer the one Picsou knows: someone edited it since the last sync;
+- a gap under 0.01, or above `maxDiffEur`.
+
+Once Tricount has taken a correction, the entry and the share of its transactions are updated at once. A
+share the member typed is left alone. If that write fails, or Tricount does not answer in time, the next
+sync brings Picsou in line.
+
 ## Gotchas / Pitfalls
 
+- The `PUT` of an entry replaces it: a field left out is lost, so `entry_body` gives up on an entry it
+  cannot copy in full. bunq refuses the entry's own `type` (`MANUAL`) in the body.
 - The sharing key is part of the registry URL. Log a `reqwest` error with `without_url()` only.
 - Links made by hand before mid-December 2026 marked their share as typed, so the sync does not make it
   follow a correction. A change of the links by hand clears the mark when the share is exactly the one

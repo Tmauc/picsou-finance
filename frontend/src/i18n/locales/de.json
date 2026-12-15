@@ -1647,9 +1647,39 @@
         },
         "hints": {
           "all": "Eine Abweichung verschwindet, sobald die verknüpften Buchungen den Tricount-Betrag decken.",
-          "tricountAboveBank": "Wahrscheinlich fehlt eine Buchung (Essensgutschein, zweite Bankbuchung): fügen Sie sie hinzu. Korrigieren Sie sonst den Betrag in Tricount und synchronisieren Sie.",
+          "tricountAboveBank": "Wahrscheinlich fehlt eine Buchung (Essensgutschein, zweite Bankbuchung): fügen Sie sie hinzu. Korrigieren Sie sonst den Betrag auf Tricount.",
           "bankAboveTricount": "Nur ein Teil des Einkaufs wird geteilt: Ist das beabsichtigt, müssen Sie nichts tun, Ihr Anteil berücksichtigt es bereits."
+        },
+        "sortLabel": "Abweichungen sortieren",
+        "sorts": {
+          "largest": "Größte Abweichung",
+          "smallest": "Kleinste Abweichung",
+          "newest": "Neueste",
+          "oldest": "Älteste"
         }
+      },
+      "corrections": {
+        "action": "Auf Tricount korrigieren",
+        "limitLabel": "Größte zu korrigierende Abweichung",
+        "limitValue": "{{value}} €",
+        "otherLimit": "Andere maximale Abweichung, in Euro",
+        "otherLimitPlaceholder": "Andere (€)",
+        "bulkAction_one": "{{count}} Abweichung ≤ {{limit}} korrigieren",
+        "bulkAction_other": "{{count}} Abweichungen ≤ {{limit}} korrigieren",
+        "title_one": "{{count}} Ausgabe auf Tricount korrigieren",
+        "title_other": "{{count}} Ausgaben auf Tricount korrigieren",
+        "description": "Der Betrag der Bank ersetzt den Betrag in Tricount. Alle Beteiligten sehen die Änderung.",
+        "partialWarning": "Die Bank zeigt mehr als Tricount: Vielleicht haben Sie absichtlich nur einen Teil des Einkaufs geteilt. Die Korrektur würde den ganzen Einkauf teilen.",
+        "becomes": "wird zu",
+        "copayerShare": "Anteil der anderen Person",
+        "netImpact": "Auswirkung auf den Paarsaldo",
+        "progress": "{{done}} von {{total}} bearbeitet",
+        "corrected_one": "{{count}} korrigiert",
+        "corrected_other": "{{count}} korrigiert",
+        "errors_one": "{{count}} Fehler",
+        "errors_other": "{{count}} Fehler",
+        "confirm_one": "{{count}} Ausgabe korrigieren",
+        "confirm_other": "{{count}} Ausgaben korrigieren"
       },
       "links": {
         "chosen": "Ausgewählte Buchungen",

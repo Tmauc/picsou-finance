@@ -1,6 +1,8 @@
 import { api } from '@/lib/api-client'
 import type {
+  TricountBulkCorrection,
   TricountConnection,
+  TricountCorrectionResult,
   TricountCreateRequest,
   TricountEntriesResponse,
   TricountEntryStatusFilter,
@@ -46,6 +48,19 @@ export const tricountApi = {
     api.post(`/tricount/entries/${entryId}/unlink`),
   ignoreEntry: (entryId: number) =>
     api.post(`/tricount/entries/${entryId}/ignore`),
+  applyBankAmount: (connectionId: number, entryId: number) =>
+    api
+      .post<TricountCorrectionResult>(
+        `/tricount/${connectionId}/entries/${entryId}/apply-bank-amount`,
+      )
+      .then((r) => r.data),
+  applyBankAmounts: (connectionId: number, entryIds: number[], maxDiffEur: number) =>
+    api
+      .post<TricountBulkCorrection>(`/tricount/${connectionId}/discrepancies/apply-bulk`, {
+        entryIds,
+        maxDiffEur,
+      })
+      .then((r) => r.data),
   deleteConnection: (id: number, deleteBudgetAccount = false) =>
     api.delete(`/tricount/connections/${id}`, {
       params: { deleteBudgetAccount },

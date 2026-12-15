@@ -25,7 +25,9 @@ use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
 use crate::ledger::{access, accounts, categorize, transactions};
 use crate::routes::Routes;
 
-use self::client::{ParsedRegistry, extract_public_key, fetch_registry};
+use self::client::{
+    ParsedEntry, ParsedRegistry, RegistryEditor, extract_public_key, fetch_registry,
+};
 use self::matching::{
     BankCandidate, MatchOutcome, SettlementCandidate, SettlementDirection, SplitLeg,
     compute_personal_share_percent, is_purchase, match_entry, match_settlement,
@@ -50,6 +52,14 @@ pub fn register(routes: &mut Routes) {
         .get(
             "/api/tricount/{id}/entries/{entryId}/breakdown",
             settlement_breakdown,
+        )
+        .post(
+            "/api/tricount/{id}/entries/{entryId}/apply-bank-amount",
+            apply_bank_amount,
+        )
+        .post(
+            "/api/tricount/{id}/discrepancies/apply-bulk",
+            apply_bank_amounts,
         )
         .get(
             "/api/tricount/entries/{entryId}/candidates",
@@ -223,6 +233,70 @@ impl Validate for LinkRequest {
     fn validate(&self, errors: &mut Errors) {
         errors.not_null("transactionIds", self.ids().first());
     }
+}
+
+/// One request keeps a session open for all its entries: the app sends longer lists in parts.
+const MAX_CORRECTIONS: usize = 100;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BulkCorrectionRequest {
+    entry_ids: Option<Vec<i64>>,
+    /// The widest gap the member agreed to correct, in euros.
+    #[serde(default, with = "rust_decimal::serde::arbitrary_precision_option")]
+    max_diff_eur: Option<Decimal>,
+}
+
+impl Validate for BulkCorrectionRequest {
+    fn validate(&self, errors: &mut Errors) {
+        errors.not_empty("entryIds", self.entry_ids.as_deref());
+        if self
+            .entry_ids
+            .as_ref()
+            .is_some_and(|ids| ids.len() > MAX_CORRECTIONS)
+        {
+            errors.add(
+                "entryIds",
+                format!("at most {MAX_CORRECTIONS} entries at a time"),
+            );
+        }
+        if self.max_diff_eur.is_some_and(|max| max <= Decimal::ZERO) {
+            errors.add("maxDiffEur", "must be greater than 0");
+        }
+    }
+}
+
+/// What a correction changed, in the currency of the entry.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CorrectionDto {
+    entry_id: i64,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    old_amount: Decimal,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    new_amount: Decimal,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    old_self_share: Decimal,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    new_self_share: Decimal,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    old_other_share: Decimal,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    new_other_share: Decimal,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FailedCorrectionDto {
+    entry_id: i64,
+    error: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BulkCorrectionResponse {
+    succeeded: Vec<CorrectionDto>,
+    failed: Vec<FailedCorrectionDto>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -1860,6 +1934,19 @@ async fn set_personal_share(db: impl DbExec<'_>, tx_id: i64, percent: Decimal) -
     Ok(())
 }
 
+/// The same for a link made or corrected by hand: the share is the link's, not a typed one.
+async fn set_link_share(db: impl DbExec<'_>, tx_id: i64, percent: Decimal) -> sqlx::Result<()> {
+    db::query(
+        "UPDATE \"transaction\" SET personal_share_percent = $2, personal_share_manual = false \
+         WHERE id = $1",
+    )
+    .bind(tx_id)
+    .bind(percent)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 async fn upsert_entry<'e>(
     tx: &mut crate::db::DbTx<'e>,
     connection_id: i64,
@@ -2768,14 +2855,7 @@ async fn relink(
         if leg.is_typed(old_share.filter(|_| old.contains(&leg.id))) {
             continue;
         }
-        db::query(
-            "UPDATE \"transaction\" SET personal_share_percent = $2, personal_share_manual = false \
-             WHERE id = $1",
-        )
-        .bind(leg.id)
-        .bind(share)
-        .execute(&mut tx)
-        .await?;
+        set_link_share(&mut tx, leg.id, share).await?;
     }
 
     let (status, score) = if is_ignored {
@@ -2866,6 +2946,241 @@ async fn ignore_entry(
     Path(entry_id): Path<i64>,
 ) -> AppResult<StatusCode> {
     relink(&state, auth.member_id, entry_id, LinkChange::Ignore).await
+}
+
+/// An expense to correct in Tricount, checked against what the bank shows for it.
+struct Correction {
+    entry: EntryRow,
+    legs: Vec<Leg>,
+    bank_total: Decimal,
+}
+
+/// Checks each entry the member wants corrected, in their order. Nothing is sent yet.
+async fn plan_corrections(
+    state: &AppState,
+    connection: &ConnectionRow,
+    entry_ids: &[i64],
+    max_diff_eur: Option<Decimal>,
+) -> AppResult<Vec<(i64, AppResult<Correction>)>> {
+    let mut conn = state.db.pool_handle();
+    let rows: Vec<EntryRow> = db::query_as(
+        "SELECT id, external_uuid, entry_date, entry_type, description, \
+         payer_name, total_amount, currency, self_share, other_share, match_status, match_score \
+         FROM tricount_entry WHERE connection_id = $1 AND id = ANY($2)",
+    )
+    .bind(connection.id)
+    .bind(entry_ids)
+    .fetch_all(&mut conn)
+    .await?;
+    let mut rows: HashMap<i64, EntryRow> = rows.into_iter().map(|r| (r.id, r)).collect();
+    let mut links = links_of_member(&mut conn, connection.member_id).await?;
+
+    let mut seen = HashSet::new();
+    let mut planned = Vec::new();
+    for id in entry_ids.iter().copied().filter(|id| seen.insert(*id)) {
+        let correction = match rows.remove(&id) {
+            None => Err(AppError::NotFound("Tricount entry not found".to_owned())),
+            Some(entry) => {
+                let tx_ids = links.remove(&id).unwrap_or_default();
+                let legs = load_legs(&mut conn, &tx_ids).await?;
+                plan_correction(state, entry, legs, max_diff_eur).await
+            }
+        };
+        planned.push((id, correction));
+    }
+    Ok(planned)
+}
+
+async fn plan_correction(
+    state: &AppState,
+    entry: EntryRow,
+    legs: Vec<Leg>,
+    max_diff_eur: Option<Decimal>,
+) -> AppResult<Correction> {
+    let refuse = |reason: &str| Err(AppError::BadRequest(reason.to_owned()));
+    if entry.entry_type != "NORMAL" {
+        return refuse("Only an expense can be corrected, not an income or a reimbursement");
+    }
+    if Role::of_status(&entry.match_status) != Role::SelfPaid || legs.is_empty() {
+        return refuse("This expense is not linked to a bank transaction");
+    }
+    let euro_if_blank = |currency: &str| match currency.trim() {
+        "" => "EUR".to_owned(),
+        code => code.to_uppercase(),
+    };
+    let currency = euro_if_blank(&entry.currency);
+    if legs
+        .iter()
+        .any(|leg| euro_if_blank(&leg.native_currency) != currency)
+    {
+        return refuse("The bank transaction is in another currency than the expense");
+    }
+    let paid: Decimal = legs.iter().map(|leg| leg.amount.abs()).sum();
+    let bank_total = set_scale(paid, 2, HALF_UP);
+    let diff = (entry.total_amount - bank_total).abs();
+    if bank_total <= Decimal::ZERO || diff < Decimal::new(1, 2) {
+        return refuse("This expense already has the amount of the bank");
+    }
+    if let Some(max) = max_diff_eur {
+        let prices = &*state.ledger.prices;
+        if to_eur(prices, state.clock.today(), diff, &currency).await > max {
+            return refuse("The gap is wider than the limit");
+        }
+    }
+    Ok(Correction {
+        entry,
+        legs,
+        bank_total,
+    })
+}
+
+/// Writes the planned corrections to Tricount, within one session, then each one to Picsou as soon
+/// as Tricount took it. Without a valid one, Tricount is not called.
+async fn run_corrections(
+    state: &AppState,
+    connection: &ConnectionRow,
+    planned: Vec<(i64, AppResult<Correction>)>,
+) -> AppResult<Vec<(i64, AppResult<CorrectionDto>)>> {
+    let mut editor = None;
+    let mut done = Vec::with_capacity(planned.len());
+    // Once bunq asks to slow down, the rest of the batch would only make it worse.
+    let mut slow_down: Option<String> = None;
+    for (id, correction) in planned {
+        let result = match (correction, &slow_down) {
+            (Err(refused), _) => Err(refused),
+            (Ok(_), Some(reason)) => Err(AppError::status(
+                StatusCode::TOO_MANY_REQUESTS,
+                reason.clone(),
+            )),
+            (Ok(correction), None) => {
+                let editor = match &mut editor {
+                    Some(open) => open,
+                    none => none.insert(
+                        RegistryEditor::open(tricount_base_url(state), &connection.public_key)
+                            .await?,
+                    ),
+                };
+                let written = editor
+                    .set_total(
+                        &correction.entry.external_uuid,
+                        correction.entry.total_amount,
+                        correction.bank_total,
+                    )
+                    .await;
+                match written {
+                    Ok(entry) => store_correction(state, connection, correction, &entry).await,
+                    Err(e) => {
+                        if let AppError::Status {
+                            status: StatusCode::TOO_MANY_REQUESTS,
+                            detail,
+                        } = &e
+                        {
+                            slow_down = Some(detail.clone());
+                        }
+                        Err(e)
+                    }
+                }
+            }
+        };
+        done.push((id, result));
+    }
+    Ok(done)
+}
+
+/// Gives the entry its new amounts, and its transactions the share that follows from them.
+async fn store_correction(
+    state: &AppState,
+    connection: &ConnectionRow,
+    correction: Correction,
+    written: &ParsedEntry,
+) -> AppResult<CorrectionDto> {
+    let Correction { entry, legs, .. } = correction;
+    let (self_share, other_share) = written.shares_for(&connection.self_alias);
+    let today = state.clock.today();
+    let prices = &*state.ledger.prices;
+
+    // Converted before the write transaction (SQLite one-writer rule).
+    let old_share = if entry.match_status == "MATCHED_MANUAL" {
+        let other_eur = to_eur(prices, today, entry.other_share, &entry.currency).await;
+        Some(share_of_legs(prices, today, &legs, other_eur).await)
+    } else {
+        None
+    };
+    let other_eur = to_eur(prices, today, other_share, &entry.currency).await;
+    let share = share_of_legs(prices, today, &legs, other_eur).await;
+
+    let mut tx = state.db.begin().await?;
+    db::query(
+        "UPDATE tricount_entry SET total_amount = $2, self_share = $3, other_share = $4, \
+         updated_at = $5 WHERE id = $1",
+    )
+    .bind(entry.id)
+    .bind(written.total_amount)
+    .bind(self_share)
+    .bind(other_share)
+    .bind(state.clock.now())
+    .execute(&mut tx)
+    .await?;
+    for leg in legs.iter().filter(|leg| !leg.is_typed(old_share)) {
+        set_link_share(&mut tx, leg.id, share).await?;
+    }
+    tx.commit().await?;
+
+    Ok(CorrectionDto {
+        entry_id: entry.id,
+        old_amount: entry.total_amount.normalize(),
+        new_amount: written.total_amount.normalize(),
+        old_self_share: entry.self_share.normalize(),
+        new_self_share: self_share.normalize(),
+        old_other_share: entry.other_share.normalize(),
+        new_other_share: other_share.normalize(),
+    })
+}
+
+/// Gives an expense the amount its bank transactions add up to, in Tricount and in Picsou.
+async fn apply_bank_amount(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path((id, entry_id)): Path<(i64, i64)>,
+) -> AppResult<axum::Json<CorrectionDto>> {
+    let connection = load_connection(&state.db, id, auth.member_id).await?;
+    let planned = plan_corrections(&state, &connection, &[entry_id], None).await?;
+    let done = run_corrections(&state, &connection, planned).await?;
+    let (_, result) = done
+        .into_iter()
+        .next()
+        .ok_or_else(|| AppError::internal("no result for the corrected entry"))?;
+    result.map(axum::Json)
+}
+
+/// The same for several expenses. One that cannot be corrected does not stop the others.
+async fn apply_bank_amounts(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<i64>,
+    Json(req): Json<BulkCorrectionRequest>,
+) -> AppResult<axum::Json<BulkCorrectionResponse>> {
+    let connection = load_connection(&state.db, id, auth.member_id).await?;
+    let entry_ids = req.entry_ids.unwrap_or_default();
+    let planned = plan_corrections(&state, &connection, &entry_ids, req.max_diff_eur).await?;
+
+    let mut response = BulkCorrectionResponse {
+        succeeded: Vec::new(),
+        failed: Vec::new(),
+    };
+    for (entry_id, result) in run_corrections(&state, &connection, planned).await? {
+        match result {
+            Ok(correction) => response.succeeded.push(correction),
+            Err(e) => {
+                tracing::warn!("Tricount entry {entry_id} was not corrected: {e}");
+                response.failed.push(FailedCorrectionDto {
+                    entry_id,
+                    error: e.problem().detail.unwrap_or_default(),
+                });
+            }
+        }
+    }
+    Ok(axum::Json(response))
 }
 
 async fn delete_connection(
