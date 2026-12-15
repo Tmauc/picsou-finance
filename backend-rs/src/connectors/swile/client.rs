@@ -15,6 +15,8 @@ use sha2::{Digest, Sha256};
 
 const PAGE_SIZE: usize = 50;
 const MAX_PAGES: usize = 100;
+/// Public OAuth identifier of Swile's own web login, served in its JavaScript. Not a secret.
+const WEB_CLIENT_ID: &str = "533bf5c8dbd05ef18fd01e2bbbab3d7f69e3511dd08402862b5de63b9a238923";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwileOperation {
@@ -71,26 +73,17 @@ impl std::fmt::Display for SwileClientError {
 /// What Swile answered to a password login. Holds tokens, hence no `Debug`.
 pub enum LoginOutcome {
     Session(SwileStoredSession),
-    /// Swile e-mailed a code. Holds the challenge fields to send back with it, if it named any.
-    OtpRequired(serde_json::Map<String, Value>),
+    /// Swile sent a code, to give to [`SwileClient::verify_otp`].
+    OtpRequired,
 }
 
-/// Response fields that identify a pending verification, echoed as received with the code.
-const CHALLENGE_FIELDS: [&str; 5] = [
-    "mfa_token",
-    "challenge_token",
-    "challenge_id",
-    "session_id",
-    "state",
-];
-
 /// One HTTP identity: both steps of a login must go through the same instance, so that Swile sees
-/// the same device and gets its cookies back.
+/// the same attempt and gets its cookies back.
 pub struct SwileClient {
     http: reqwest::Client,
     api_base: String,
     auth_base: String,
-    device_id: String,
+    attempt_id: String,
 }
 
 impl SwileClient {
@@ -105,7 +98,7 @@ impl SwileClient {
             http,
             api_base: api_base.into().trim_end_matches('/').to_owned(),
             auth_base: auth_base.into().trim_end_matches('/').to_owned(),
-            device_id: uuid::Uuid::new_v4().to_string(),
+            attempt_id: uuid::Uuid::new_v4().to_string(),
         }
     }
 
@@ -166,31 +159,21 @@ impl SwileClient {
         email: &str,
         password: &str,
     ) -> Result<LoginOutcome, SwileClientError> {
-        self.request_token(password_grant(email, password), None)
-            .await
+        self.request_token(password_grant(email, password)).await
     }
 
-    /// Second step of [`Self::login`]. Every wrong attempt makes Swile e-mail another code, so the
-    /// code goes out once, under each name Swile may read, never as a series of guesses.
+    /// Second step of [`Self::login`]: the same request with the code added, as Swile's web login
+    /// does. The `verified-credentials` header of the first answer is not sent back: the web login
+    /// ignores it there too.
     pub async fn verify_otp(
         &self,
         email: &str,
         password: &str,
-        challenge: &serde_json::Map<String, Value>,
         otp_code: &str,
     ) -> Result<LoginOutcome, SwileClientError> {
-        // A challenge token stands for the login already made: no need to log in again.
-        let mut body =
-            if challenge.contains_key("mfa_token") || challenge.contains_key("challenge_token") {
-                serde_json::Map::from_iter([("grant_type".to_owned(), Value::from("mfa_otp"))])
-            } else {
-                password_grant(email, password)
-            };
-        body.extend(challenge.clone());
-        for field in ["otp", "otp_code", "code"] {
-            body.insert(field.to_owned(), Value::from(otp_code));
-        }
-        self.request_token(body, Some(otp_code)).await
+        let mut body = password_grant(email, password);
+        body.insert("authentication_code".to_owned(), Value::from(otp_code));
+        self.request_token(body).await
     }
 
     /// Trades a refresh token for a new session; keeps the old one when Swile does not rotate it.
@@ -202,14 +185,14 @@ impl SwileClient {
             ("grant_type".to_owned(), Value::from("refresh_token")),
             ("refresh_token".to_owned(), Value::from(refresh_token)),
         ]);
-        match self.request_token(body, None).await? {
+        match self.request_token(body).await? {
             LoginOutcome::Session(mut session) => {
                 session
                     .refresh_token
                     .get_or_insert_with(|| refresh_token.to_owned());
                 Ok(session)
             }
-            LoginOutcome::OtpRequired(_) => Err(SwileClientError::Unauthorized(
+            LoginOutcome::OtpRequired => Err(SwileClientError::Unauthorized(
                 "Swile session expired. Please reconnect.".to_owned(),
             )),
         }
@@ -218,17 +201,15 @@ impl SwileClient {
     async fn request_token(
         &self,
         mut body: serde_json::Map<String, Value>,
-        otp_code: Option<&str>,
     ) -> Result<LoginOutcome, SwileClientError> {
-        body.insert("device_id".to_owned(), Value::from(self.device_id.as_str()));
-        let mut request = self
+        let with_code = body.contains_key("authentication_code");
+        body.insert("client_id".to_owned(), Value::from(WEB_CLIENT_ID));
+        let request = self
             .http
             .post(format!("{}/oauth/token", self.auth_base))
             .header("Accept", "application/json")
-            .header("X-Device-Id", &self.device_id);
-        if let Some(code) = otp_code {
-            request = request.header("X-Swile-OTP", code).header("X-OTP", code);
-        }
+            .header("X-Swile-Platform", "web")
+            .header("X-Swile-Signin-Attempt-Id", &self.attempt_id);
         let resp = request.json(&body).send().await.map_err(|e| {
             SwileClientError::Upstream(format!("Swile auth request failed: {}", e.without_url()))
         })?;
@@ -243,10 +224,12 @@ impl SwileClient {
         let text = resp.text().await.unwrap_or_default();
         let parsed: Option<Value> = serde_json::from_str(&text).ok();
 
-        // Names only: the values hold tokens and personal data.
+        // Names and short codes only: the other values hold tokens and personal data.
         tracing::info!(
             status = status.as_u16(),
-            with_code = otp_code.is_some(),
+            with_code,
+            error = parsed.as_ref().and_then(|body| short_code(body, "error")),
+            channel = parsed.as_ref().and_then(|body| short_code(body, "channel")),
             headers = ?header_names,
             json_keys = ?parsed.as_ref().map(json_keys),
             "Swile auth response"
@@ -420,6 +403,14 @@ fn json_keys(value: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A value safe to log: a lower-case code such as `invalid_grant`. Anything else, which could quote
+/// an address, a password or a one-time code, is left out.
+fn short_code<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key)?.as_str().filter(|code| {
+        code.len() <= 64 && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+    })
+}
+
 fn non_blank(value: &Value, key: &str) -> Option<String> {
     value
         .get(key)
@@ -431,6 +422,12 @@ fn non_blank(value: &Value, key: &str) -> Option<String> {
 
 fn classify_token_response(status: u16, body: &Value) -> Result<LoginOutcome, SwileClientError> {
     let success = (200..300).contains(&status);
+    if status == 429 {
+        return Err(SwileClientError::AuthChallenge(
+            "Swile received too many login attempts. Wait a few minutes before you try again."
+                .to_owned(),
+        ));
+    }
     if success
         && let Some(access_token) =
             non_blank(body, "access_token").or_else(|| non_blank(body, "token"))
@@ -456,26 +453,13 @@ fn classify_token_response(status: u16, body: &Value) -> Result<LoginOutcome, Sw
         ));
     }
 
-    let mut challenge = serde_json::Map::new();
-    for key in CHALLENGE_FIELDS {
-        if let Some(value) = body.get(key).filter(|v| v.is_string() || v.is_number()) {
-            challenge.insert(key.to_owned(), value.clone());
-        }
-    }
-    // `server_error` is what Swile answers, with a 500, right after it e-mailed the code.
-    if mentions(&[
-        "otp",
-        "mfa",
-        "2fa",
-        "two_factor",
-        "challenge",
-        "verification",
-        "server_error",
-    ]) || body.get("mfa_required").and_then(Value::as_bool) == Some(true)
-        || challenge.contains_key("mfa_token")
-        || challenge.contains_key("challenge_token")
+    // The web login reads `missing_authentication_code`; only that answer names the channels a code
+    // can go through. `server_error`, with a 500, is what Swile has also answered once it e-mailed
+    // the code.
+    if mentions(&["missing_authentication_code", "server_error"])
+        || (body.get("channel").is_some() && body.get("channels").is_some())
     {
-        return Ok(LoginOutcome::OtpRequired(challenge));
+        return Ok(LoginOutcome::OtpRequired);
     }
     if status == 403 || success {
         return Err(SwileClientError::AuthChallenge(
@@ -1373,20 +1357,28 @@ mod tests {
                 500,
                 r#"{"error":"server_error","error_description":"unexpected condition"}"#,
             ),
-            (401, r#"{"error":"mfa_required","mfa_token":"t"}"#),
-            (403, r#"{"error_code":"challenge_required"}"#),
-            (422, r#"{"code":"verification_required"}"#),
-            (200, r#"{"mfa_required":true}"#),
+            (
+                400,
+                r#"{"error":"missing_authentication_code","error_description":"d","channel":"email","recipient":"a***@example.com","channels":["email","sms"]}"#,
+            ),
+            (
+                400,
+                r#"{"error":"renamed","channel":"email","recipient":"a***@example.com","channels":["email"]}"#,
+            ),
         ];
         for (status, body) in code_requests {
             assert!(
-                matches!(classify(status, body), Ok(LoginOutcome::OtpRequired(_))),
+                matches!(classify(status, body), Ok(LoginOutcome::OtpRequired)),
                 "{body}"
             );
         }
         assert!(matches!(
             classify(400, r#"{"error":"invalid_grant"}"#),
             Err(SwileClientError::Unauthorized(_))
+        ));
+        assert!(matches!(
+            classify(429, r#"{"error":"invalid_grant"}"#),
+            Err(SwileClientError::AuthChallenge(_))
         ));
         assert!(matches!(
             classify(401, "{}"),
@@ -1407,6 +1399,19 @@ mod tests {
         let keys = json_keys(&body);
         assert_eq!(keys.len(), 3);
         assert!(keys.iter().all(|key| !key.contains("secret")));
+
+        let body = serde_json::json!({
+            "error": "missing_authentication_code", "channel": "email",
+            "recipient": "a***@example.com", "code": "123456", "phrase": "Bad Secret"
+        });
+        assert_eq!(
+            short_code(&body, "error"),
+            Some("missing_authentication_code")
+        );
+        assert_eq!(short_code(&body, "channel"), Some("email"));
+        for key in ["recipient", "code", "phrase", "absent"] {
+            assert_eq!(short_code(&body, key), None, "{key}");
+        }
     }
 
     fn d(s: &str) -> Decimal {

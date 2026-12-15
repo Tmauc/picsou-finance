@@ -21,16 +21,21 @@ Swile e-mails a code when it does not know the device, so the login has two step
    `{ status: "connected", sync }`, or `{ status: "otp_required", challengeId, message }`.
 2. `POST /api/swile/connect/verify` `{ challengeId, otpCode }` connects and syncs.
 
-Swile answers the first request with a bare `500 server_error` once the e-mail is sent, so that
-error counts as a request for a code (`classify_token_response`). Sending the login again without
-what the first answer set only triggers another e-mail: the challenge therefore keeps the HTTP
-client (cookies, device ID, user agent) and the challenge fields Swile returned.
+Both steps are the same request, read in the public JavaScript of `directory.swile.co/signin`:
+`POST /oauth/token` in JSON with `client_id` (a public identifier), `grant_type: "password"`,
+`username` and `password`, plus the header `X-Swile-Platform: web`. The second adds the code as
+`authentication_code`.
+
+Swile asks for the code with `400 missing_authentication_code`, `channel`, `recipient` and
+`channels`. It has also answered a bare `500 server_error` once the e-mail was sent, so both count
+as a request for a code (`classify_token_response`). A wrong code is an `invalid_grant`. The
+challenge keeps the HTTP client, and so its cookies. The first answer also carries a
+`verified-credentials` header: the web login does not send it back with the code, nor does Picsou.
 
 - The challenge holds the password. It lives in memory only, for ten minutes, one per member, and is
   dropped once the login succeeds. It is never stored or logged.
-- A wrong code leaves the challenge open and keeps what the first answer set, so the member can enter
-  the latest code received. "Send a new code" repeats step 1 with the credentials still in the form
-  and replaces the challenge.
+- A wrong code leaves the challenge open, so the member can enter the latest code received. "Send a
+  new code" repeats step 1 with the credentials still in the form and replaces the challenge.
 - No answer or log line quotes Swile's own error body, a credential or a balance.
 - The stored session includes the refresh token when Swile gives one. A sync that meets a 401
   renews the session once and stores the new pair at once.
@@ -44,11 +49,10 @@ import skips a line whose date it cannot read.
 
 ### Limits
 
-- The name Swile reads the code under is not documented. The code goes out once, under every likely
-  name (`otp`, `otp_code`, `code`, and the `X-Swile-OTP` and `X-OTP` headers), because each wrong
-  attempt sends another e-mail. The tests run against a mock: if a live login still fails, the log
-  line `Swile auth response` gives the status, header names and JSON keys of the answer, with no
-  value.
+- The tests run against a mock. If a live login fails, the log line `Swile auth response` gives the
+  status, header names and JSON keys of the answer, with `error` and `channel` when they are plain
+  lower-case codes. It never holds another value.
+- The form speaks of an e-mail even if Swile reports another channel, such as an SMS.
 - Passkeys and anti-bot checks are not answered: the member pastes a session token or imports a file.
 
 ## Tests

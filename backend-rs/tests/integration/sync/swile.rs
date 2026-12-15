@@ -9,7 +9,7 @@ use picsou::testing::TestApp;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::matchers::{
-    body_partial_json, header, method, path, query_param, query_param_is_missing,
+    body_json, body_partial_json, header, method, path, query_param, query_param_is_missing,
 };
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -533,32 +533,36 @@ async fn mount_operations(mock: &MockServer, token: &str) {
 #[tokio::test]
 async fn swile_email_login_takes_the_code_in_a_second_step_and_renews_its_session() {
     let mock = MockServer::start().await;
-    // Step 1: Swile e-mails the code, then answers with its generic server error and a cookie.
+    // Step 1, as Swile answers it: a 400 that names where the code went, and a cookie.
     Mock::given(method("POST"))
         .and(path("/oauth/token"))
         .and(body_partial_json(json!({ "grant_type": "password" })))
         .respond_with(
-            ResponseTemplate::new(500)
+            ResponseTemplate::new(400)
                 .insert_header("Set-Cookie", "swile_login=synthetic-cookie; Path=/")
+                .insert_header("verified-credentials", "synthetic-verified")
                 .set_body_json(json!({
-                    "error": "server_error",
-                    "error_description": "The authorization server encountered an unexpected condition",
-                    "state": "synthetic-state"
+                    "error": "missing_authentication_code",
+                    "error_description": "Authentication code is missing",
+                    "channel": "email",
+                    "recipient": "a***@example.com",
+                    "channels": ["email", "sms"]
                 })),
         )
         .with_priority(5)
         .mount(&mock)
         .await;
-    // Step 2: the same cookie and challenge come back with the code.
+    // Step 2: the same login, its cookie and the code under the name Swile's web login uses.
     Mock::given(method("POST"))
         .and(path("/oauth/token"))
         .and(header("Cookie", "swile_login=synthetic-cookie"))
-        .and(header("X-Swile-OTP", "123456"))
-        .and(body_partial_json(json!({
+        .and(header("X-Swile-Platform", "web"))
+        .and(body_json(json!({
+            "client_id": "533bf5c8dbd05ef18fd01e2bbbab3d7f69e3511dd08402862b5de63b9a238923",
+            "grant_type": "password",
             "username": "alice@example.com",
             "password": "secret-password",
-            "otp_code": "123456",
-            "state": "synthetic-state"
+            "authentication_code": "123456"
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "access_token": "first-access", "refresh_token": "first-refresh"
@@ -719,7 +723,7 @@ async fn a_refused_swile_code_keeps_the_challenge_and_no_answer_quotes_a_secret(
         .and(path("/oauth/token"))
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({
             "error": "invalid_grant",
-            "error_description": "bad secret-password with 000000 and synthetic-mfa"
+            "error_description": "bad secret-password with 000000"
         })))
         .with_priority(9)
         .mount(&mock)
@@ -729,24 +733,37 @@ async fn a_refused_swile_code_keeps_the_challenge_and_no_answer_quotes_a_secret(
         .and(body_partial_json(json!({
             "grant_type": "password", "password": "secret-password"
         })))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
-            "error": "mfa_required", "mfa_token": "synthetic-mfa"
-        })))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .insert_header("verified-credentials", "synthetic-verified")
+                .set_body_json(json!({
+                    "error": "missing_authentication_code",
+                    "error_description": "Authentication code is missing",
+                    "channel": "email",
+                    "recipient": "a***@example.com",
+                    "channels": ["email", "sms"]
+                })),
+        )
         .with_priority(5)
         .mount(&mock)
         .await;
-    // A wrong code: the answer does not repeat the token of the challenge.
+    // A wrong code is refused like a wrong password (000000) or asked for again (111111).
     Mock::given(method("POST"))
         .and(path("/oauth/token"))
-        .and(body_partial_json(json!({ "otp_code": "111111" })))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({ "error": "invalid_otp" })))
+        .and(body_partial_json(
+            json!({ "authentication_code": "000000" }),
+        ))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "invalid_grant",
+            "error_description": "bad secret-password with 000000"
+        })))
         .with_priority(2)
         .mount(&mock)
         .await;
     Mock::given(method("POST"))
         .and(path("/oauth/token"))
         .and(body_partial_json(json!({
-            "grant_type": "mfa_otp", "mfa_token": "synthetic-mfa", "otp_code": "123456"
+            "grant_type": "password", "authentication_code": "123456"
         })))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({ "access_token": "mfa-access" })),
@@ -791,7 +808,13 @@ async fn a_refused_swile_code_keeps_the_challenge_and_no_answer_quotes_a_secret(
         assert!(answer.text().contains("did not accept this code"));
         answers.push(answer.text());
     }
-    for secret in ["secret", "000000", "111111", "synthetic-mfa"] {
+    for secret in [
+        "secret",
+        "000000",
+        "111111",
+        "synthetic-verified",
+        "a***@example.com",
+    ] {
         assert!(
             answers.iter().all(|a| !a.contains(secret)),
             "{secret}: {answers:?}"

@@ -182,13 +182,11 @@ const CHALLENGE_MINUTES: i64 = 10;
 /// A login waiting for its e-mailed code. Holds the password, so it only ever lives in memory.
 struct Challenge {
     member_id: i64,
-    /// The HTTP identity (device, cookies) the first step used.
+    /// The HTTP identity (attempt, cookies) the first step used.
     client: SwileClient,
     email: String,
     password: String,
     account_name: Option<String>,
-    /// What Swile's latest answer asked to get back with the code.
-    fields: Mutex<serde_json::Map<String, serde_json::Value>>,
     expires_at: DateTime<Utc>,
 }
 
@@ -637,11 +635,7 @@ async fn connect(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            Some(code) => {
-                client
-                    .verify_otp(&email, password, &serde_json::Map::new(), code)
-                    .await
-            }
+            Some(code) => client.verify_otp(&email, password, code).await,
             None => client.login(&email, password).await,
         };
         let LoginOutcome::Session(sess) = outcome.map_err(map_client_error)? else {
@@ -698,7 +692,7 @@ async fn start_connect(
             .await?;
             Ok(axum::Json(SwileStartResponse::Connected { sync }))
         }
-        LoginOutcome::OtpRequired(fields) => {
+        LoginOutcome::OtpRequired => {
             let challenge_id = uuid::Uuid::new_v4().to_string();
             let pending = challenges(&state);
             pending.insert(
@@ -709,7 +703,6 @@ async fn start_connect(
                     email,
                     password,
                     account_name,
-                    fields: Mutex::new(fields),
                     expires_at: state.clock.now() + TimeDelta::minutes(CHALLENGE_MINUTES),
                 },
             );
@@ -728,7 +721,7 @@ async fn start_connect(
     }
 }
 
-/// Second step: sends the e-mailed code with the device and cookies of the first one.
+/// Second step: sends the e-mailed code with the attempt and cookies of the first one.
 async fn verify_connect(
     State(state): State<AppState>,
     auth: Auth,
@@ -743,32 +736,18 @@ async fn verify_connect(
                 "This Swile login expired. Start again to receive a new code.".into(),
             )
         })?;
-    let fields = challenge
-        .fields
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
     let outcome = challenge
         .client
         .verify_otp(
             &challenge.email,
             &challenge.password,
-            &fields,
             req.otp_code.unwrap_or_default().trim(),
         )
         .await;
     let session = match outcome {
         Ok(LoginOutcome::Session(session)) => session,
-        refused @ (Ok(LoginOutcome::OtpRequired(_)) | Err(SwileClientError::Unauthorized(_))) => {
-            if let Ok(LoginOutcome::OtpRequired(renewed)) = refused {
-                // A refusal may name only what changed: what it leaves out still identifies the
-                // login, and the next code needs it.
-                challenge
-                    .fields
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .extend(renewed);
-            }
+        // The challenge stays open for another try.
+        Ok(LoginOutcome::OtpRequired) | Err(SwileClientError::Unauthorized(_)) => {
             return Err(AppError::BadRequest(
                 "Swile did not accept this code. Enter the latest one it e-mailed or ask for another; otherwise use a session token or a JSON/CSV import."
                     .into(),
