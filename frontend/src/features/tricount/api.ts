@@ -31,14 +31,17 @@ export const tricountApi = {
         `/tricount/${connectionId}/entries/${entryId}/breakdown`,
       )
       .then((r) => r.data),
-  getEntryCandidates: (entryId: number, q?: string) =>
+  /** `covered`: what the transactions already chosen add up to, in the entry's currency. */
+  getEntryCandidates: (entryId: number, q: string, covered?: number) =>
     api
       .get<TricountReviewCandidate[]>(`/tricount/entries/${entryId}/candidates`, {
-        params: q?.trim() ? { q: q.trim() } : undefined,
+        params: { covered, ...(q.trim() ? { q: q.trim() } : {}) },
       })
       .then((r) => r.data),
-  matchEntry: (entryId: number, transactionId: number) =>
-    api.post(`/tricount/entries/${entryId}/match`, { transactionId }),
+  matchEntry: (entryId: number, transactionIds: number[]) =>
+    api.post(`/tricount/entries/${entryId}/match`, { transactionIds }),
+  removeTransaction: (entryId: number, transactionId: number) =>
+    api.delete(`/tricount/entries/${entryId}/transactions/${transactionId}`),
   unlinkEntry: (entryId: number) =>
     api.post(`/tricount/entries/${entryId}/unlink`),
   ignoreEntry: (entryId: number) =>

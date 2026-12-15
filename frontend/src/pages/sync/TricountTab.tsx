@@ -13,8 +13,10 @@ import {
   ListBullets,
   MagnifyingGlass,
   PencilSimple,
+  Plus,
   Prohibit,
   Trash,
+  X,
 } from '@phosphor-icons/react'
 import { AlertBanner } from '@/components/shared/AlertBanner'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
@@ -42,6 +44,7 @@ import {
   useDeleteTricountConnection,
   useIgnoreTricountEntry,
   useMatchTricountEntry,
+  useRemoveTricountTransaction,
   useSyncTricountConnection,
   useTricountConnections,
   useTricountEntries,
@@ -59,8 +62,11 @@ import type {
   TricountEntriesResponse,
   TricountEntryDetail,
   TricountEntryStatusFilter,
+  TricountGapTotals,
+  TricountMatchedTransaction,
   TricountMatchStatus,
   TricountPreviewResponse,
+  TricountReviewCandidate,
   TricountSettlementBreakdownItem,
 } from '@/types/api'
 
@@ -338,45 +344,138 @@ function SettlementBreakdownDialog({
   )
 }
 
-function RemapDialog({
+/** A transaction of the entry, linked already or picked from the candidates. */
+interface ChosenTransaction {
+  id: number
+  label: string
+  date: string
+  accountName: string
+  amount: number
+  currency: string
+}
+
+function chosenFromLinked(tx: TricountMatchedTransaction): ChosenTransaction {
+  return { ...tx, label: tx.merchantLabel || tx.description }
+}
+
+function chosenFromCandidate(cand: TricountReviewCandidate): ChosenTransaction {
+  return { ...cand, id: cand.transactionId, label: cand.merchantLabel || cand.description }
+}
+
+const toCents = (value: number) => Math.round(value * 100)
+
+/** What transactions add up to, in cents; undefined when one is in another currency. */
+function centsIn(currency: string, transactions: { amount: number; currency: string }[]) {
+  if (transactions.some((tx) => tx.currency !== currency)) return undefined
+  return transactions.reduce((sum, tx) => sum + toCents(Math.abs(tx.amount)), 0)
+}
+
+/** A gap under five cents is a rounding, as for the server. */
+const GAP_CENTS = 5
+
+function LinkDialog({
   entry,
   onClose,
-  onSelect,
+  onSave,
   busy,
 }: {
-  entry: TricountEntryDetail | null
+  entry: TricountEntryDetail
   onClose: () => void
-  onSelect: (entryId: number, transactionId: number) => Promise<void>
+  onSave: (entryId: number, transactionIds: number[]) => Promise<void>
   busy: boolean
 }) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
-  const { data: candidates, isLoading, isError, refetch } = useTricountEntryCandidates(
-    entry?.id ?? null,
+  const [chosen, setChosen] = useState(() => entry.matchedTransactions.map(chosenFromLinked))
+  const chosenCents = centsIn(entry.currency, chosen)
+  const remaining =
+    chosenCents == null ? undefined : (toCents(entry.totalAmount) - chosenCents) / 100
+  const { data, isLoading, isError, refetch } = useTricountEntryCandidates(
+    entry.id,
     search,
+    chosenCents == null ? undefined : chosenCents / 100,
   )
+  const candidates = data?.filter((cand) => !chosen.some((tx) => tx.id === cand.transactionId))
+  const unchanged =
+    chosen.length === entry.matchedTransactions.length &&
+    chosen.every((tx) => entry.matchedTransactions.some((linked) => linked.id === tx.id))
+
+  function completes(cand: TricountReviewCandidate) {
+    if (chosen.length === 0 || remaining == null || cand.currency !== entry.currency) return false
+    return Math.abs(toCents(remaining) - toCents(Math.abs(cand.amount))) < GAP_CENTS
+  }
 
   return (
     <Dialog
-      open={entry != null}
+      open
       onOpenChange={(open) => {
-        if (!open) {
-          setSearch('')
-          onClose()
-        }
+        if (!open) onClose()
       }}
     >
       <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>{t('sync.tricount.entries.remapTitle')}</DialogTitle>
-          {entry && (
-            <DialogDescription>
-              {entry.description} · {formatDate(entry.entryDate)}
-            </DialogDescription>
-          )}
+          <DialogDescription>
+            {entry.description} · {formatDate(entry.entryDate)} ·{' '}
+            <CurrencyDisplay value={entry.totalAmount} currency={entry.currency} />
+          </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
+          <section className="space-y-2" aria-label={t('sync.tricount.links.chosen')}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium">{t('sync.tricount.links.chosen')}</p>
+              {remaining != null && (
+                <p className="text-sm tabular-nums" aria-live="polite">
+                  {t('common.labelColon', {
+                    label: t(
+                      remaining < 0
+                        ? 'sync.tricount.links.exceeds'
+                        : 'sync.tricount.links.remaining',
+                    ),
+                  })}{' '}
+                  <CurrencyDisplay
+                    value={Math.abs(remaining)}
+                    currency={entry.currency}
+                    className="font-semibold"
+                  />
+                </p>
+              )}
+            </div>
+            {chosen.length === 0 && (
+              <p className="text-sm text-muted-foreground">{t('sync.tricount.links.none')}</p>
+            )}
+            {chosen.map((tx) => (
+              <div
+                key={tx.id}
+                className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background px-3 py-2"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-foreground">{tx.label}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {formatDate(tx.date)} · {tx.accountName}
+                  </p>
+                </div>
+                <CurrencyDisplay
+                  value={tx.amount}
+                  currency={tx.currency}
+                  showSign
+                  className="text-sm font-semibold tabular-nums"
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={busy}
+                  aria-label={t('sync.tricount.links.remove', { label: tx.label })}
+                  onClick={() => setChosen(chosen.filter((other) => other.id !== tx.id))}
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            ))}
+          </section>
+
           <div className="space-y-1.5">
             <Label htmlFor="tricount-remap-search">{t('sync.tricount.entries.remapSearchLabel')}</Label>
             <Input
@@ -396,7 +495,7 @@ function RemapDialog({
               {t('sync.tricount.entries.remapEmpty')}
             </p>
           )}
-          {!isLoading && !isError && candidates && candidates.length > 0 && entry && (
+          {!isLoading && !isError && candidates && candidates.length > 0 && (
             <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
               {candidates.map((cand) => (
                 <div
@@ -418,6 +517,11 @@ function RemapDialog({
                       />{' '}
                       ({formatSharePercent(cand.resultingPersonalSharePercent)})
                     </p>
+                    {completes(cand) && (
+                      <Badge variant="secondary" className="mt-1">
+                        {t('sync.tricount.links.exactComplement')}
+                      </Badge>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <CurrencyDisplay
@@ -428,12 +532,13 @@ function RemapDialog({
                     />
                     <Button
                       type="button"
+                      variant="outline"
                       size="sm"
                       disabled={busy}
-                      onClick={() => void onSelect(entry.id, cand.transactionId)}
+                      onClick={() => setChosen([...chosen, chosenFromCandidate(cand)])}
                     >
-                      <LinkIcon className="size-3.5" aria-hidden="true" />
-                      {t('sync.tricount.review.link')}
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      {t('sync.tricount.links.add')}
                     </Button>
                   </div>
                 </div>
@@ -443,15 +548,16 @@ function RemapDialog({
         </div>
 
         <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
           <Button
             type="button"
-            variant="outline"
-            onClick={() => {
-              setSearch('')
-              onClose()
-            }}
+            disabled={busy || chosen.length === 0 || unchanged}
+            onClick={() => void onSave(entry.id, chosen.map((tx) => tx.id))}
           >
-            {t('common.cancel')}
+            <LinkIcon className="size-3.5" aria-hidden="true" />
+            {t('sync.tricount.links.save', { count: chosen.length })}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -459,8 +565,49 @@ function RemapDialog({
   )
 }
 
-/** Gross gap over every linked entry, and what it does to the couple balance. */
-function GapSummary({ summary }: { summary: TricountEntriesResponse['gapSummary'] }) {
+type GapFilter = 'all' | 'tricountAboveBank' | 'bankAboveTricount'
+
+function inGapFilter(entry: TricountEntryDetail, filter: GapFilter) {
+  if (filter === 'all' || !entry.gap) return true
+  return filter === 'tricountAboveBank' ? entry.gap.amount > 0 : entry.gap.amount < 0
+}
+
+function GapFilterPills({
+  summary,
+  value,
+  onChange,
+}: {
+  summary: TricountEntriesResponse['gapSummary']
+  value: GapFilter
+  onChange: (next: GapFilter) => void
+}) {
+  const { t } = useTranslation()
+  const options: { id: GapFilter; totals: TricountGapTotals }[] = [
+    { id: 'all', totals: summary },
+    { id: 'tricountAboveBank', totals: summary.tricountAboveBank },
+    { id: 'bankAboveTricount', totals: summary.bankAboveTricount },
+  ]
+  return (
+    <div role="group" aria-label={t('sync.tricount.gaps.filterLabel')} className="flex flex-wrap gap-2">
+      {options.map(({ id, totals }) => (
+        <Button
+          key={id}
+          type="button"
+          size="sm"
+          variant={value === id ? 'default' : 'outline'}
+          aria-pressed={value === id}
+          className="h-auto min-h-8 whitespace-normal"
+          onClick={() => onChange(id)}
+        >
+          {t(`sync.tricount.gaps.filters.${id}`, { count: totals.count })}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+/** The gap over the entries of a filter, and what it does to the couple balance. */
+function GapSummary({ summary, filter }: { summary: TricountGapTotals; filter: GapFilter }) {
   const { t } = useTranslation()
   return (
     <div className="space-y-2 rounded-xl border border-border/60 bg-muted/20 p-3">
@@ -487,7 +634,7 @@ function GapSummary({ summary }: { summary: TricountEntriesResponse['gapSummary'
           </dd>
         </div>
       </dl>
-      <p className="text-sm text-muted-foreground">{t('sync.tricount.gaps.hint')}</p>
+      <p className="text-sm text-muted-foreground">{t(`sync.tricount.gaps.hints.${filter}`)}</p>
     </div>
   )
 }
@@ -524,7 +671,8 @@ function EntriesInspector({
 }) {
   const { t } = useTranslation()
   const [searchQuery, setSearchQuery] = useState('')
-  const [remapEntry, setRemapEntry] = useState<TricountEntryDetail | null>(null)
+  const [editedEntry, setEditedEntry] = useState<TricountEntryDetail | null>(null)
+  const [gapFilter, setGapFilter] = useState<GapFilter>('all')
   const [breakdownEntry, setBreakdownEntry] = useState<TricountEntryDetail | null>(null)
 
   const { data, isPending, isPlaceholderData, isError, refetch } = useTricountEntries(
@@ -537,7 +685,12 @@ function EntriesInspector({
   const matchMutation = useMatchTricountEntry()
   const unlinkMutation = useUnlinkTricountEntry()
   const ignoreMutation = useIgnoreTricountEntry()
-  const busy = matchMutation.isPending || unlinkMutation.isPending || ignoreMutation.isPending
+  const removeMutation = useRemoveTricountTransaction()
+  const busy =
+    matchMutation.isPending ||
+    unlinkMutation.isPending ||
+    ignoreMutation.isPending ||
+    removeMutation.isPending
 
   const counts = data?.counts ?? {
     all:
@@ -553,13 +706,24 @@ function EntriesInspector({
     ignored: conn.ignoredCount,
     gaps: 0,
   }
-  const entries = data?.entries ?? []
+  const entries = (data?.entries ?? []).filter(
+    (entry) => statusFilter !== 'GAP' || inGapFilter(entry, gapFilter),
+  )
 
-  async function handleLink(entryId: number, transactionId: number) {
+  async function handleLink(entryId: number, transactionIds: number[]) {
     try {
-      await matchMutation.mutateAsync({ entryId, transactionId })
-      setRemapEntry(null)
+      await matchMutation.mutateAsync({ entryId, transactionIds })
+      setEditedEntry(null)
       toast.success(t('sync.tricount.review.linked'))
+    } catch (err) {
+      toast.error(formatApiError(err, t))
+    }
+  }
+
+  async function handleRemove(entryId: number, transactionId: number) {
+    try {
+      await removeMutation.mutateAsync({ entryId, transactionId })
+      toast.success(t('sync.tricount.links.removed'))
     } catch (err) {
       toast.error(formatApiError(err, t))
     }
@@ -639,6 +803,15 @@ function EntriesInspector({
       {!isLoading && isError && (
         <ErrorState message={t('sync.tricount.review.error')} onRetry={() => void refetch()} />
       )}
+      {!isLoading && !isError && data && statusFilter === 'GAP' && counts.gaps > 0 && (
+        <>
+          <GapFilterPills summary={data.gapSummary} value={gapFilter} onChange={setGapFilter} />
+          <GapSummary
+            summary={gapFilter === 'all' ? data.gapSummary : data.gapSummary[gapFilter]}
+            filter={gapFilter}
+          />
+        </>
+      )}
       {!isLoading && !isError && entries.length === 0 && (
         <p className="py-3 text-sm text-muted-foreground">
           {t(
@@ -647,9 +820,6 @@ function EntriesInspector({
               : 'sync.tricount.entries.empty',
           )}
         </p>
-      )}
-      {!isLoading && !isError && data && statusFilter === 'GAP' && counts.gaps > 0 && (
-        <GapSummary summary={data.gapSummary} />
       )}
 
       {!isLoading && !isError && entries.length > 0 && (
@@ -672,8 +842,9 @@ function EntriesInspector({
               : -entry.totalAmount
 
             if (isMatched) {
-              const mt = entry.matchedTransaction
-              const linked = [mt, entry.splitTransaction].filter((tx) => tx != null)
+              const linked = entry.matchedTransactions
+              const bankCents = centsIn(entry.currency, linked)
+              const isIncomplete = entry.gap != null && entry.gap.amount > 0
               return (
                 <div
                   key={entry.id}
@@ -718,9 +889,9 @@ function EntriesInspector({
                         <span className="text-xs font-medium text-muted-foreground">
                           {t('sync.tricount.entries.bankSide')}
                         </span>
-                        {mt?.personalSharePercent != null && (
+                        {linked[0]?.personalSharePercent != null && (
                           <Badge variant="outline" className="tabular-nums">
-                            {formatSharePercent(mt.personalSharePercent)}
+                            {formatSharePercent(linked[0].personalSharePercent)}
                           </Badge>
                         )}
                       </div>
@@ -733,15 +904,43 @@ function EntriesInspector({
                             <span>
                               {formatDate(tx.date)} · {tx.accountName}
                             </span>
-                            <CurrencyDisplay
-                              value={tx.amount}
-                              currency={tx.currency}
-                              showSign
-                              className="text-sm font-semibold text-foreground tabular-nums"
-                            />
+                            <span className="ml-auto inline-flex items-center gap-1">
+                              <CurrencyDisplay
+                                value={tx.amount}
+                                currency={tx.currency}
+                                showSign
+                                className="text-sm font-semibold text-foreground tabular-nums"
+                              />
+                              {linked.length > 1 && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  disabled={busy}
+                                  aria-label={t('sync.tricount.links.remove', {
+                                    label: tx.merchantLabel || tx.description,
+                                  })}
+                                  onClick={() => void handleRemove(entry.id, tx.id)}
+                                >
+                                  <X className="size-3.5" aria-hidden="true" />
+                                </Button>
+                              )}
+                            </span>
                           </div>
                         </div>
                       ))}
+                      {linked.length > 1 && bankCents != null && (
+                        <p className="flex flex-wrap justify-between gap-2 border-t border-border/50 pt-1.5 text-sm">
+                          <span className="text-muted-foreground">
+                            {t('sync.tricount.links.bankTotal')}
+                          </span>
+                          <CurrencyDisplay
+                            value={bankCents / 100}
+                            currency={entry.currency}
+                            className="font-semibold tabular-nums"
+                          />
+                        </p>
+                      )}
                       {linked.length === 0 && (
                         <p className="text-xs text-muted-foreground">
                           {t('sync.tricount.entries.missingLinkedTx')}
@@ -758,10 +957,18 @@ function EntriesInspector({
                       variant="outline"
                       size="sm"
                       disabled={busy}
-                      onClick={() => setRemapEntry(entry)}
+                      onClick={() => setEditedEntry(entry)}
                     >
-                      <PencilSimple className="size-3.5" aria-hidden="true" />
-                      {t('sync.tricount.entries.remapAction')}
+                      {isIncomplete ? (
+                        <Plus className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <PencilSimple className="size-3.5" aria-hidden="true" />
+                      )}
+                      {t(
+                        isIncomplete
+                          ? 'sync.tricount.links.complementAction'
+                          : 'sync.tricount.entries.remapAction',
+                      )}
                     </Button>
                     <Button
                       type="button"
@@ -778,6 +985,7 @@ function EntriesInspector({
               )
             }
 
+            const linkedTx = entry.matchedTransactions[0]
             return (
               <div
                 key={entry.id}
@@ -789,7 +997,7 @@ function EntriesInspector({
                       <p className="text-sm font-medium break-words text-foreground">
                         {entry.description}
                       </p>
-                      {isSettlement && entry.matchedTransaction?.personalSharePercent === 0 && (
+                      {isSettlement && linkedTx?.personalSharePercent === 0 && (
                         <Badge variant="secondary">
                           {t('sync.tricount.breakdown.neutralizedBadge')}
                         </Badge>
@@ -809,12 +1017,10 @@ function EntriesInspector({
                         </>
                       )}
                     </p>
-                    {entry.matchedTransaction && (
+                    {linkedTx && (
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        {entry.matchedTransaction.accountName} ·{' '}
-                        {entry.matchedTransaction.merchantLabel ||
-                          entry.matchedTransaction.description}{' '}
-                        ({formatDate(entry.matchedTransaction.date)})
+                        {linkedTx.accountName} · {linkedTx.merchantLabel || linkedTx.description}{' '}
+                        ({formatDate(linkedTx.date)})
                       </p>
                     )}
                   </div>
@@ -844,7 +1050,7 @@ function EntriesInspector({
                           variant="outline"
                           size="sm"
                           disabled={busy}
-                          onClick={() => setRemapEntry(entry)}
+                          onClick={() => setEditedEntry(entry)}
                         >
                           <MagnifyingGlass className="size-3.5" aria-hidden="true" />
                           {t('sync.tricount.entries.searchMatchAction')}
@@ -920,7 +1126,7 @@ function EntriesInspector({
                               type="button"
                               size="sm"
                               disabled={busy}
-                              onClick={() => void handleLink(entry.id, cand.transactionId)}
+                              onClick={() => void handleLink(entry.id, [cand.transactionId])}
                             >
                               <LinkIcon className="size-3.5" aria-hidden="true" />
                               {t('sync.tricount.review.link')}
@@ -937,12 +1143,14 @@ function EntriesInspector({
         </div>
       )}
 
-      <RemapDialog
-        entry={remapEntry}
-        onClose={() => setRemapEntry(null)}
-        onSelect={handleLink}
-        busy={busy}
-      />
+      {editedEntry && (
+        <LinkDialog
+          entry={editedEntry}
+          onClose={() => setEditedEntry(null)}
+          onSave={handleLink}
+          busy={busy}
+        />
+      )}
       <SettlementBreakdownDialog
         connectionId={conn.id}
         entry={breakdownEntry}

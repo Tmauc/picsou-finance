@@ -2107,9 +2107,9 @@
         "unlinkAction": "Unlink",
         "restoreAction": "Restore",
         "searchMatchAction": "Pick transaction",
-        "unlinked": "Entry unlinked and bank transaction share reset.",
+        "unlinked": "Entry unlinked. The sync will not match it that way again.",
         "restored": "Entry restored to To review.",
-        "remapTitle": "Link to a bank transaction",
+        "remapTitle": "Bank transactions of the expense",
         "remapSearchLabel": "Search bank transactions",
         "remapSearchPlaceholder": "Merchant, description, or account name...",
         "remapEmpty": "No eligible bank transaction found.",
@@ -2143,14 +2143,38 @@
         "error": "Could not load the settlement breakdown."
       },
       "gaps": {
-        "total": "Total gap (Tricount less bank)",
+        "total": "Gap (Tricount less bank)",
         "impact": "Assumed impact on the balance",
         "inYourFavour": "in your favour",
         "inCopayerFavour": "in the co-payer’s favour",
-        "hint": "Correct the amount in Tricount, then sync: the entry and your share follow.",
         "empty": "Every linked entry has the amount the bank shows.",
         "line": "Tricount ({{tricount}}) vs bank ({{bank}})",
-        "lineGap": "Gap ({{gap}}, co-payer impact {{impact}})"
+        "lineGap": "Gap ({{gap}}, co-payer impact {{impact}})",
+        "filterLabel": "Filter the gaps",
+        "filters": {
+          "all": "All ({{count}})",
+          "tricountAboveBank": "Tricount > bank, to check ({{count}})",
+          "bankAboveTricount": "Partial purchases, bank > Tricount ({{count}})"
+        },
+        "hints": {
+          "all": "A gap goes away once the linked transactions cover the Tricount amount.",
+          "tricountAboveBank": "A transaction is probably missing (meal voucher, second bank debit): add it. Otherwise, correct the amount in Tricount, then sync.",
+          "bankAboveTricount": "Only a part of the purchase is shared: nothing to do if that is on purpose, your share already allows for it."
+        }
+      },
+      "links": {
+        "chosen": "Chosen transactions",
+        "none": "No transaction chosen.",
+        "remaining": "Left to match",
+        "exceeds": "Above the Tricount amount",
+        "add": "Add",
+        "remove": "Remove {{label}}",
+        "removed": "Transaction removed. The sync will not match it to this expense again.",
+        "save_one": "Link {{count}} transaction",
+        "save_other": "Link {{count}} transactions",
+        "exactComplement": "Exact complement",
+        "complementAction": "Complement",
+        "bankTotal": "Bank total"
       }
     },
     "swile": {

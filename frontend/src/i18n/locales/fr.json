@@ -2107,9 +2107,9 @@
         "unlinkAction": "Délier",
         "restoreAction": "Restaurer",
         "searchMatchAction": "Choisir une opération",
-        "unlinked": "Rapprochement délié et part bancaire réinitialisée.",
+        "unlinked": "Rapprochement délié. La synchronisation ne le refera pas.",
         "restored": "Entrée restaurée dans À rapprocher.",
-        "remapTitle": "Associer à une transaction bancaire",
+        "remapTitle": "Transactions bancaires de la dépense",
         "remapSearchLabel": "Rechercher une opération",
         "remapSearchPlaceholder": "Marchand, libellé ou nom du compte...",
         "remapEmpty": "Aucune opération bancaire éligible trouvée.",
@@ -2143,14 +2143,38 @@
         "error": "Impossible de charger la répartition de ce remboursement."
       },
       "gaps": {
-        "total": "Écart total (Tricount moins banque)",
+        "total": "Écart (Tricount moins banque)",
         "impact": "Impact supposé sur le solde",
         "inYourFavour": "en votre faveur",
         "inCopayerFavour": "en faveur du co-payeur",
-        "hint": "Corrigez le montant dans Tricount puis synchronisez : l’entrée et votre part suivront.",
         "empty": "Chaque entrée rapprochée a le montant affiché par la banque.",
         "line": "Tricount ({{tricount}}) vs Banque ({{bank}})",
-        "lineGap": "Écart ({{gap}}, impact co-payeur {{impact}})"
+        "lineGap": "Écart ({{gap}}, impact co-payeur {{impact}})",
+        "filterLabel": "Filtrer les écarts",
+        "filters": {
+          "all": "Tous ({{count}})",
+          "tricountAboveBank": "Tricount > Banque, à vérifier ({{count}})",
+          "bankAboveTricount": "Achats partiels, Banque > Tricount ({{count}})"
+        },
+        "hints": {
+          "all": "Un écart disparaît dès que les transactions liées couvrent le montant Tricount.",
+          "tricountAboveBank": "Il manque sans doute une transaction (titres-restaurant, seconde ligne bancaire) : ajoutez le complément. Sinon, corrigez le montant dans Tricount puis synchronisez.",
+          "bankAboveTricount": "Seule une partie de l’achat est partagée : rien à faire si c’est voulu, votre part en tient déjà compte."
+        }
+      },
+      "links": {
+        "chosen": "Transactions choisies",
+        "none": "Aucune transaction choisie.",
+        "remaining": "Reste à rapprocher",
+        "exceeds": "Au-delà du montant Tricount",
+        "add": "Ajouter",
+        "remove": "Retirer {{label}}",
+        "removed": "Transaction retirée. La synchronisation ne la proposera plus pour cette dépense.",
+        "save_one": "Lier {{count}} transaction",
+        "save_other": "Lier {{count}} transactions",
+        "exactComplement": "Complément exact",
+        "complementAction": "Complément",
+        "bankTotal": "Total banque"
       }
     },
     "swile": {

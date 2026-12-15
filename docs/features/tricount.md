@@ -12,7 +12,8 @@ part that is really theirs (`transaction.personal_share_percent`), so budgets co
 
 `backend-rs/src/connectors/tricount/`: `client.rs` reads the public registry, `matching.rs` holds
 the matching rules (pure functions, no database), `mod.rs` the sync and the routes. Entries live in
-`tricount_entry`.
+`tricount_entry`, the transactions behind each one in `tricount_entry_transaction` (V9178 / SQLite
+V9024), and the pairs the member refused in `tricount_entry_rejection`.
 
 An entry paid by the member (`self_alias`) goes through these passes. A transaction explains at most
 one entry, and a share or a category the member chose (`personal_share_manual`, `category_manual`) is
@@ -25,13 +26,21 @@ whole word up to three letters, so `bar` is not found in `barbier`.
 | 1 | one transaction of the same amount | `MATCHED_EXACT` |
 | 2 | one transaction of a close amount, same merchant or kind of shop | `MATCHED_FUZZY` |
 | 3 | nothing certain: the member picks among ranked candidates | `NEEDS_REVIEW` |
-| 4 | a meal voucher and a bank debit that add up to the entry | `MATCHED_FUZZY` |
+| 4 | two transactions that add up to the entry | `MATCHED_FUZZY` |
+
+To an expense, the sync only links a purchase (`is_purchase`): no transaction of a transfer category, nor
+a label with `VIR`, `VIREMENT`, `PRLV`, `PRELEVEMENT`, `RETRAIT` or `DAB`. A shared bill paid by direct
+debit therefore waits in review, with the debit among its candidates. An income is not concerned.
+
+A label that carries a purchase date (`PAIEMENT CB 0910`, `CARTE 0910`, `0910 CAFE`, `DU 091026`) is
+dated by it alone; the posted date only counts without one. In pass 2, a transaction more than 10 EUR
+away from the entry must name the same merchant, except for groceries, where a basket is often mixed.
 
 ### Pass 4: split payments
 
 Meal vouchers are capped at 25 EUR a day, so a larger purchase is often two transactions: 25.00 on
 the voucher card and the rest on the bank card. Pass 4 runs after every entry had its chance at a
-single transaction, for the entries above 25 EUR that are still unmatched:
+single transaction, for the entries still unmatched. A voucher pair needs an entry above 25 EUR:
 
 - **Voucher leg**: on an account excluded from the net worth (not a Tricount budget account), at
   most 25.05 EUR, within 2 days of the entry.
@@ -40,12 +49,34 @@ single transaction, for the entries above 25 EUR that are still unmatched:
 - The two add up to the entry's total within 1.50 EUR.
 - At least two of entry, voucher and bank label agree on the merchant or the kind of shop.
   Subscriptions, utilities, rent, taxes, transfers and direct debits are never a leg.
-- The best pair must stand out from the next one; otherwise the entry stays in review.
 
-Both transactions get the same share, `(voucher + bank - other share) / (voucher + bank)`.
-`matched_transaction_id` is the voucher and `split_transaction_id` the bank debit (migration V9176 /
-SQLite V9022): the next sync needs both to compute the same share again. Unlinking, ignoring or
-matching the entry by hand releases both.
+A purchase a merchant debits twice is found too: two bank debits within 4 days of the entry that add up
+to it within 0.05 EUR, both naming the merchant of the entry.
+
+The best pair must stand out from the next one; otherwise the entry stays in review.
+
+### Several transactions for one entry
+
+Any number of transactions (20 at most) can pay an entry, and a transaction pays one entry. They all get
+the same share, `(S - other share) / S`, where `S` is their sum, so a partial purchase follows the same
+rule whatever their number. A share the member typed is left alone, and is still there once unlinked.
+
+- `POST /api/tricount/entries/{id}/match` sets the whole list (`transactionIds`, or `transactionId`).
+- `POST /api/tricount/entries/{id}/transactions` adds to it.
+- `DELETE /api/tricount/entries/{id}/transactions/{transactionId}` removes one; what is left is weighed
+  again, and the entry goes back to review with the last one.
+- `GET /api/tricount/entries/{id}/candidates` looks for the amount still missing. `covered` replaces the
+  sum of the linked transactions, for a choice that is not saved yet.
+
+`matched_transaction_id` and `split_transaction_id` mirror the first two links. `set_links` is the only
+writer of the three.
+
+### Refused links
+
+A transaction taken off an entry by hand, with Unlink, Edit or the removal of one line, is written to
+`tricount_entry_rejection`. The sync never links that pair again and the list does not suggest it. It can
+still be found in the dialog, and linking it by hand forgets the refusal. Ignoring an entry refuses
+nothing.
 
 ### The other entries
 
@@ -74,22 +105,26 @@ not typing a share: it stays computed, and follows later corrections.
 ### Amount gaps
 
 `GET /api/tricount/connections/{id}/entries?status=GAP` lists the linked entries whose amount is
-0.05 EUR or more away from their bank transactions (both legs of a split payment), and every answer
-carries the total in `gapSummary`. `balanceImpact` is the gap times the co-payer's part: what it
+0.05 EUR or more away from the sum of their bank transactions, and every answer carries the total in
+`gapSummary`, then for each direction: `tricountAboveBank` (a transaction is missing, or a typing
+mistake) and `bankAboveTricount` (usually a purchase shared in part). `balanceImpact` is the gap times the co-payer's part: what it
 adds to the couple balance, above zero in the member's favour. It changes sign on an `INCOME`.
-A partial receipt on a larger bank debit is a gap too, since nothing tells it from a typing mistake.
+A partial receipt on a larger bank debit is a gap too, since nothing tells it from a typing mistake:
+the tab has a filter for each direction.
 
 ## Gotchas / Pitfalls
 
 - The sharing key is part of the registry URL. Log a `reqwest` error with `without_url()` only.
-- Links made by hand before mid-December 2026 marked their share as typed, so it does not follow a
-  correction. Unlink and link the entry again.
+- Links made by hand before mid-December 2026 marked their share as typed, so the sync does not make it
+  follow a correction. A change of the links by hand clears the mark when the share is exactly the one
+  the link computes (`Leg::is_typed`).
+- Links made by the sync before V9178 are kept, wrong ones included: Unlink refuses them for good.
 - Deleting the connection keeps the shares already set on the bank transactions.
 
-- If the bank leg is deleted while the voucher stays, the entry keeps the voucher alone and its
-  share is computed on that amount. Unlink the entry and sync again.
-- Only `tricount_entry` says which transactions are taken. Read it with `linked_transaction_ids`,
-  which returns both legs.
+- If one transaction of an entry is deleted, the entry keeps the others and their share is computed on
+  what is left. The gap shows what to add again.
+- `tricount_entry_transaction` says which transactions are taken, not the two columns of
+  `tricount_entry`. Read it with `links_of_member`.
 
 ## Tests
 

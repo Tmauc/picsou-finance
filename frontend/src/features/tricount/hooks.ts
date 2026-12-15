@@ -8,7 +8,8 @@ export const tricountKeys = {
   connections: () => ['tricount', 'connections'] as const,
   entries: (connectionId: number, status: TricountEntryStatusFilter, q: string) =>
     ['tricount', 'entries', connectionId, status, q] as const,
-  candidates: (entryId: number, q: string) => ['tricount', 'candidates', entryId, q] as const,
+  candidates: (entryId: number, q: string, covered?: number) =>
+    ['tricount', 'candidates', entryId, q, covered] as const,
   settlementBreakdown: (connectionId: number, entryId: number) =>
     ['tricount', 'breakdown', connectionId, entryId] as const,
 }
@@ -57,11 +58,12 @@ export function useTricountEntries(
   })
 }
 
-export function useTricountEntryCandidates(entryId: number | null, q: string) {
+export function useTricountEntryCandidates(entryId: number, q: string, covered?: number) {
   return useQuery({
-    queryKey: tricountKeys.candidates(entryId ?? 0, q),
-    queryFn: () => tricountApi.getEntryCandidates(entryId!, q),
-    enabled: entryId != null,
+    queryKey: tricountKeys.candidates(entryId, q, covered),
+    queryFn: () => tricountApi.getEntryCandidates(entryId, q, covered),
+    // Keeps the list in place while a choice ranks it again.
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -75,8 +77,17 @@ export function useTricountSettlementBreakdown(connectionId: number, entryId: nu
 
 export function useMatchTricountEntry() {
   return useInvalidatingMutation({
+    mutationFn: ({ entryId, transactionIds }: { entryId: number; transactionIds: number[] }) =>
+      tricountApi.matchEntry(entryId, transactionIds),
+    invalidates: [tricountKeys.all, ['accounts'], ['budget']],
+    awaitRefresh: true,
+  })
+}
+
+export function useRemoveTricountTransaction() {
+  return useInvalidatingMutation({
     mutationFn: ({ entryId, transactionId }: { entryId: number; transactionId: number }) =>
-      tricountApi.matchEntry(entryId, transactionId),
+      tricountApi.removeTransaction(entryId, transactionId),
     invalidates: [tricountKeys.all, ['accounts'], ['budget']],
     awaitRefresh: true,
   })

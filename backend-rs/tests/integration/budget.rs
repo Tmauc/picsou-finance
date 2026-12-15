@@ -3253,11 +3253,11 @@ async fn tricount(c: &Ctx, entries: &[TricountEntry<'_>]) {
     .await
     .unwrap();
     for (date, kind, total, status, label, linked) in entries {
-        picsou::db::query(
+        let entry: i64 = picsou::db::query_scalar(
             "INSERT INTO tricount_entry (connection_id, external_uuid, entry_date, entry_type, \
              description, payer_name, total_amount, self_share, other_share, match_status, \
              matched_transaction_id, split_transaction_id) \
-             VALUES ($1, $2, $3, $4, $2, 'Bob', $5, 0, 0, $6, $7, $8)",
+             VALUES ($1, $2, $3, $4, $2, 'Bob', $5, 0, 0, $6, $7, $8) RETURNING id",
         )
         .bind(connection)
         .bind(*label)
@@ -3267,9 +3267,19 @@ async fn tricount(c: &Ctx, entries: &[TricountEntry<'_>]) {
         .bind(*status)
         .bind(linked[0])
         .bind(linked[1])
-        .execute(db)
+        .fetch_one(db)
         .await
         .unwrap();
+        for tx in linked.iter().flatten() {
+            picsou::db::query(
+                "INSERT INTO tricount_entry_transaction (entry_id, transaction_id) VALUES ($1, $2)",
+            )
+            .bind(entry)
+            .bind(*tx)
+            .execute(db)
+            .await
+            .unwrap();
+        }
     }
 }
 

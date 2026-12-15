@@ -5,7 +5,7 @@ use picsou::db;
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::model::{AccountType, NewTransaction};
 use picsou::ledger::transactions;
-use picsou::testing::TestApp;
+use picsou::testing::{Client, TestApp};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method, path, query_param};
@@ -1585,12 +1585,12 @@ async fn tricount_pass4_links_a_meal_voucher_and_its_bank_complement() {
     assert_eq!(unlinked.status, 204, "{}", unlinked.text());
     assert_eq!(shares(&app, &ids[..2]).await, [None, None]);
 
-    // Linking one transaction by hand drops the pair.
+    // The next sync does not make the pair again: the member refused it.
     alice
         .post(&format!("/api/tricount/connections/{conn_id}/sync"))
         .send()
         .await;
-    assert_eq!(shares(&app, &ids[..2]).await, [half.clone(), half]);
+    assert_eq!(shares(&app, &ids[..2]).await, [None, None]);
     let manual = alice
         .post(&format!("/api/tricount/entries/{id}/match"))
         .json(&json!({ "transactionId": ids[1] }))
@@ -2094,4 +2094,260 @@ async fn tricount_lists_amount_gaps_and_follows_a_correction() {
     assert_eq!(d(&num(&mistyped["totalAmount"])), d("11.20"));
     assert_eq!(d(&num(&mistyped["selfShare"])), d("5.60"));
     assert!(mistyped.get("gap").is_none());
+}
+
+/// Alice, her connection to a registry of half-shared entries, and the ids of her bank transactions.
+struct Linked {
+    app: TestApp,
+    alice: Client,
+    conn_id: i64,
+    ids: Vec<i64>,
+    _server: MockServer,
+}
+
+impl Linked {
+    async fn new(entries: &[(&str, &str, &str, &str, &str)], bank: &[(&str, &str, &str)]) -> Self {
+        let server = MockServer::start().await;
+        mount_tricount_mocks(&server, half_shared_registry(entries)).await;
+        let app = TestApp::builder()
+            .env("TRICOUNT_API_URL", server.uri())
+            .with_admin()
+            .spawn()
+            .await;
+        app.clock.set(epoch());
+        let (_, alice_id) = app.create_member("alice", "password-1234").await;
+        let alice = app.login("alice", "password-1234").await;
+        let ids = insert_bank_account(&app, alice_id, bank).await;
+        let created = alice
+            .post("/api/tricount/connections")
+            .json(&json!({ "urlOrKey": PUBLIC_KEY, "selfAlias": "Alice" }))
+            .send()
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text());
+        let conn_id = created.json()["connection"]["id"].as_i64().unwrap();
+        Self {
+            app,
+            alice,
+            conn_id,
+            ids,
+            _server: server,
+        }
+    }
+
+    async fn list(&self, status: &str) -> Value {
+        let path = format!(
+            "/api/tricount/connections/{}/entries?status={status}",
+            self.conn_id
+        );
+        self.alice.get(&path).send().await.json()
+    }
+
+    async fn entry(&self, uuid: &str) -> Value {
+        let list = self.list("ALL").await;
+        let entries = list["entries"].as_array().unwrap();
+        entries
+            .iter()
+            .find(|e| e["externalUuid"] == uuid)
+            .unwrap()
+            .clone()
+    }
+
+    async fn post(&self, entry: &Value, action: &str, body: Value) -> u16 {
+        let path = format!("/api/tricount/entries/{}/{action}", entry["id"]);
+        let answer = self.alice.post(&path).json(&body).send().await;
+        answer.status.as_u16()
+    }
+
+    async fn sync(&self) {
+        let path = format!("/api/tricount/connections/{}/sync", self.conn_id);
+        let done = self.alice.post(&path).send().await;
+        assert_eq!(done.status, 200, "{}", done.text());
+    }
+
+    async fn shares(&self) -> Vec<Option<String>> {
+        shares(&self.app, &self.ids).await
+    }
+}
+
+fn linked_ids(entry: &Value) -> Vec<i64> {
+    let linked = entry["matchedTransactions"].as_array().unwrap();
+    linked.iter().map(|t| t["id"].as_i64().unwrap()).collect()
+}
+
+fn share(s: &str) -> Option<String> {
+    Some(s.to_owned())
+}
+
+#[tokio::test]
+async fn a_second_transaction_completes_an_entry_linked_by_hand() {
+    let t = Linked::new(
+        &[("meal", "2026-01-10", "Sushi", "38.96", "19.48")],
+        &[
+            ("2026-01-10", "CB 1", "-25.00"),
+            ("2026-01-11", "CB 2", "-38.00"),
+            ("2026-01-11", "CB 3", "-13.96"),
+        ],
+    )
+    .await;
+    let meal = t.entry("meal").await;
+    let only_first = json!({ "transactionId": t.ids[0] });
+    assert_eq!(t.post(&meal, "match", only_first).await, 204);
+    assert_eq!(t.shares().await, [share("22.08"), None, None]);
+    let gaps = t.list("GAP").await;
+    let summary = &gaps["gapSummary"];
+    assert_eq!(num(&summary["amount"]), "13.96", "{summary}");
+    assert_eq!(summary["tricountAboveBank"]["count"], 1);
+    assert_eq!(num(&summary["tricountAboveBank"]["amount"]), "13.96");
+    assert_eq!(summary["bankAboveTricount"]["count"], 0);
+
+    // What is missing comes first, with the share the entry would then have.
+    let path = format!("/api/tricount/entries/{}/candidates", meal["id"]);
+    let offered = t.alice.get(&path).send().await.json();
+    assert_eq!(offered[0]["transactionId"], t.ids[2], "{offered}");
+    assert_eq!(num(&offered[0]["resultingPersonalSharePercent"]), "50");
+    // Nothing chosen yet: the whole amount is looked for, the linked transaction offered again.
+    let from_zero = format!("{path}?covered=0");
+    let offered = t.alice.get(&from_zero).send().await.json();
+    assert_eq!(offered[0]["transactionId"], t.ids[1], "{offered}");
+    assert_eq!(offered.as_array().unwrap().len(), 3);
+    for bad in ["-1", "abc"] {
+        let refused = t.alice.get(&format!("{path}?covered={bad}")).send().await;
+        assert_eq!(refused.status, 400, "{bad}");
+    }
+
+    // Links by hand used to flag their own share as typed: it still follows the new link.
+    db::query("UPDATE \"transaction\" SET personal_share_manual = true WHERE id = $1")
+        .bind(t.ids[0])
+        .execute(&t.app.state.db)
+        .await
+        .unwrap();
+    let complement = json!({ "transactionIds": [t.ids[2]] });
+    assert_eq!(t.post(&meal, "transactions", complement).await, 204);
+    let expected = [share("50"), None, share("50")];
+    assert_eq!(t.shares().await, expected);
+    assert_eq!(linked_ids(&t.entry("meal").await), [t.ids[0], t.ids[2]]);
+    assert_eq!(t.list("GAP").await["counts"]["gaps"], 0);
+
+    t.sync().await;
+    assert_eq!(t.shares().await, expected);
+    assert_eq!(linked_ids(&t.entry("meal").await), [t.ids[0], t.ids[2]]);
+}
+
+#[tokio::test]
+async fn three_transactions_share_an_entry_and_one_can_be_taken_off() {
+    let t = Linked::new(
+        &[("order", "2026-01-10", "Parcel", "60.00", "30.00")],
+        &[
+            ("2026-01-10", "CB 1", "-30.00"),
+            ("2026-01-11", "CB 2", "-20.00"),
+            ("2026-01-12", "CB 3", "-10.00"),
+            ("2026-01-12", "CB 4", "-40.00"),
+        ],
+    )
+    .await;
+    let order = t.entry("order").await;
+    let three = json!({ "transactionIds": [t.ids[2], t.ids[0], t.ids[1], t.ids[0]] });
+    assert_eq!(t.post(&order, "match", three).await, 204);
+    let half = share("50");
+    assert_eq!(
+        t.shares().await,
+        [half.clone(), half.clone(), half.clone(), None]
+    );
+    t.sync().await;
+    let linked = t.entry("order").await;
+    // The order of the member for the first two, kept by the sync.
+    assert_eq!(linked_ids(&linked), [t.ids[2], t.ids[0], t.ids[1]]);
+    assert_eq!(linked["matchedTransaction"]["id"], t.ids[2]);
+    assert_eq!(linked["splitTransaction"]["id"], t.ids[0]);
+    assert!(linked.get("gap").is_none());
+
+    // Another member, a transaction that is not linked, an empty list: refused.
+    t.app.create_member("bob", "password-1234").await;
+    let bob = t.app.login("bob", "password-1234").await;
+    let path = format!("/api/tricount/entries/{}/transactions", order["id"]);
+    let of = |id: i64| format!("{path}/{id}");
+    assert_eq!(bob.delete(&of(t.ids[0])).send().await.status, 404);
+    let body = json!({ "transactionIds": [t.ids[3]] });
+    assert_eq!(bob.post(&path).json(&body).send().await.status, 404);
+    assert_eq!(t.alice.delete(&of(t.ids[3])).send().await.status, 404);
+    let none = json!({ "transactionIds": [] });
+    assert_eq!(t.post(&order, "match", none).await, 422);
+
+    // The first one goes: 50.00 left, 30.00 of it for the partner.
+    assert_eq!(t.alice.delete(&of(t.ids[2])).send().await.status, 204);
+    assert_eq!(t.shares().await, [share("40"), share("40"), None, None]);
+    assert_eq!(linked_ids(&t.entry("order").await), [t.ids[0], t.ids[1]]);
+
+    // A typed share survives, whether the transaction is linked, weighed again or released.
+    let typed = format!("/api/transactions/{}", t.ids[1]);
+    let typed = t.alice.patch(&typed);
+    let typed = typed
+        .json(&json!({ "personalSharePercent": 80 }))
+        .send()
+        .await;
+    assert_eq!(typed.status, 200, "{}", typed.text());
+    let swap = json!({ "transactionIds": [t.ids[1], t.ids[3]] });
+    assert_eq!(t.post(&order, "match", swap).await, 204);
+    assert_eq!(t.shares().await, [None, share("80"), None, half]);
+    assert_eq!(t.post(&order, "unlink", json!({})).await, 204);
+    assert_eq!(t.shares().await, [None, share("80"), None, None]);
+    assert_eq!(t.entry("order").await["matchStatus"], "NEEDS_REVIEW");
+}
+
+#[tokio::test]
+async fn a_transaction_the_member_unlinked_is_never_matched_again_by_the_sync() {
+    let t = Linked::new(
+        &[("shop", "2026-01-10", "Picnic", "50.00", "25.00")],
+        &[("2026-01-10", "CB PICNIC", "-50.00")],
+    )
+    .await;
+    let shop = t.entry("shop").await;
+    assert_eq!(shop["matchStatus"], "MATCHED_EXACT");
+    assert_eq!(t.post(&shop, "unlink", json!({})).await, 204);
+    for _ in 0..2 {
+        t.sync().await;
+        let shop = t.entry("shop").await;
+        assert_eq!(shop["matchStatus"], "NEEDS_REVIEW");
+        assert_eq!(shop["candidates"], json!([]));
+        assert_eq!(t.shares().await, [None]);
+    }
+    // Still found by hand, and linking it forgets the refusal.
+    let path = format!("/api/tricount/entries/{}/candidates", shop["id"]);
+    let offered = t.alice.get(&path).send().await.json();
+    assert_eq!(offered[0]["transactionId"], t.ids[0]);
+    let link = json!({ "transactionId": t.ids[0] });
+    assert_eq!(t.post(&shop, "match", link).await, 204);
+    let refusals: i64 = db::query_scalar("SELECT COUNT(*) FROM tricount_entry_rejection")
+        .fetch_one(&t.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(refusals, 0);
+    assert_eq!(t.shares().await, [share("50")]);
+}
+
+#[tokio::test]
+async fn the_sync_leaves_transfers_direct_debits_and_withdrawals_to_the_member() {
+    let t = Linked::new(
+        &[
+            ("switch", "2026-01-05", "Interrupteur", "13.00", "6.50"),
+            ("water", "2026-01-06", "Eau", "41.00", "20.50"),
+            ("camera", "2026-01-07", "Camera", "100.00", "50.00"),
+            ("cafe", "2026-01-08", "Deliveroo", "39.00", "19.50"),
+        ],
+        &[
+            ("2026-01-05", "VIR EAU - THOMAS", "-13.00"),
+            ("2026-01-06", "PRLV SEPA EAU", "-41.00"),
+            ("2026-01-07", "RETRAIT DAB 0701", "-100.00"),
+            // Posted near the entry, bought seven days before it.
+            ("2026-01-07", "PAIEMENT CB 0101 CAFE ETI", "-40.00"),
+        ],
+    )
+    .await;
+    let none = vec![None, None, None, None];
+    assert_eq!(t.shares().await, none);
+    assert_eq!(t.list("ALL").await["counts"]["needsReview"], 4);
+    let switch = t.entry("switch").await;
+    let link = json!({ "transactionId": t.ids[0] });
+    assert_eq!(t.post(&switch, "match", link).await, 204);
+    assert_eq!(t.shares().await[0], share("50"));
 }

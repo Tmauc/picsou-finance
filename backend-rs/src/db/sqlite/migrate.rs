@@ -61,6 +61,8 @@ const V9022_ADD_TRICOUNT_SPLIT_TRANSACTION: &str =
 const V9023_ACCOUNT_STATUS_AND_ENVELOPE_SCOPE: &str =
     include_str!("migrations/V9023__account_status_and_envelope_scope.sql");
 
+const V9024_TRICOUNT_MULTI_LINKS: &str = include_str!("migrations/V9024__tricount_multi_links.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -293,6 +295,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V9023_ACCOUNT_STATUS_AND_ENVELOPE_SCOPE,
             checksum: sha256_checksum(V9023_ACCOUNT_STATUS_AND_ENVELOPE_SCOPE),
             mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "9024",
+            description: "tricount multi links",
+            sql: V9024_TRICOUNT_MULTI_LINKS,
+            checksum: sha256_checksum(V9024_TRICOUNT_MULTI_LINKS),
+            mode: MigrationMode::Transactional,
         },
     ]
 }
@@ -1303,5 +1312,37 @@ mod tests {
         let integrity = db.check_integrity().expect("integrity check after V15");
         assert!(integrity.integrity_ok, "{:?}", integrity.integrity_messages);
         assert!(integrity.foreign_key_violations.is_empty());
+    }
+
+    #[test]
+    fn v9024_keeps_every_tricount_link() {
+        let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
+        let all = migrations();
+        let before = all.iter().position(|m| m.version == "9024").unwrap();
+        db.with_conn(|conn| {
+            migrate_with(conn, &all[..before])?;
+            conn.execute_batch(
+                "INSERT INTO family_member (id, display_name) VALUES (900, 'Doe');
+         INSERT INTO account (id, member_id, name, type, currency, current_balance) VALUES (900, 900, 'Bank', 'CHECKING', 'EUR', 0);
+         INSERT INTO \"transaction\" (id, account_id, date, description, amount) VALUES
+             (901, 900, '2026-01-05', 'card', -25), (902, 900, '2026-01-05', 'voucher', -14), (903, 900, '2026-01-06', 'single', -10);
+         INSERT INTO tricount_connection (id, member_id, public_key, title, self_alias) VALUES (900, 900, 'synthetic', 'Home', 'Doe');
+         INSERT INTO tricount_entry (id, connection_id, external_uuid, entry_date, entry_type, description, payer_name,
+                                     total_amount, self_share, other_share, match_status, matched_transaction_id, split_transaction_id) VALUES
+             (1, 900, 'pair', '2026-01-05', 'NORMAL', 'pair', 'Doe', 39, 20, 19, 'MATCHED_FUZZY', 902, 901),
+             (2, 900, 'single', '2026-01-06', 'NORMAL', 'single', 'Doe', 10, 5, 5, 'MATCHED_EXACT', 903, NULL),
+             (3, 900, 'twice', '2026-01-06', 'NORMAL', 'twice', 'Doe', 10, 5, 5, 'MATCHED_MANUAL', 903, NULL),
+             (4, 900, 'open', '2026-01-07', 'NORMAL', 'open', 'Doe', 10, 5, 5, 'NEEDS_REVIEW', NULL, NULL);",
+            )?;
+            migrate_with(conn, &all)?;
+            let links: Vec<(i64, i64)> = conn
+                .prepare("SELECT entry_id, transaction_id FROM tricount_entry_transaction ORDER BY 1, 2")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            // A transaction two entries claimed stays with the first.
+            assert_eq!(links, [(1, 901), (1, 902), (2, 903)]);
+            Ok(())
+        })
+        .expect("migration");
     }
 }

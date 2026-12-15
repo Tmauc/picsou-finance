@@ -1451,7 +1451,13 @@ handlers.set(key('GET', '/tricount/connections'), () => [])
 handlers.set(key('GET', '/tricount/connections/:id/review'), () => [])
 handlers.set(key('GET', '/tricount/connections/:id/entries'), () => ({
   counts: { all: 0, needsReview: 0, matched: 0, coPayerImported: 0, settlement: 0, ignored: 0, gaps: 0 },
-  gapSummary: { amount: 0, balanceImpact: 0 },
+  gapSummary: {
+    count: 0,
+    amount: 0,
+    balanceImpact: 0,
+    tricountAboveBank: { count: 0, amount: 0, balanceImpact: 0 },
+    bankAboveTricount: { count: 0, amount: 0, balanceImpact: 0 },
+  },
   entries: [],
 }))
 handlers.set(key('GET', '/tricount/entries/:id/candidates'), () => [])

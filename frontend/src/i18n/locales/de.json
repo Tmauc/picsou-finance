@@ -1596,9 +1596,9 @@
         "unlinkAction": "Trennen",
         "restoreAction": "Wiederherstellen",
         "searchMatchAction": "Buchung wählen",
-        "unlinked": "Verknüpfung gelöst und Bankanteil zurückgesetzt.",
+        "unlinked": "Verknüpfung gelöst. Die Synchronisierung stellt sie nicht wieder her.",
         "restored": "Eintrag in Zu prüfen wiederhergestellt.",
-        "remapTitle": "Mit einer Bankbuchung verknüpfen",
+        "remapTitle": "Bankbuchungen der Ausgabe",
         "remapSearchLabel": "Bankbuchungen durchsuchen",
         "remapSearchPlaceholder": "Händler, Beschreibung oder Kontoname...",
         "remapEmpty": "Keine passende Bankbuchung gefunden.",
@@ -1632,14 +1632,38 @@
         "error": "Aufteilung des Ausgleichs konnte nicht geladen werden."
       },
       "gaps": {
-        "total": "Gesamtabweichung (Tricount minus Bank)",
+        "total": "Abweichung (Tricount minus Bank)",
         "impact": "Vermutete Auswirkung auf den Saldo",
         "inYourFavour": "zu Ihren Gunsten",
         "inCopayerFavour": "zugunsten der anderen Person",
-        "hint": "Korrigieren Sie den Betrag in Tricount und synchronisieren Sie: der Eintrag und Ihr Anteil folgen.",
         "empty": "Jeder verknüpfte Eintrag hat den Betrag der Bank.",
         "line": "Tricount ({{tricount}}) vs. Bank ({{bank}})",
-        "lineGap": "Abweichung ({{gap}}, Anteil der anderen Person {{impact}})"
+        "lineGap": "Abweichung ({{gap}}, Anteil der anderen Person {{impact}})",
+        "filterLabel": "Abweichungen filtern",
+        "filters": {
+          "all": "Alle ({{count}})",
+          "tricountAboveBank": "Tricount > Bank, zu prüfen ({{count}})",
+          "bankAboveTricount": "Teilkäufe, Bank > Tricount ({{count}})"
+        },
+        "hints": {
+          "all": "Eine Abweichung verschwindet, sobald die verknüpften Buchungen den Tricount-Betrag decken.",
+          "tricountAboveBank": "Wahrscheinlich fehlt eine Buchung (Essensgutschein, zweite Bankbuchung): fügen Sie sie hinzu. Korrigieren Sie sonst den Betrag in Tricount und synchronisieren Sie.",
+          "bankAboveTricount": "Nur ein Teil des Einkaufs wird geteilt: Ist das beabsichtigt, müssen Sie nichts tun, Ihr Anteil berücksichtigt es bereits."
+        }
+      },
+      "links": {
+        "chosen": "Ausgewählte Buchungen",
+        "none": "Keine Buchung ausgewählt.",
+        "remaining": "Noch abzugleichen",
+        "exceeds": "Über dem Tricount-Betrag",
+        "add": "Hinzufügen",
+        "remove": "{{label}} entfernen",
+        "removed": "Buchung entfernt. Die Synchronisierung ordnet sie dieser Ausgabe nicht mehr zu.",
+        "save_one": "{{count}} Buchung verknüpfen",
+        "save_other": "{{count}} Buchungen verknüpfen",
+        "exactComplement": "Genauer Restbetrag",
+        "complementAction": "Ergänzen",
+        "bankTotal": "Summe Bank"
       }
     },
     "swile": {

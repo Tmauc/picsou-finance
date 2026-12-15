@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { TricountTab } from './TricountTab'
 import type {
   TricountConnection,
@@ -41,6 +41,8 @@ const mocks = vi.hoisted(() => ({
   createMutateAsync: vi.fn(),
   syncMutateAsync: vi.fn(),
   matchMutateAsync: vi.fn(),
+  removeMutateAsync: vi.fn(),
+  lastCovered: undefined as number | undefined,
   unlinkMutateAsync: vi.fn(),
   ignoreMutateAsync: vi.fn(),
   deleteMutateAsync: vi.fn(),
@@ -51,7 +53,9 @@ vi.mock('react-i18next', () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
       opts?.count != null
         ? `${key}:${opts.count}`
-        : key.startsWith('sync.tricount.gaps.line')
+        : key === 'common.labelColon'
+          ? `${String(opts?.label)}:`
+          : key.startsWith('sync.tricount.gaps.line')
           ? `${key} ${Object.values(opts ?? {}).join(' ')}`
           : key,
     i18n: { language: 'en', resolvedLanguage: 'en' },
@@ -91,12 +95,10 @@ vi.mock('@/features/tricount/hooks', () => ({
       refetch: vi.fn(),
     }
   },
-  useTricountEntryCandidates: (entryId: number | null) => ({
-    data: entryId != null ? mocks.candidates : undefined,
-    isLoading: false,
-    isError: false,
-    refetch: vi.fn(),
-  }),
+  useTricountEntryCandidates: (_entryId: number, _q: string, covered?: number) => {
+    mocks.lastCovered = covered
+    return { data: mocks.candidates, isLoading: false, isError: false, refetch: vi.fn() }
+  },
   useTricountSettlementBreakdown: (connectionId: number, entryId: number | null) => {
     mocks.lastBreakdownCall = { connectionId, entryId }
     return {
@@ -108,6 +110,10 @@ vi.mock('@/features/tricount/hooks', () => ({
   },
   useMatchTricountEntry: () => ({
     mutateAsync: mocks.matchMutateAsync,
+    isPending: false,
+  }),
+  useRemoveTricountTransaction: () => ({
+    mutateAsync: mocks.removeMutateAsync,
     isPending: false,
   }),
   useUnlinkTricountEntry: () => ({
@@ -124,6 +130,9 @@ vi.mock('@/features/tricount/hooks', () => ({
   }),
 }))
 
+const NONE = { count: 0, amount: 0, balanceImpact: 0 }
+const NO_GAPS = { ...NONE, tricountAboveBank: NONE, bankAboveTricount: NONE }
+
 describe('TricountTab', () => {
   beforeEach(() => {
     mocks.connections = []
@@ -135,6 +144,7 @@ describe('TricountTab', () => {
     mocks.createMutateAsync.mockReset()
     mocks.syncMutateAsync.mockReset()
     mocks.matchMutateAsync.mockReset().mockResolvedValue(undefined)
+    mocks.removeMutateAsync.mockReset().mockResolvedValue(undefined)
     mocks.unlinkMutateAsync.mockReset().mockResolvedValue(undefined)
     mocks.ignoreMutateAsync.mockReset().mockResolvedValue(undefined)
     mocks.deleteMutateAsync.mockReset().mockResolvedValue(undefined)
@@ -216,7 +226,7 @@ describe('TricountTab', () => {
     mocks.entriesByStatus = {
       NEEDS_REVIEW: {
         counts,
-        gapSummary: { amount: 0, balanceImpact: 0 },
+        gapSummary: NO_GAPS,
         entries: [
           {
             id: 42,
@@ -230,6 +240,7 @@ describe('TricountTab', () => {
             selfShare: 20,
             otherShare: 20,
             matchStatus: 'NEEDS_REVIEW',
+            matchedTransactions: [],
             candidates: [
               {
                 transactionId: 99,
@@ -249,7 +260,7 @@ describe('TricountTab', () => {
       },
       MATCHED: {
         counts,
-        gapSummary: { amount: 0, balanceImpact: 0 },
+        gapSummary: NO_GAPS,
         entries: [
           {
             id: 55,
@@ -264,7 +275,7 @@ describe('TricountTab', () => {
             otherShare: 25,
             matchStatus: 'MATCHED_EXACT',
             matchScore: 110,
-            matchedTransaction: {
+            matchedTransactions: [{
               id: 201,
               accountId: 1,
               accountName: 'Personal Bank',
@@ -273,8 +284,7 @@ describe('TricountTab', () => {
               amount: -25,
               currency: 'EUR',
               personalSharePercent: 50,
-            },
-            splitTransaction: {
+            }, {
               id: 203,
               accountId: 2,
               accountName: 'Meal vouchers',
@@ -283,14 +293,14 @@ describe('TricountTab', () => {
               amount: -25,
               currency: 'EUR',
               personalSharePercent: 50,
-            },
+            }],
             candidates: [],
           },
         ],
       },
       IGNORED: {
         counts,
-        gapSummary: { amount: 0, balanceImpact: 0 },
+        gapSummary: NO_GAPS,
         entries: [
           {
             id: 66,
@@ -304,6 +314,7 @@ describe('TricountTab', () => {
             selfShare: 9,
             otherShare: 9,
             matchStatus: 'IGNORED',
+            matchedTransactions: [],
             candidates: [],
           },
         ],
@@ -332,7 +343,7 @@ describe('TricountTab', () => {
     expect(screen.getByText('BOUTIQUE CADEAUX')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.review.link' }))
     await waitFor(() =>
-      expect(mocks.matchMutateAsync).toHaveBeenCalledWith({ entryId: 42, transactionId: 99 }),
+      expect(mocks.matchMutateAsync).toHaveBeenCalledWith({ entryId: 42, transactionIds: [99] }),
     )
     fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.review.ignore' }))
     await waitFor(() => expect(mocks.ignoreMutateAsync).toHaveBeenCalledWith(42))
@@ -350,12 +361,29 @@ describe('TricountTab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.unlinkAction' }))
     await waitFor(() => expect(mocks.unlinkMutateAsync).toHaveBeenCalledWith(55))
 
-    // Click Edit (Remap) -> pick candidate 202
-    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.remapAction' }))
-    expect(screen.getByText('CB AUCHAN COURSES')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.review.link' }))
+    // Both legs add up, and one can be taken off.
+    expect(screen.getByText('sync.tricount.links.bankTotal')).toBeInTheDocument()
+    const removeButtons = screen.getAllByRole('button', { name: 'sync.tricount.links.remove' })
+    expect(removeButtons).toHaveLength(2)
+    fireEvent.click(removeButtons[1])
     await waitFor(() =>
-      expect(mocks.matchMutateAsync).toHaveBeenCalledWith({ entryId: 55, transactionId: 202 }),
+      expect(mocks.removeMutateAsync).toHaveBeenCalledWith({ entryId: 55, transactionId: 203 }),
+    )
+
+    // Edit: swap the voucher for candidate 202.
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.remapAction' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('button', { name: 'sync.tricount.links.save:2' })).toBeDisabled()
+    fireEvent.click(dialog.getAllByRole('button', { name: 'sync.tricount.links.remove' })[1])
+    fireEvent.click(dialog.getByRole('button', { name: 'sync.tricount.links.add' }))
+    expect(dialog.getByText('CB AUCHAN COURSES')).toBeInTheDocument()
+    expect(dialog.getByText(/links\.exceeds/)).toBeInTheDocument()
+    fireEvent.click(dialog.getByRole('button', { name: 'sync.tricount.links.save:2' }))
+    await waitFor(() =>
+      expect(mocks.matchMutateAsync).toHaveBeenCalledWith({
+        entryId: 55,
+        transactionIds: [201, 202],
+      }),
     )
 
     // Switch to IGNORED tab and click Restore
@@ -367,25 +395,62 @@ describe('TricountTab', () => {
     await waitFor(() => expect(mocks.unlinkMutateAsync).toHaveBeenCalledWith(66))
   })
 
-  it('lists the amount gaps with what they change for the balance', () => {
+  it('lists the amount gaps by direction and guides to the missing transaction', async () => {
     const counts = {
-      all: 1, needsReview: 0, matched: 1, coPayerImported: 0, settlement: 0, ignored: 0, gaps: 1,
+      all: 2, needsReview: 0, matched: 2, coPayerImported: 0, settlement: 0, ignored: 0, gaps: 2,
     }
     const entry: TricountEntryDetail = {
       id: 55,
       externalUuid: 'entry-gap-1',
       entryDate: '2026-01-10',
       entryType: 'NORMAL',
-      description: 'Bakery',
+      description: 'Deliveroo',
       payerName: 'Alice',
-      totalAmount: 11.9,
+      totalAmount: 38.96,
       currency: 'EUR',
-      selfShare: 5.95,
-      otherShare: 5.95,
+      selfShare: 19.48,
+      otherShare: 19.48,
       matchStatus: 'MATCHED_MANUAL',
-      gap: { bankAmount: 11.19, amount: 0.71, balanceImpact: 0.36 },
+      matchedTransactions: [
+        {
+          id: 301,
+          accountId: 2,
+          accountName: 'Meal vouchers',
+          date: '2026-01-10',
+          description: 'DELIVEROO VOUCHER',
+          amount: -25,
+          currency: 'EUR',
+          personalSharePercent: 22.08,
+        },
+      ],
+      gap: { bankAmount: 25, amount: 13.96, balanceImpact: 6.98 },
       candidates: [],
     }
+    const partial: TricountEntryDetail = {
+      ...entry,
+      id: 56,
+      externalUuid: 'entry-gap-2',
+      description: 'Groceries',
+      totalAmount: 35,
+      matchedTransactions: [
+        { ...entry.matchedTransactions[0], id: 302, description: 'CB MARKET', amount: -72.82 },
+      ],
+      gap: { bankAmount: 72.82, amount: -37.82, balanceImpact: -18.91 },
+    }
+    mocks.candidates = [
+      {
+        transactionId: 303,
+        accountId: 1,
+        accountName: 'Personal Bank',
+        date: '2026-01-12',
+        description: 'PAIEMENT CB 1001 DELIVEROO',
+        amount: -13.96,
+        currency: 'EUR',
+        score: 95,
+        resultingPersonalSharePercent: 50,
+        resultingPersonalAmount: -6.98,
+      },
+    ]
     mocks.connections = [
       {
         id: 7,
@@ -394,31 +459,70 @@ describe('TricountTab', () => {
         currency: 'EUR',
         selfAlias: 'Alice',
         autoNeutralizeSettlements: true,
-        matchedCount: 1,
+        matchedCount: 2,
         coPayerImportedCount: 0,
         needsReviewCount: 0,
         settlementCount: 0,
         ignoredCount: 0,
       },
     ]
-    const gapSummary = { amount: 0.71, balanceImpact: 0.36 }
+    const gapSummary = {
+      count: 2,
+      amount: -23.86,
+      balanceImpact: -11.93,
+      tricountAboveBank: { count: 1, amount: 13.96, balanceImpact: 6.98 },
+      bankAboveTricount: { count: 1, amount: -37.82, balanceImpact: -18.91 },
+    }
     mocks.entriesByStatus = {
-      MATCHED: { counts, gapSummary, entries: [entry] },
-      GAP: { counts, gapSummary, entries: [entry] },
+      MATCHED: { counts, gapSummary, entries: [entry, partial] },
+      GAP: { counts, gapSummary, entries: [entry, partial] },
     }
     render(<TricountTab />)
-    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.toggle:1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.toggle:2' }))
     expect(screen.queryByText('sync.tricount.gaps.total')).not.toBeInTheDocument()
 
-    const tab = screen.getByRole('tab', { name: 'sync.tricount.entries.tabGaps:1' })
+    const tab = screen.getByRole('tab', { name: 'sync.tricount.entries.tabGaps:2' })
     fireEvent.mouseDown(tab)
     fireEvent.click(tab)
     expect(mocks.lastEntriesCall.status).toBe('GAP')
-    expect(screen.getByText(/^\+\D0\.71$/)).toBeInTheDocument()
-    expect(screen.getByText(/^\+\D0\.36$/)).toBeInTheDocument()
+    expect(screen.getByText('Deliveroo')).toBeInTheDocument()
+    expect(screen.getByText('Groceries')).toBeInTheDocument()
+
+    // Partial purchases on their own, with their own subtotal.
+    const pill = (id: string) =>
+      screen.getByRole('button', { name: `sync.tricount.gaps.filters.${id}` })
+    fireEvent.click(pill('bankAboveTricount:1'))
+    expect(pill('bankAboveTricount:1')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('Deliveroo')).not.toBeInTheDocument()
+    expect(screen.getByText('sync.tricount.gaps.inCopayerFavour')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'sync.tricount.links.complementAction' }),
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(pill('tricountAboveBank:1'))
+    expect(screen.queryByText('Groceries')).not.toBeInTheDocument()
+    expect(screen.getByText(/^\+\D13\.96$/)).toBeInTheDocument()
+    expect(screen.getByText(/^\+\D6\.98$/)).toBeInTheDocument()
     expect(screen.getByText('sync.tricount.gaps.inYourFavour')).toBeInTheDocument()
-    expect(screen.getByText(/gaps\.line \D11\.90 \D11\.19/)).toBeInTheDocument()
-    expect(screen.getByText(/gaps\.lineGap \+\D0\.71 \+\D0\.36/)).toBeInTheDocument()
+    expect(screen.getByText(/gaps\.line \D38\.96 \D25\.00/)).toBeInTheDocument()
+    expect(screen.getByText(/gaps\.lineGap \+\D13\.96 \+\D6\.98/)).toBeInTheDocument()
+
+    // The missing part leads to the card payment.
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.links.complementAction' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(mocks.lastCovered).toBe(25)
+    expect(dialog.getByText(/links\.remaining/)).toHaveTextContent('13.96')
+    expect(dialog.getByText('sync.tricount.links.exactComplement')).toBeInTheDocument()
+    fireEvent.click(dialog.getByRole('button', { name: 'sync.tricount.links.add' }))
+    expect(dialog.getByText(/links\.remaining/)).toHaveTextContent('0.00')
+    expect(mocks.lastCovered).toBe(38.96)
+    fireEvent.click(dialog.getByRole('button', { name: 'sync.tricount.links.save:2' }))
+    await waitFor(() =>
+      expect(mocks.matchMutateAsync).toHaveBeenCalledWith({
+        entryId: 55,
+        transactionIds: [301, 303],
+      }),
+    )
   })
 
   it('opens the settlement breakdown modal from the Settlements tab and displays summary and items', async () => {
@@ -450,7 +554,7 @@ describe('TricountTab', () => {
     mocks.entriesByStatus = {
       SETTLEMENT: {
         counts,
-        gapSummary: { amount: 0, balanceImpact: 0 },
+        gapSummary: NO_GAPS,
         entries: [
           {
             id: 901,
@@ -464,7 +568,7 @@ describe('TricountTab', () => {
             selfShare: 344.28,
             otherShare: 0,
             matchStatus: 'SETTLEMENT',
-            matchedTransaction: {
+            matchedTransactions: [{
               id: 500,
               accountId: 1,
               accountName: 'BoursoBank',
@@ -473,7 +577,7 @@ describe('TricountTab', () => {
               amount: 344.28,
               currency: 'EUR',
               personalSharePercent: 0,
-            },
+            }],
             candidates: [],
           },
         ],

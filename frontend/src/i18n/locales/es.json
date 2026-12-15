@@ -1596,9 +1596,9 @@
         "unlinkAction": "Desvincular",
         "restoreAction": "Restaurar",
         "searchMatchAction": "Elegir operación",
-        "unlinked": "Vínculo eliminado y parte bancaria restablecida.",
+        "unlinked": "Vínculo eliminado. La sincronización no lo repetirá.",
         "restored": "Entrada restaurada en Por revisar.",
-        "remapTitle": "Vincular a una transacción bancaria",
+        "remapTitle": "Transacciones bancarias del gasto",
         "remapSearchLabel": "Buscar transacciones bancarias",
         "remapSearchPlaceholder": "Comercio, descripción o nombre de cuenta...",
         "remapEmpty": "No se encontraron transacciones elegibles.",
@@ -1632,14 +1632,38 @@
         "error": "No se pudo cargar el desglose de este reembolso."
       },
       "gaps": {
-        "total": "Diferencia total (Tricount menos banco)",
+        "total": "Diferencia (Tricount menos banco)",
         "impact": "Impacto supuesto en el saldo",
         "inYourFavour": "a su favor",
         "inCopayerFavour": "a favor de la otra persona",
-        "hint": "Corrija el importe en Tricount y sincronice: la entrada y su parte se actualizan.",
         "empty": "Cada entrada vinculada tiene el importe que muestra el banco.",
         "line": "Tricount ({{tricount}}) vs. banco ({{bank}})",
-        "lineGap": "Diferencia ({{gap}}, impacto de la otra persona {{impact}})"
+        "lineGap": "Diferencia ({{gap}}, impacto de la otra persona {{impact}})",
+        "filterLabel": "Filtrar las diferencias",
+        "filters": {
+          "all": "Todas ({{count}})",
+          "tricountAboveBank": "Tricount > banco, por revisar ({{count}})",
+          "bankAboveTricount": "Compras parciales, banco > Tricount ({{count}})"
+        },
+        "hints": {
+          "all": "Una diferencia desaparece cuando las transacciones vinculadas cubren el importe de Tricount.",
+          "tricountAboveBank": "Probablemente falta una transacción (vale de comida, segundo cargo bancario): añádala. Si no, corrija el importe en Tricount y sincronice.",
+          "bankAboveTricount": "Solo se comparte una parte de la compra: si es intencionado, no hay nada que hacer, su parte ya lo tiene en cuenta."
+        }
+      },
+      "links": {
+        "chosen": "Transacciones elegidas",
+        "none": "Ninguna transacción elegida.",
+        "remaining": "Queda por conciliar",
+        "exceeds": "Por encima del importe de Tricount",
+        "add": "Añadir",
+        "remove": "Quitar {{label}}",
+        "removed": "Transacción quitada. La sincronización no volverá a vincularla a este gasto.",
+        "save_one": "Vincular {{count}} transacción",
+        "save_other": "Vincular {{count}} transacciones",
+        "exactComplement": "Complemento exacto",
+        "complementAction": "Complemento",
+        "bankTotal": "Total banco"
       }
     },
     "swile": {

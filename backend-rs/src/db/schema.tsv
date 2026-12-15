@@ -764,6 +764,12 @@ column	tricount_entry	self_share	numeric
 column	tricount_entry	split_transaction_id	int8
 column	tricount_entry	total_amount	numeric
 column	tricount_entry	updated_at	timestamptz
+column	tricount_entry_rejection	created_at	timestamptz
+column	tricount_entry_rejection	entry_id	int8
+column	tricount_entry_rejection	transaction_id	int8
+column	tricount_entry_transaction	created_at	timestamptz
+column	tricount_entry_transaction	entry_id	int8
+column	tricount_entry_transaction	transaction_id	int8
 column	user_identity	created_at	timestamptz
 column	user_identity	display_name	varchar
 column	user_identity	email	varchar

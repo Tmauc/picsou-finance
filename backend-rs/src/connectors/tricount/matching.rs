@@ -1,18 +1,21 @@
 //! 4-pass bank transaction matching for self-paid Tricount entries.
 //!
 //! - Embedded card dates (`PAIEMENT CB 0212`, `PAIEMENT PSC 2510`, `DU 050621`) are parsed from
-//!   `description` and compared alongside the posted date (`min(|posted - entry|, |cb - entry|)`).
+//!   `description`. When there is one it is the date of the purchase, and the posted date is ignored.
+//! - The sync only offers an expense the card purchases ([`is_purchase`]): no transfer, direct debit
+//!   or cash withdrawal. The member can still link those by hand.
 //! - Pass 1 (Exact): `|bank - total| <= 0.05 EUR` within `±5 days`, or exact to the cent
 //!   (`<= 0.01 EUR`) within `±10 days` (scoring higher for smaller date offsets).
 //! - Pass 2 (Safe rounded / partial ticket): `effective_day_diff <= 3 days`,
 //!   `bank >= total - 2.00`, `bank <= max(total * 2.5, total + 45.00)`, with a strict guardrail
 //!   rejecting subscription/loan candidates and requiring a compatible domain bucket or a common
-//!   normalized token of at least 4 characters, plus an unambiguous score margin (>= 10 pts).
+//!   normalized token of at least 4 characters, plus an unambiguous score margin (>= 10 pts). More
+//!   than 10 EUR apart, the same kind of shop is only enough for groceries (a mixed basket).
 //! - Pass 3 (Needs review): no silent guessing — queued for 1-click manual linking or ignoring.
-//! - Pass 4 (Split payment, [`match_split_payment`]): an expense above the 25 EUR daily
-//!   meal-voucher cap that no single transaction explains, paid by a voucher plus a bank card. It
-//!   runs once passes 1-3 have seen every entry, so a pair never takes a transaction that matches
-//!   another entry on its own.
+//! - Pass 4 (Split payment, [`match_split_payment`]): an expense that no single transaction
+//!   explains, paid by a meal voucher plus a bank card (above the 25 EUR daily voucher cap), or
+//!   debited twice by the same merchant. It runs once passes 1-3 have seen every entry, so a pair
+//!   never takes a transaction that matches another entry on its own.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -48,14 +51,15 @@ pub struct BankCandidate {
     pub counterparty: Option<String>,
     pub category_slug: Option<String>,
     pub personal_share_manual: bool,
+    /// Its category is an internal transfer.
+    pub is_transfer: bool,
     /// None when the transaction can be no part of a split payment (savings account, transfer).
     pub split_leg: Option<SplitLeg>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitMatch {
-    pub voucher_tx_id: i64,
-    pub bank_tx_id: i64,
+    pub tx_ids: [i64; 2],
     pub score: i32,
 }
 
@@ -98,6 +102,11 @@ static EMBEDDED_DDMM_RX: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid embedded DDMM regex")
 });
 
+/// A label that starts with the purchase date, `0910 CAFE` (`DDMM`).
+static LEADING_DDMM_RX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i-u)^\s*(\d{2})(\d{2})\s+[A-Z]").expect("valid leading DDMM regex")
+});
+
 /// BNP-style `DU 050621` (`DDMMYY`) or `DU 05/06/21` / `DU 05/06/2021`.
 static EMBEDDED_DU_DMY_RX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i-u)\bDU\s+(\d{2})[/.-]?(\d{2})[/.-]?(\d{2,4})\b")
@@ -125,8 +134,16 @@ pub fn parse_embedded_card_date(description: &str, posted_date: NaiveDate) -> Op
         }
     }
 
-    // 2. Short `DDMM` after `PAIEMENT CB` / `PAIEMENT PSC` / `CARTE`.
-    if let Some(caps) = EMBEDDED_DDMM_RX.captures(description) {
+    // 2. Short `DDMM` after `PAIEMENT CB` / `PAIEMENT PSC` / `CARTE`, or at the start of the label.
+    // A shop name can start with four digits too: that one has to be shortly before the posted date.
+    let short = EMBEDDED_DDMM_RX
+        .captures(description)
+        .map(|caps| (caps, -45..=45))
+        .or_else(|| {
+            let caps = LEADING_DDMM_RX.captures(description)?;
+            Some((caps, -15..=0))
+        });
+    if let Some((caps, plausible_days)) = short {
         let day: u32 = caps[1].parse().ok()?;
         let month: u32 = caps[2].parse().ok()?;
         let base_year = posted_date.year();
@@ -140,7 +157,7 @@ pub fn parse_embedded_card_date(description: &str, posted_date: NaiveDate) -> Op
             });
         if let Some(dt) = best {
             // Guard against spurious 4-digit numbers far from posted_date.
-            if (dt - posted_date).num_days().abs() <= 45 {
+            if plausible_days.contains(&(dt - posted_date).num_days()) {
                 return Some(dt);
             }
         }
@@ -149,14 +166,11 @@ pub fn parse_embedded_card_date(description: &str, posted_date: NaiveDate) -> Op
     None
 }
 
-/// Effective day distance between a bank candidate and a Tricount entry date, using the minimum
-/// distance of the posted date and any embedded card purchase date (`DDMM` / `DDMMYY`).
+/// Days between a bank candidate and a Tricount entry: from the card purchase date of the label
+/// (`DDMM` / `DDMMYY`) when it has one, else from the posted date.
 pub fn effective_day_diff(cand: &BankCandidate, entry_date: NaiveDate) -> i64 {
-    let posted_diff = (cand.date - entry_date).num_days().abs();
-    match parse_embedded_card_date(&cand.description, cand.date) {
-        Some(cb_date) => posted_diff.min((cb_date - entry_date).num_days().abs()),
-        None => posted_diff,
-    }
+    let purchased = parse_embedded_card_date(&cand.description, cand.date).unwrap_or(cand.date);
+    (purchased - entry_date).num_days().abs()
 }
 
 /// Computes `clamp((bank - other_share) / bank * 100, 0, 100)` rounded to 4 decimal places.
@@ -632,6 +646,14 @@ pub fn match_entry(
         if !token_match && !bucket_match {
             continue;
         }
+        let amt_diff = (cand.abs_amount_eur - total_eur).abs();
+        // A cafe and a restaurant far apart in price are two purchases, not one.
+        if !token_match
+            && amt_diff > Decimal::from(10)
+            && !entry_buckets.contains(&DomainBucket::Groceries)
+        {
+            continue;
+        }
 
         let mut score = 50;
         score += match day_diff {
@@ -646,7 +668,6 @@ pub fn match_entry(
         if bucket_match {
             score += 15;
         }
-        let amt_diff = (cand.abs_amount_eur - total_eur).abs();
         if amt_diff <= Decimal::from(2) {
             score += 15;
         } else if amt_diff <= Decimal::from(10) {
@@ -675,8 +696,19 @@ pub fn match_entry(
     MatchOutcome::NeedsReview
 }
 
-/// Words of a bank label that announce a transfer or a direct debit, never a card purchase.
-const NOT_A_PURCHASE: &[&str] = &["vir", "virement", "prlv", "prelevement"];
+/// Words of a bank label that announce a transfer, a direct debit or a cash withdrawal, never a
+/// card purchase.
+const NOT_A_PURCHASE: &[&str] = &["vir", "virement", "prlv", "prelevement", "retrait", "dab"];
+
+/// Whether the sync may take this transaction for a shared expense without asking the member.
+pub fn is_purchase(cand: &BankCandidate) -> bool {
+    !cand.is_transfer
+        && !normalize_text(&candidate_text(cand))
+            .split_whitespace()
+            .any(|word| NOT_A_PURCHASE.contains(&word))
+}
+
+const SAME_MERCHANT: i32 = 15;
 
 /// What a text or a transaction says about the purchase, to tell whether two of them agree.
 struct Evidence {
@@ -697,11 +729,7 @@ impl Evidence {
     fn of_purchase(cand: &BankCandidate) -> Option<Self> {
         let raw = candidate_text(cand);
         let norm = normalize_text(&raw);
-        if is_forbidden_for_fuzzy(cand, &norm)
-            || norm
-                .split_whitespace()
-                .any(|word| NOT_A_PURCHASE.contains(&word))
-        {
+        if is_forbidden_for_fuzzy(cand, &norm) || !is_purchase(cand) {
             return None;
         }
         let mut buckets = buckets_for_text(&norm);
@@ -716,10 +744,10 @@ impl Evidence {
         })
     }
 
-    /// 15 for the same merchant word, 5 for the same kind of shop, 0 when nothing agrees.
+    /// [`SAME_MERCHANT`] for the same merchant word, 5 for the same kind of shop, 0 when nothing agrees.
     fn agreement(&self, other: &Self) -> i32 {
         if shares_common_token(&self.tokens, &other.tokens) {
-            15
+            SAME_MERCHANT
         } else if self.buckets.iter().any(|b| other.buckets.contains(b)) {
             5
         } else {
@@ -728,53 +756,69 @@ impl Evidence {
     }
 }
 
-/// Pass 4: the voucher and bank transactions that together paid a self-paid entry. The voucher is
-/// within the daily cap and ±2 days, the bank part within ±4 days, their sum within 1.50 EUR of
-/// the total. Among the entry and the two labels, at least two of the three pairs must agree on
-/// the merchant or the kind of shop. None when the best pair does not stand out.
+/// Pass 4: the two transactions that together paid a self-paid entry.
+///
+/// - A voucher and a bank card, above the daily voucher cap: the voucher within the cap and ±2 days,
+///   the bank part within ±4 days, their sum within 1.50 EUR of the total. Among the entry and the
+///   two labels, at least two of the three pairs must agree on the merchant or the kind of shop.
+/// - Two bank debits within ±4 days: they add up to the total to 0.05 EUR, and both name the merchant
+///   of the entry.
+///
+/// None when the best pair does not stand out.
 pub fn match_split_payment(
     entry_date: NaiveDate,
     entry_description: &str,
     total_eur: Decimal,
     candidates: &[BankCandidate],
 ) -> Option<SplitMatch> {
-    if total_eur <= Decimal::from(25) {
-        return None;
-    }
     let voucher_cap = Decimal::new(2505, 2); // 25.05
     let tolerance = Decimal::new(150, 2); // 1.50
     let cent_tolerance = Decimal::new(5, 2); // 0.05
 
-    let legs = |leg: SplitLeg, max_days: i64| -> Vec<(&BankCandidate, i64, Evidence)> {
+    struct Leg<'a> {
+        cand: &'a BankCandidate,
+        days: i32,
+        says: Evidence,
+    }
+    let legs = |leg: SplitLeg, max_days: i64| -> Vec<Leg<'_>> {
         candidates
             .iter()
             .filter(|c| c.split_leg == Some(leg) && c.abs_amount_eur > Decimal::ZERO)
-            .filter_map(|c| {
-                let days = effective_day_diff(c, entry_date);
-                (days <= max_days).then(|| Evidence::of_purchase(c).map(|e| (c, days, e)))?
+            .filter_map(|cand| {
+                let days = effective_day_diff(cand, entry_date);
+                if days > max_days {
+                    return None;
+                }
+                Some(Leg {
+                    cand,
+                    days: days as i32,
+                    says: Evidence::of_purchase(cand)?,
+                })
             })
             .collect()
     };
     let vouchers = legs(SplitLeg::Voucher, 2);
     let banks = legs(SplitLeg::Bank, 4);
     let entry = Evidence::of_entry(entry_description);
+    let gap_of =
+        |a: &Leg, b: &Leg| (a.cand.abs_amount_eur + b.cand.abs_amount_eur - total_eur).abs();
+    let agreements_of = |a: &Leg, b: &Leg| {
+        [
+            entry.agreement(&a.says),
+            entry.agreement(&b.says),
+            a.says.agreement(&b.says),
+        ]
+    };
 
     let mut pairs: Vec<SplitMatch> = Vec::new();
-    for (voucher, voucher_days, voucher_says) in &vouchers {
-        if voucher.abs_amount_eur > voucher_cap {
+    for voucher in &vouchers {
+        if total_eur <= Decimal::from(25) || voucher.cand.abs_amount_eur > voucher_cap {
             continue;
         }
-        for (bank, bank_days, bank_says) in &banks {
-            let gap = (voucher.abs_amount_eur + bank.abs_amount_eur - total_eur).abs();
-            if gap > tolerance {
-                continue;
-            }
-            let agreements = [
-                entry.agreement(voucher_says),
-                entry.agreement(bank_says),
-                voucher_says.agreement(bank_says),
-            ];
-            if agreements.iter().filter(|a| **a > 0).count() < 2 {
+        for bank in &banks {
+            let gap = gap_of(voucher, bank);
+            let agreements = agreements_of(voucher, bank);
+            if gap > tolerance || agreements.iter().filter(|a| **a > 0).count() < 2 {
                 continue;
             }
             let mut score = 60 + agreements.iter().sum::<i32>();
@@ -782,11 +826,24 @@ pub fn match_split_payment(
                 score += 20;
             }
             // A day apart on the voucher side is enough to tell two vouchers of the cap amount.
-            score -= (*voucher_days as i32) * 10 + (*bank_days as i32) * 5;
+            score -= voucher.days * 10 + bank.days * 5;
             pairs.push(SplitMatch {
-                voucher_tx_id: voucher.tx_id,
-                bank_tx_id: bank.tx_id,
+                tx_ids: [voucher.cand.tx_id, bank.cand.tx_id],
                 score,
+            });
+        }
+    }
+    for (i, first) in banks.iter().enumerate() {
+        for second in &banks[i + 1..] {
+            let agreements = agreements_of(first, second);
+            if gap_of(first, second) > cent_tolerance
+                || agreements.iter().any(|a| *a != SAME_MERCHANT)
+            {
+                continue;
+            }
+            pairs.push(SplitMatch {
+                tx_ids: [first.cand.tx_id, second.cand.tx_id],
+                score: 80 + agreements.iter().sum::<i32>() - (first.days + second.days) * 5,
             });
         }
     }
@@ -995,6 +1052,7 @@ mod tests {
             counterparty: None,
             category_slug: category_slug.map(str::to_owned),
             personal_share_manual: false,
+            is_transfer: false,
             split_leg: None,
         }
     }
@@ -1014,7 +1072,7 @@ mod tests {
 
     fn split(description: &str, total: &str, candidates: &[BankCandidate]) -> Option<(i64, i64)> {
         match_split_payment(day("2026-01-10"), description, d(total), candidates)
-            .map(|m| (m.voucher_tx_id, m.bank_tx_id))
+            .map(|m| m.tx_ids.into())
     }
 
     #[test]
@@ -1079,6 +1137,85 @@ mod tests {
             leg(2, Bank, "2026-01-10", "10.00", "CB AUCHAN"),
         ];
         assert_eq!(split("Auchan", "25.00", &small), None);
+    }
+
+    #[test]
+    fn pass4_adds_up_two_debits_of_the_merchant_the_entry_names() {
+        use SplitLeg::Bank;
+        let debits = [
+            leg(1, Bank, "2026-01-10", "12.40", "CB AMAZON MARKETPLACE"),
+            leg(2, Bank, "2026-01-12", "7.60", "CB AMAZON EU"),
+        ];
+        assert_eq!(split("Amazon", "20.00", &debits), Some((1, 2)));
+        // Close is not enough without a voucher, nor is the same kind of shop.
+        assert_eq!(split("Amazon", "20.10", &debits), None);
+        let shops = [
+            leg(1, Bank, "2026-01-10", "12.40", "CB MONOPRIX"),
+            leg(2, Bank, "2026-01-10", "7.60", "CB FRANPRIX"),
+        ];
+        assert_eq!(split("Courses", "20.00", &shops), None);
+    }
+
+    #[test]
+    fn a_transfer_a_direct_debit_or_a_withdrawal_is_no_purchase() {
+        for label in [
+            "VIR EAU - THOMAS",
+            "VIREMENT SEPA",
+            "PRLV SEPA EAU",
+            "PRÉLÈVEMENT GAZ",
+            "RETRAIT DAB 0510",
+            "DAB PARIS",
+        ] {
+            assert!(
+                !is_purchase(&cand(1, "2026-01-10", "13", label, None)),
+                "{label}"
+            );
+        }
+        let mut bought = cand(1, "2026-01-10", "13", "CB VIRGIN DABBA", None);
+        assert!(is_purchase(&bought));
+        bought.is_transfer = true;
+        assert!(!is_purchase(&bought));
+    }
+
+    #[test]
+    fn the_card_date_of_the_label_replaces_the_posted_date() {
+        // Posted the day before the entry, but bought seven days before it.
+        for label in ["0910 CAFE ETI", "PAIEMENT CB 0910 CAFE ETI"] {
+            let cafe = cand(1, "2026-10-15", "39.50", label, Some("restaurants"));
+            assert_eq!(effective_day_diff(&cafe, day("2026-10-16")), 7, "{label}");
+            assert_eq!(
+                match_entry(day("2026-10-16"), "Deliveroo", d("39"), &[cafe]),
+                MatchOutcome::NeedsReview
+            );
+        }
+        // Four digits that are no date shortly before the posted one belong to the shop's name.
+        let shop = cand(1, "2026-10-15", "39", "1001 PIZZAS", None);
+        assert_eq!(effective_day_diff(&shop, day("2026-10-15")), 0);
+    }
+
+    #[test]
+    fn pass2_refuses_another_restaurant_at_another_price() {
+        let cafe = |amount| cand(1, "2026-10-16", amount, "CAFE ETI", Some("restaurants"));
+        let outcome =
+            |amount| match_entry(day("2026-10-16"), "Deliveroo", d("39"), &[cafe(amount)]);
+        assert_eq!(outcome("49.50"), MatchOutcome::NeedsReview);
+        assert!(matches!(
+            outcome("40.00"),
+            MatchOutcome::MatchedFuzzy { .. }
+        ));
+    }
+
+    #[test]
+    fn every_transaction_of_a_split_gets_the_share_of_the_whole() {
+        // 25.00 + 13.96 for 38.96 shared in half, then three debits of a partly shared basket.
+        assert_eq!(
+            compute_personal_share_percent(d("38.96"), d("19.48")),
+            d("50")
+        );
+        assert_eq!(
+            compute_personal_share_percent(d("30.10") + d("22.72") + d("20.00"), d("17.50")),
+            d("75.9681")
+        );
     }
 
     #[test]

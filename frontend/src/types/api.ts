@@ -3057,16 +3057,26 @@ export interface TricountEntryDetail {
   otherShare: number
   matchStatus: TricountMatchStatus
   matchScore?: number | null
-  matchedTransaction?: TricountMatchedTransaction | null
-  /** Bank card leg of a purchase paid partly by meal voucher; absent for a single payment. */
-  splitTransaction?: TricountMatchedTransaction | null
+  /** Every transaction linked to the entry. */
+  matchedTransactions: TricountMatchedTransaction[]
   gap?: TricountAmountGap | null
   candidates: TricountReviewCandidate[]
 }
 
+export interface TricountGapTotals {
+  count: number
+  amount: number
+  balanceImpact: number
+}
+
 export interface TricountEntriesResponse {
   counts: TricountEntryCounts
-  gapSummary: Omit<TricountAmountGap, 'bankAmount'>
+  gapSummary: TricountGapTotals & {
+    /** Tricount above the bank: a transaction is missing, or the amount is mistyped. */
+    tricountAboveBank: TricountGapTotals
+    /** The bank above Tricount: only a part of the purchase is shared. */
+    bankAboveTricount: TricountGapTotals
+  }
   entries: TricountEntryDetail[]
 }
 

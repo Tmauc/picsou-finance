@@ -10,7 +10,7 @@ production database.
 | Upstream base of the fork | `3faa5222`, release 1.3.12 |
 | Delivered branch | `mauc` |
 | Images | `ghcr.io/tmauc/picsou-finance:mauc`, `ghcr.io/tmauc/picsou-finance/amundi-auth:mauc` |
-| Added migrations | PostgreSQL `V9171` to `V9177`, SQLite `V9018` to `V9023` |
+| Added migrations | PostgreSQL `V9171` to `V9178`, SQLite `V9018` to `V9024` |
 | New dependencies | none, neither Cargo nor npm |
 | Sent upstream | never: no push, no pull request |
 
@@ -55,12 +55,18 @@ Notes: [ownership shares](docs/features/account-ownership-shares.md), [budget](d
 ## 2. Tricount connector
 
 Code: `backend-rs/src/connectors/tricount/`, `frontend/src/pages/sync/TricountTab.tsx`. Migrations
-`V9173` and `V9176`. Note: [docs/features/tricount.md](docs/features/tricount.md).
+`V9173`, `V9176` and `V9178`. Note: [docs/features/tricount.md](docs/features/tricount.md).
 
 - **Read from a sharing link**, no password. The key of the link is never logged.
 - **Matching in 4 passes**: exact amount; close amount and same merchant or kind of shop; ranked
-  candidates to pick by hand; a `Swile + card` pair that adds up to the expense. The `DDMM` date
-  written in a card label counts as the purchase date.
+  candidates to pick by hand; a pair that adds up to the expense, `Swile + card` or two debits of the
+  same merchant. The `DDMM` date written in a card label is the purchase date.
+- **Only card purchases are matched to an expense without asking**: no transfer, direct debit or cash
+  withdrawal. They can still be linked by hand.
+- **One entry, several transactions** (`V9178`, `tricount_entry_transaction`): add or remove a
+  transaction by hand, with what is left to match. All get the share of the whole.
+- **A refused link stays refused** (`tricount_entry_rejection`): the sync never makes again a link the
+  member undid.
 - **Co-payer account**, budget only and outside net worth: the member's part of what others paid.
 - **Reimbursements neutralised both ways**, sent or received (share 0 and the internal transfer
   category).
@@ -68,8 +74,9 @@ Code: `backend-rs/src/connectors/tricount/`, `frontend/src/pages/sync/TricountTa
   another transaction, and a **Breakdown** of what a reimbursement settles.
 - **Entries edited or removed in Tricount**: their effects are undone at the next sync. A corrected
   amount also updates the share of an expense linked by hand.
-- **Amount gaps**: an expense 0.05 EUR or more away from its bank transaction is listed in its own tab,
-  with the effect on the balance and the total.
+- **Amount gaps**: an expense 0.05 EUR or more away from the sum of its bank transactions is listed in
+  its own tab, with the effect on the balance. A filter sets apart what to check (Tricount above the
+  bank) from partial purchases (the bank above Tricount), each with its total.
 - A share or a category chosen by hand is never overwritten.
 
 ## 3. Swile connector
@@ -143,7 +150,7 @@ but only to an image that knows every migration already applied.
 ### Migration inventory
 
 `V9171` to `V9176` are **deployed in production**, under their former numbers `V171` to `V176`, and
-`V9177` ships with the next image: never change their content, not even a comment, because the checksum
+`V9177` and `V9178` ship with the next images: never change their content, not even a comment, because the checksum
 is verified at startup.
 
 | PostgreSQL | SQLite | Content | Flyway checksum |
@@ -155,6 +162,7 @@ is verified at startup.
 | `V9175__create_swile_connector` | `V9021` | `swile_connection` | `-1237654041` |
 | `V9176__add_tricount_split_transaction` | `V9022` | `tricount_entry.split_transaction_id` | `-233450575` |
 | `V9177__account_status_and_envelope_scope` | `V9023` | `account.status`, `account.closed_at`, `budget.scope` | `741542862` |
+| `V9178__tricount_multi_links` | `V9024` | `tricount_entry_transaction` (filled from the existing links), `tricount_entry_rejection` | `-937031009` |
 
 ### The V171 collision, solved
 
@@ -190,7 +198,7 @@ know the new numbers.
 5. **Publish**: a rebased branch needs `git push --force-with-lease origin mauc`.
 
 There is nothing left to renumber. A new migration of the fork takes the next number of the range:
-`V9178` for PostgreSQL, `V9024` for SQLite, which `make new-migration NAME=…` picks by itself.
+`V9179` for PostgreSQL, `V9025` for SQLite, which `make new-migration NAME=…` picks by itself.
 
 ### Where the fork meets upstream 1.3.12
 

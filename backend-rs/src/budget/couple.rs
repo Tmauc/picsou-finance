@@ -213,12 +213,8 @@ impl TricountSpending {
 
     fn window(&self, months: usize, on_joint: &HashSet<i64>) -> TricountWindow {
         let (monthly_avg, categories) = self.over(months, |_| true);
-        let paid_by_joint = |e: &SharedExpense| {
-            e.transaction_ids
-                .iter()
-                .flatten()
-                .any(|id| on_joint.contains(id))
-        };
+        let paid_by_joint =
+            |e: &SharedExpense| e.transaction_ids.iter().any(|id| on_joint.contains(id));
         TricountWindow {
             months_covered: months.min(self.cycles.len()),
             monthly_avg,
