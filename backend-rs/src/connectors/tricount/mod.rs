@@ -1,4 +1,4 @@
-//! Native pure-HTTP Tricount connector: preview, connect, 3-pass bank matching,
+//! Native pure-HTTP Tricount connector: preview, connect, 4-pass bank matching,
 //! co-payer budget-only account sync, manual review queue, and settlement neutralization.
 
 pub mod client;
@@ -109,6 +109,7 @@ struct LinkedTxRow {
 struct EntryWithBudgetAccountRow {
     id: i64,
     entry_date: NaiveDate,
+    entry_type: String,
     description: String,
     total_amount: Decimal,
     currency: String,
@@ -124,6 +125,7 @@ struct EntryRow {
     id: i64,
     external_uuid: String,
     entry_date: NaiveDate,
+    entry_type: String,
     description: String,
     payer_name: String,
     total_amount: Decimal,
@@ -161,9 +163,6 @@ struct SettlementTxRow {
     description: String,
     merchant_label: Option<String>,
     counterparty: Option<String>,
-    category_id: Option<i64>,
-    personal_share_percent: Option<Decimal>,
-    personal_share_manual: bool,
     budget_neutral: bool,
 }
 
@@ -727,7 +726,8 @@ async fn linked_transaction_ids(
         .collect())
 }
 
-/// Loads eligible unlinked personal bank expense transactions for matching.
+/// Loads eligible unlinked personal bank transactions for matching, debits and credits alike:
+/// [`candidates_for`] keeps those an entry can be.
 /// Excludes hidden accounts, `budget_account_id`, co-owned accounts (`share < 100%`),
 /// budget-neutral rows, and transactions already linked to another `tricount_entry`.
 async fn load_eligible_candidates(
@@ -793,7 +793,7 @@ async fn load_eligible_candidates(
 
     let mut out = Vec::new();
     for tx in txs {
-        if tx.amount >= Decimal::ZERO {
+        if tx.amount.is_zero() {
             continue;
         }
         if already_linked_tx_ids.contains(&tx.id) {
@@ -850,7 +850,7 @@ async fn load_settlement_candidates(
 
     let rows: Vec<SettlementTxRow> = db::query_as(
         "SELECT id, date, amount, native_currency, description, merchant_label, counterparty, \
-         category_id, personal_share_percent, personal_share_manual, budget_neutral \
+         budget_neutral \
          FROM \"transaction\" \
          WHERE account_id = ANY($1) \
          ORDER BY date DESC, id DESC",
@@ -877,41 +877,40 @@ async fn load_settlement_candidates(
             description: row.description,
             merchant_label: row.merchant_label,
             counterparty: row.counterparty,
-            category_id: row.category_id,
-            personal_share_percent: row.personal_share_percent,
-            personal_share_manual: row.personal_share_manual,
             budget_neutral: row.budget_neutral,
         });
     }
     Ok(pool)
 }
 
-/// Neutralizes a settlement bank transaction so it counts for `0 EUR` in Budget / Cashflow
-/// in both directions: sets `personal_share_percent = 0` and, if its current category is not
-/// already of kind `TRANSFER`, reassigns it to the member's `TRANSFER` category (when present).
-/// Never modifies transactions locked with `personal_share_manual = true`.
+/// Neutralizes a settlement bank transaction so it counts for `0 EUR` in Budget / Cashflow in both
+/// directions: its personal share becomes 0 and, unless it already has a `TRANSFER` category or one
+/// the member chose, it gets the member's transfer category. A share the member typed locks the
+/// transaction. Returns whether anything changed.
 async fn neutralize_settlement_tx<'e>(
     tx: &mut crate::db::DbTx<'e>,
     tx_id: i64,
-    current_category_id: Option<i64>,
-    current_personal_share: Option<Decimal>,
-    personal_share_manual: bool,
     transfer_category_ids: &HashSet<i64>,
     default_transfer_category_id: Option<i64>,
 ) -> sqlx::Result<bool> {
-    if personal_share_manual {
+    let (category_id, category_manual, share, share_manual): (
+        Option<i64>,
+        bool,
+        Option<Decimal>,
+        bool,
+    ) = db::query_as(
+        "SELECT category_id, category_manual, personal_share_percent, personal_share_manual \
+         FROM \"transaction\" WHERE id = $1",
+    )
+    .bind(tx_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if share_manual {
         return Ok(false);
     }
-    let already_transfer =
-        current_category_id.is_some_and(|cid| transfer_category_ids.contains(&cid));
-    let next_category_id = if already_transfer {
-        None
-    } else {
-        default_transfer_category_id
-    };
-    let share_needs_update = current_personal_share != Some(Decimal::ZERO);
-
-    if let Some(cat_id) = next_category_id {
+    let keeps_category =
+        category_manual || category_id.is_some_and(|id| transfer_category_ids.contains(&id));
+    if let Some(transfer_id) = default_transfer_category_id.filter(|_| !keeps_category) {
         db::query(
             "UPDATE \"transaction\" \
              SET personal_share_percent = $2, category_id = $3, \
@@ -920,20 +919,133 @@ async fn neutralize_settlement_tx<'e>(
         )
         .bind(tx_id)
         .bind(Decimal::ZERO)
-        .bind(cat_id)
+        .bind(transfer_id)
         .execute(&mut *tx)
         .await?;
-        Ok(true)
-    } else if share_needs_update {
-        db::query("UPDATE \"transaction\" SET personal_share_percent = $2 WHERE id = $1")
-            .bind(tx_id)
-            .bind(Decimal::ZERO)
-            .execute(&mut *tx)
-            .await?;
-        Ok(true)
-    } else {
-        Ok(false)
+        return Ok(true);
     }
+    if share == Some(Decimal::ZERO) {
+        return Ok(false);
+    }
+    set_personal_share(&mut *tx, tx_id, Decimal::ZERO).await?;
+    Ok(true)
+}
+
+/// A registry entry seen by the member, with its amounts in EUR too.
+struct PreparedEntry {
+    external_uuid: String,
+    entry_date: NaiveDate,
+    entry_type: String,
+    description: String,
+    payer_name: String,
+    total_amount: Decimal,
+    currency: String,
+    self_share: Decimal,
+    other_share: Decimal,
+    total_eur: Decimal,
+    self_share_eur: Decimal,
+    other_share_eur: Decimal,
+    paid_by_self: bool,
+    copayer_names: Vec<String>,
+}
+
+/// What an entry does to the transactions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// Neutralizes a transfer between the members.
+    Settlement,
+    /// Adds the member's part to the budget account.
+    CoPayer,
+    /// Sets the member's part of their own bank transaction.
+    SelfPaid,
+    /// Nothing: the entry does not concern the member, or only them.
+    None,
+}
+
+impl Role {
+    fn of_status(match_status: &str) -> Self {
+        match match_status {
+            "SETTLEMENT" => Self::Settlement,
+            "IMPORTED_CO_PAYER" => Self::CoPayer,
+            "MATCHED_EXACT" | "MATCHED_FUZZY" | "MATCHED_MANUAL" => Self::SelfPaid,
+            _ => Self::None,
+        }
+    }
+}
+
+impl PreparedEntry {
+    fn role(&self) -> Role {
+        if self.entry_type == "BALANCE" {
+            Role::Settlement
+        } else if !self.paid_by_self && self.self_share_eur > Decimal::ZERO {
+            Role::CoPayer
+        } else if self.paid_by_self && self.other_share_eur > Decimal::ZERO {
+            Role::SelfPaid
+        } else {
+            Role::None
+        }
+    }
+}
+
+/// An expense is a debit of the bank account, an income received for the group a credit.
+fn moves_like(entry_type: &str, amount: Decimal) -> bool {
+    amount.is_sign_positive() == entry_type.eq_ignore_ascii_case("INCOME")
+}
+
+/// The transactions that can be this entry.
+fn candidates_for(entry_type: &str, candidates: &[BankCandidate]) -> Vec<BankCandidate> {
+    candidates
+        .iter()
+        .filter(|c| moves_like(entry_type, c.raw_amount))
+        .cloned()
+        .collect()
+}
+
+fn review_candidate(c: &BankCandidate, score: i32, other_share_eur: Decimal) -> ReviewCandidateDto {
+    let pct = compute_personal_share_percent(c.abs_amount_eur, other_share_eur);
+    let personal = set_scale((c.abs_amount_eur * pct) / Decimal::ONE_HUNDRED, 2, HALF_UP);
+    ReviewCandidateDto {
+        transaction_id: c.tx_id,
+        account_id: c.account_id,
+        account_name: c.account_name.clone(),
+        date: c.date,
+        description: c.description.clone(),
+        merchant_label: c.merchant_label.clone(),
+        amount: c.raw_amount,
+        currency: c.native_currency.clone(),
+        score,
+        resulting_personal_share_percent: pct,
+        resulting_personal_amount: if c.raw_amount.is_sign_negative() {
+            -personal
+        } else {
+            personal
+        },
+    }
+}
+
+/// Undoes what an entry did to the transactions: the co-payer's copy goes, and the member's own
+/// count in full again, unless they typed the share themselves.
+async fn release_transactions<'e>(
+    tx: &mut crate::db::DbTx<'e>,
+    entry: &EntryRow,
+) -> sqlx::Result<()> {
+    let linked = [entry.matched_transaction_id, entry.split_transaction_id];
+    for tx_id in linked.into_iter().flatten() {
+        match entry.match_status.as_str() {
+            "IMPORTED_CO_PAYER" => transactions::delete(&mut *tx, tx_id).await?,
+            "MATCHED_MANUAL" => clear_orphan_transaction_share(tx, tx_id, entry.id).await?,
+            _ => {
+                db::query(
+                    "UPDATE \"transaction\" SET personal_share_percent = NULL \
+                     WHERE id = $1 AND personal_share_manual = false",
+                )
+                .bind(tx_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn apply_registry_sync(
@@ -946,23 +1058,6 @@ async fn apply_registry_sync(
     let prices = &*state.ledger.prices;
 
     // Pre-convert entry amounts to EUR outside the write transaction (SQLite one-writer rule).
-    struct PreparedEntry {
-        external_uuid: String,
-        entry_date: NaiveDate,
-        entry_type: String,
-        description: String,
-        payer_name: String,
-        total_amount: Decimal,
-        currency: String,
-        self_share: Decimal,
-        other_share: Decimal,
-        total_eur: Decimal,
-        self_share_eur: Decimal,
-        other_share_eur: Decimal,
-        paid_by_self: bool,
-        copayer_names: Vec<String>,
-    }
-
     let self_norm = client::normalize_alias(&conn_row.self_alias);
     let fallback_copayers: Vec<String> = reg
         .members
@@ -1110,8 +1205,8 @@ async fn apply_registry_sync(
         })
         .map(|c| c.id);
 
-    let existing_entries: HashMap<String, EntryRow> = db::query_as::<EntryRow>(
-        "SELECT id, external_uuid, entry_date, description, \
+    let mut existing_entries: HashMap<String, EntryRow> = db::query_as::<EntryRow>(
+        "SELECT id, external_uuid, entry_date, entry_type, description, \
          payer_name, total_amount, currency, self_share, other_share, match_status, \
          matched_transaction_id, split_transaction_id, match_score \
          FROM tricount_entry WHERE connection_id = $1",
@@ -1122,6 +1217,38 @@ async fn apply_registry_sync(
     .into_iter()
     .map(|e| (e.external_uuid.clone(), e))
     .collect();
+
+    // Undo what an entry did once it left the Tricount, or once an edit gave it another role. Its
+    // transactions are candidates again from the next sync. No entry at all is an unusable answer
+    // rather than a Tricount emptied on purpose: nothing is undone then.
+    if !prepared.is_empty() {
+        let roles: HashMap<&str, Role> = prepared
+            .iter()
+            .map(|e| (e.external_uuid.as_str(), e.role()))
+            .collect();
+        let mut gone = Vec::new();
+        for (uuid, prev) in &mut existing_entries {
+            let role = roles.get(uuid.as_str()).copied();
+            let old_role = Role::of_status(&prev.match_status);
+            if role.is_some_and(|role| old_role == Role::None || old_role == role) {
+                continue;
+            }
+            release_transactions(&mut tx, prev).await?;
+            if role.is_none() {
+                gone.push(prev.id);
+                continue;
+            }
+            set_split_transaction(&mut tx, conn_row.id, uuid, None).await?;
+            prev.match_status = "NEEDS_REVIEW".to_owned();
+            prev.matched_transaction_id = None;
+            prev.split_transaction_id = None;
+        }
+        db::query("DELETE FROM tricount_entry WHERE id = ANY($1)")
+            .bind(&gone)
+            .execute(&mut tx)
+            .await?;
+        existing_entries.retain(|_, e| !gone.contains(&e.id));
+    }
 
     let mut matched_exact = 0usize;
     let mut matched_fuzzy = 0usize;
@@ -1174,155 +1301,51 @@ async fn apply_registry_sync(
 
         // 1. Settlement / BALANCE entry
         if entry.entry_type == "BALANCE" {
-            // Preserve an existing linked bank transaction if it still exists.
-            if let Some(prev) = existing
-                && let Some(prev_tx_id) = prev.matched_transaction_id
-            {
-                let existing_bank: Option<(Option<i64>, Option<Decimal>, bool)> = db::query_as(
-                    "SELECT category_id, personal_share_percent, personal_share_manual \
-                     FROM \"transaction\" WHERE id = $1",
-                )
-                .bind(prev_tx_id)
-                .fetch_optional(&mut tx)
-                .await?;
-                if let Some((cat_id, cur_share, is_manual)) = existing_bank {
-                    claimed_tx_ids.insert(prev_tx_id);
-                    if conn_row.auto_neutralize_settlements
-                        && neutralize_settlement_tx(
-                            &mut tx,
-                            prev_tx_id,
-                            cat_id,
-                            cur_share,
-                            is_manual,
-                            &transfer_category_ids,
-                            default_transfer_category_id,
-                        )
-                        .await?
-                    {
-                        settlements_neutralized += 1;
-                    }
-                    upsert_entry(
-                        &mut tx,
-                        conn_row.id,
-                        &entry.external_uuid,
-                        entry.entry_date,
-                        &entry.entry_type,
-                        &entry.description,
-                        &entry.payer_name,
-                        entry.total_amount,
-                        &entry.currency,
-                        entry.self_share,
-                        entry.other_share,
-                        "SETTLEMENT",
-                        Some(prev_tx_id),
-                        prev.match_score,
-                        now,
-                    )
-                    .await?;
-                    continue;
+            // A link is kept across syncs; the foreign key clears it when the transaction goes.
+            let (tx_id, score) = match existing {
+                Some(prev) if prev.matched_transaction_id.is_some() => {
+                    (prev.matched_transaction_id, prev.match_score)
                 }
-            }
-
-            // Otherwise use the pre-matched candidate (or try once more if an old link vanished).
-            let chosen = prematched_settlements.remove(&idx).or_else(|| {
-                if !conn_row.auto_neutralize_settlements || entry.total_eur <= settlement_min {
-                    return None;
-                }
-                let available: Vec<SettlementCandidate> = settlement_candidates
-                    .iter()
-                    .filter(|c| !claimed_tx_ids.contains(&c.tx_id))
-                    .cloned()
-                    .collect();
-                let direction = if entry.paid_by_self {
-                    SettlementDirection::Outgoing
-                } else {
-                    SettlementDirection::Incoming
-                };
-                match_settlement(
-                    entry.entry_date,
-                    entry.total_eur,
-                    direction,
-                    &entry.copayer_names,
-                    &available,
-                )
-                .inspect(|best| {
-                    claimed_tx_ids.insert(best.tx_id);
-                })
-            });
-
-            let (matched_tx_id, matched_score) = match chosen {
-                Some(best) => {
-                    if let Some(cand) = settlement_candidates.iter().find(|c| c.tx_id == best.tx_id)
-                        && neutralize_settlement_tx(
-                            &mut tx,
-                            cand.tx_id,
-                            cand.category_id,
-                            cand.personal_share_percent,
-                            cand.personal_share_manual,
-                            &transfer_category_ids,
-                            default_transfer_category_id,
-                        )
-                        .await?
-                    {
-                        settlements_neutralized += 1;
-                    }
-                    (Some(best.tx_id), Some(best.score))
-                }
-                None => (None, None),
+                _ => prematched_settlements
+                    .remove(&idx)
+                    .map_or((None, None), |best| (Some(best.tx_id), Some(best.score))),
             };
-
-            upsert_entry(
-                &mut tx,
-                conn_row.id,
-                &entry.external_uuid,
-                entry.entry_date,
-                &entry.entry_type,
-                &entry.description,
-                &entry.payer_name,
-                entry.total_amount,
-                &entry.currency,
-                entry.self_share,
-                entry.other_share,
-                "SETTLEMENT",
-                matched_tx_id,
-                matched_score,
-                now,
-            )
-            .await?;
+            if let Some(tx_id) = tx_id.filter(|_| conn_row.auto_neutralize_settlements)
+                && neutralize_settlement_tx(
+                    &mut tx,
+                    tx_id,
+                    &transfer_category_ids,
+                    default_transfer_category_id,
+                )
+                .await?
+            {
+                settlements_neutralized += 1;
+            }
+            upsert_entry(&mut tx, conn_row.id, entry, "SETTLEMENT", tx_id, score, now).await?;
             continue;
         }
 
-        // 2. Co-payer expense (paid by someone else, with self_share > 0)
-        if !entry.paid_by_self {
-            if entry.self_share_eur <= Decimal::ZERO {
-                upsert_entry(
-                    &mut tx,
-                    conn_row.id,
-                    &entry.external_uuid,
-                    entry.entry_date,
-                    &entry.entry_type,
-                    &entry.description,
-                    &entry.payer_name,
-                    entry.total_amount,
-                    &entry.currency,
-                    entry.self_share,
-                    entry.other_share,
-                    "IGNORED",
-                    None,
-                    None,
-                    now,
-                )
-                .await?;
-                continue;
-            }
+        // 2. Nothing for the member to share
+        let role = entry.role();
+        if role == Role::None {
+            upsert_entry(&mut tx, conn_row.id, entry, "IGNORED", None, None, now).await?;
+            continue;
+        }
 
+        // 3. Paid, or received, by someone else: the member's part goes to the budget account
+        if role == Role::CoPayer {
             let ext_id = format!("tricount:{}:{}", conn_row.id, entry.external_uuid);
             let tx_desc = if entry.payer_name.is_empty() {
                 format!("{} (Tricount)", entry.description)
             } else {
                 format!("{} (Tricount — {})", entry.description, entry.payer_name)
             };
-            let neg_amount = -set_scale(entry.self_share_eur, 2, HALF_UP);
+            let part = set_scale(entry.self_share_eur, 2, HALF_UP);
+            let amount = if entry.entry_type == "INCOME" {
+                part
+            } else {
+                -part
+            };
 
             let tx_id = match transactions::find_by_account_and_external_id(
                 &mut tx,
@@ -1334,7 +1357,7 @@ async fn apply_registry_sync(
                 Some(mut existing_tx) => {
                     existing_tx.date = entry.entry_date;
                     existing_tx.description = tx_desc.clone();
-                    existing_tx.amount = neg_amount;
+                    existing_tx.amount = amount;
                     if !existing_tx.category_manual && existing_tx.category_id.is_none() {
                         categorize::auto_categorize(&mut existing_tx, &cat_ctx);
                     }
@@ -1354,12 +1377,8 @@ async fn apply_registry_sync(
                     existing_tx.id
                 }
                 None => {
-                    let mut new_tx = NewTransaction::new(
-                        budget_account_id,
-                        entry.entry_date,
-                        &tx_desc,
-                        neg_amount,
-                    );
+                    let mut new_tx =
+                        NewTransaction::new(budget_account_id, entry.entry_date, &tx_desc, amount);
                     new_tx.external_id = Some(ext_id);
                     new_tx.native_currency = "EUR".to_owned();
                     new_tx.is_manual = false;
@@ -1373,15 +1392,7 @@ async fn apply_registry_sync(
             upsert_entry(
                 &mut tx,
                 conn_row.id,
-                &entry.external_uuid,
-                entry.entry_date,
-                &entry.entry_type,
-                &entry.description,
-                &entry.payer_name,
-                entry.total_amount,
-                &entry.currency,
-                entry.self_share,
-                entry.other_share,
+                entry,
                 "IMPORTED_CO_PAYER",
                 Some(tx_id),
                 None,
@@ -1392,29 +1403,7 @@ async fn apply_registry_sync(
             continue;
         }
 
-        // 3. Self-paid expense
-        if entry.other_share_eur <= Decimal::ZERO {
-            upsert_entry(
-                &mut tx,
-                conn_row.id,
-                &entry.external_uuid,
-                entry.entry_date,
-                &entry.entry_type,
-                &entry.description,
-                &entry.payer_name,
-                entry.total_amount,
-                &entry.currency,
-                entry.self_share,
-                entry.other_share,
-                "IGNORED",
-                None,
-                None,
-                now,
-            )
-            .await?;
-            continue;
-        }
-
+        // 4. Paid by the member.
         // Preserve MATCHED_MANUAL and IGNORED decisions across re-syncs.
         if let Some(prev) = existing
             && (prev.match_status == "MATCHED_MANUAL" || prev.match_status == "IGNORED")
@@ -1422,15 +1411,7 @@ async fn apply_registry_sync(
             upsert_entry(
                 &mut tx,
                 conn_row.id,
-                &entry.external_uuid,
-                entry.entry_date,
-                &entry.entry_type,
-                &entry.description,
-                &entry.payer_name,
-                entry.total_amount,
-                &entry.currency,
-                entry.self_share,
-                entry.other_share,
+                entry,
                 &prev.match_status,
                 prev.matched_transaction_id,
                 prev.match_score,
@@ -1466,15 +1447,7 @@ async fn apply_registry_sync(
                 upsert_entry(
                     &mut tx,
                     conn_row.id,
-                    &entry.external_uuid,
-                    entry.entry_date,
-                    &entry.entry_type,
-                    &entry.description,
-                    &entry.payer_name,
-                    entry.total_amount,
-                    &entry.currency,
-                    entry.self_share,
-                    entry.other_share,
+                    entry,
                     &prev.match_status,
                     Some(prev_tx_id),
                     prev.match_score,
@@ -1502,6 +1475,7 @@ async fn apply_registry_sync(
         let available: Vec<BankCandidate> = candidates
             .iter()
             .filter(|c| !claimed_tx_ids.contains(&c.tx_id))
+            .filter(|c| moves_like(&entry.entry_type, c.raw_amount))
             .cloned()
             .collect();
         let outcome = match_entry(
@@ -1511,87 +1485,38 @@ async fn apply_registry_sync(
             &available,
         );
 
-        match outcome {
+        let (status, tx_id, score) = match outcome {
             MatchOutcome::MatchedExact { tx_id, score } => {
-                claimed_tx_ids.insert(tx_id);
-                if let Some(cand) = candidates.iter().find(|c| c.tx_id == tx_id)
-                    && !cand.personal_share_manual
-                {
-                    let pct =
-                        compute_personal_share_percent(cand.abs_amount_eur, entry.other_share_eur);
-                    set_personal_share(&mut tx, tx_id, pct).await?;
-                }
-                upsert_entry(
-                    &mut tx,
-                    conn_row.id,
-                    &entry.external_uuid,
-                    entry.entry_date,
-                    &entry.entry_type,
-                    &entry.description,
-                    &entry.payer_name,
-                    entry.total_amount,
-                    &entry.currency,
-                    entry.self_share,
-                    entry.other_share,
-                    "MATCHED_EXACT",
-                    Some(tx_id),
-                    Some(score),
-                    now,
-                )
-                .await?;
                 matched_exact += 1;
+                ("MATCHED_EXACT", tx_id, score)
             }
             MatchOutcome::MatchedFuzzy { tx_id, score } => {
-                claimed_tx_ids.insert(tx_id);
-                if let Some(cand) = candidates.iter().find(|c| c.tx_id == tx_id)
-                    && !cand.personal_share_manual
-                {
-                    let pct =
-                        compute_personal_share_percent(cand.abs_amount_eur, entry.other_share_eur);
-                    set_personal_share(&mut tx, tx_id, pct).await?;
-                }
-                upsert_entry(
-                    &mut tx,
-                    conn_row.id,
-                    &entry.external_uuid,
-                    entry.entry_date,
-                    &entry.entry_type,
-                    &entry.description,
-                    &entry.payer_name,
-                    entry.total_amount,
-                    &entry.currency,
-                    entry.self_share,
-                    entry.other_share,
-                    "MATCHED_FUZZY",
-                    Some(tx_id),
-                    Some(score),
-                    now,
-                )
-                .await?;
                 matched_fuzzy += 1;
+                ("MATCHED_FUZZY", tx_id, score)
             }
             MatchOutcome::NeedsReview => {
-                upsert_entry(
-                    &mut tx,
-                    conn_row.id,
-                    &entry.external_uuid,
-                    entry.entry_date,
-                    &entry.entry_type,
-                    &entry.description,
-                    &entry.payer_name,
-                    entry.total_amount,
-                    &entry.currency,
-                    entry.self_share,
-                    entry.other_share,
-                    "NEEDS_REVIEW",
-                    None,
-                    None,
-                    now,
-                )
-                .await?;
+                upsert_entry(&mut tx, conn_row.id, entry, "NEEDS_REVIEW", None, None, now).await?;
                 unmatched.push(entry);
+                continue;
             }
+        };
+        claimed_tx_ids.insert(tx_id);
+        if let Some(cand) = candidates.iter().find(|c| c.tx_id == tx_id)
+            && !cand.personal_share_manual
+        {
+            let pct = compute_personal_share_percent(cand.abs_amount_eur, entry.other_share_eur);
+            set_personal_share(&mut tx, tx_id, pct).await?;
         }
+        upsert_entry(
+            &mut tx,
+            conn_row.id,
+            entry,
+            status,
+            Some(tx_id),
+            Some(score),
+            now,
+        )
+        .await?;
     }
 
     // Pass 4, once every entry had its chance at a single transaction: voucher + bank card pairs.
@@ -1602,7 +1527,7 @@ async fn apply_registry_sync(
             entry.entry_date,
             &entry.description,
             entry.total_eur,
-            &candidates,
+            &candidates_for(&entry.entry_type, &candidates),
         ) else {
             needs_review += 1;
             continue;
@@ -1620,15 +1545,7 @@ async fn apply_registry_sync(
         upsert_entry(
             &mut tx,
             conn_row.id,
-            &entry.external_uuid,
-            entry.entry_date,
-            &entry.entry_type,
-            &entry.description,
-            &entry.payer_name,
-            entry.total_amount,
-            &entry.currency,
-            entry.self_share,
-            entry.other_share,
+            entry,
             "MATCHED_FUZZY",
             Some(pair.voucher_tx_id),
             Some(pair.score),
@@ -1714,19 +1631,10 @@ async fn set_split_transaction(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn upsert_entry(
     db: impl DbExec<'_>,
     connection_id: i64,
-    external_uuid: &str,
-    entry_date: NaiveDate,
-    entry_type: &str,
-    description: &str,
-    payer_name: &str,
-    total_amount: Decimal,
-    currency: &str,
-    self_share: Decimal,
-    other_share: Decimal,
+    entry: &PreparedEntry,
     match_status: &str,
     matched_transaction_id: Option<i64>,
     match_score: Option<i32>,
@@ -1753,15 +1661,15 @@ async fn upsert_entry(
           updated_at = EXCLUDED.updated_at",
     )
     .bind(connection_id)
-    .bind(external_uuid)
-    .bind(entry_date)
-    .bind(entry_type)
-    .bind(description)
-    .bind(payer_name)
-    .bind(total_amount)
-    .bind(currency)
-    .bind(self_share)
-    .bind(other_share)
+    .bind(&entry.external_uuid)
+    .bind(entry.entry_date)
+    .bind(&entry.entry_type)
+    .bind(&entry.description)
+    .bind(&entry.payer_name)
+    .bind(entry.total_amount)
+    .bind(&entry.currency)
+    .bind(entry.self_share)
+    .bind(entry.other_share)
     .bind(match_status)
     .bind(matched_transaction_id)
     .bind(match_score)
@@ -1782,7 +1690,7 @@ async fn review_entries(
     let mut conn = state.db.pool_handle();
 
     let pending: Vec<EntryRow> = db::query_as(
-        "SELECT id, external_uuid, entry_date, description, \
+        "SELECT id, external_uuid, entry_date, entry_type, description, \
          payer_name, total_amount, currency, self_share, other_share, match_status, \
          matched_transaction_id, split_transaction_id, match_score \
          FROM tricount_entry \
@@ -1820,29 +1728,14 @@ async fn review_entries(
             entry.entry_date,
             &entry.description,
             total_eur,
-            &candidates,
+            &candidates_for(&entry.entry_type, &candidates),
             3,
         );
         let cand_dtos: Vec<ReviewCandidateDto> = ranked
             .into_iter()
             .filter_map(|scored| {
                 let c = cand_by_id.get(&scored.tx_id)?;
-                let pct = compute_personal_share_percent(c.abs_amount_eur, other_eur);
-                let resulting_personal =
-                    -set_scale((c.abs_amount_eur * pct) / Decimal::ONE_HUNDRED, 2, HALF_UP);
-                Some(ReviewCandidateDto {
-                    transaction_id: c.tx_id,
-                    account_id: c.account_id,
-                    account_name: c.account_name.clone(),
-                    date: c.date,
-                    description: c.description.clone(),
-                    merchant_label: c.merchant_label.clone(),
-                    amount: c.raw_amount,
-                    currency: c.native_currency.clone(),
-                    score: scored.score,
-                    resulting_personal_share_percent: pct,
-                    resulting_personal_amount: resulting_personal,
-                })
+                Some(review_candidate(c, scored.score, other_eur))
             })
             .collect();
 
@@ -2034,28 +1927,13 @@ async fn list_entries(
                 entry.entry_date,
                 &entry.description,
                 total_eur,
-                &candidates,
+                &candidates_for(&entry.entry_type, &candidates),
                 3,
             )
             .into_iter()
             .filter_map(|scored| {
                 let c = cand_by_id.get(&scored.tx_id)?;
-                let pct = compute_personal_share_percent(c.abs_amount_eur, other_eur);
-                let resulting_personal =
-                    -set_scale((c.abs_amount_eur * pct) / Decimal::ONE_HUNDRED, 2, HALF_UP);
-                Some(ReviewCandidateDto {
-                    transaction_id: c.tx_id,
-                    account_id: c.account_id,
-                    account_name: c.account_name.clone(),
-                    date: c.date,
-                    description: c.description.clone(),
-                    merchant_label: c.merchant_label.clone(),
-                    amount: c.raw_amount,
-                    currency: c.native_currency.clone(),
-                    score: scored.score,
-                    resulting_personal_share_percent: pct,
-                    resulting_personal_amount: resulting_personal,
-                })
+                Some(review_candidate(c, scored.score, other_eur))
             })
             .collect()
         } else {
@@ -2378,7 +2256,7 @@ async fn entry_candidates(
     let mut conn = state.db.pool_handle();
 
     let entry: EntryWithBudgetAccountRow = db::query_as(
-        "SELECT te.id, te.entry_date, te.description, \
+        "SELECT te.id, te.entry_date, te.entry_type, te.description, \
          te.total_amount, te.currency, te.other_share, te.match_status, \
          te.matched_transaction_id, te.split_transaction_id, tc.budget_account_id \
          FROM tricount_entry te \
@@ -2405,6 +2283,7 @@ async fn entry_candidates(
         &other_linked_ids,
     )
     .await?;
+    let candidates = candidates_for(&entry.entry_type, &candidates);
 
     let total_eur = to_eur(prices, today, entry.total_amount, &entry.currency).await;
     let other_eur = to_eur(prices, today, entry.other_share, &entry.currency).await;
@@ -2428,23 +2307,8 @@ async fn entry_candidates(
         matched
             .into_iter()
             .map(|(c, day_diff)| {
-                let pct = compute_personal_share_percent(c.abs_amount_eur, other_eur);
-                let resulting_personal =
-                    -set_scale((c.abs_amount_eur * pct) / Decimal::ONE_HUNDRED, 2, HALF_UP);
                 let score = (100 - (day_diff.min(20) as i32) * 3).max(10);
-                ReviewCandidateDto {
-                    transaction_id: c.tx_id,
-                    account_id: c.account_id,
-                    account_name: c.account_name.clone(),
-                    date: c.date,
-                    description: c.description.clone(),
-                    merchant_label: c.merchant_label.clone(),
-                    amount: c.raw_amount,
-                    currency: c.native_currency.clone(),
-                    score,
-                    resulting_personal_share_percent: pct,
-                    resulting_personal_amount: resulting_personal,
-                }
+                review_candidate(c, score, other_eur)
             })
             .collect()
     } else {
@@ -2479,22 +2343,7 @@ async fn entry_candidates(
             .into_iter()
             .filter_map(|scored| {
                 let c = cand_by_id.get(&scored.tx_id)?;
-                let pct = compute_personal_share_percent(c.abs_amount_eur, other_eur);
-                let resulting_personal =
-                    -set_scale((c.abs_amount_eur * pct) / Decimal::ONE_HUNDRED, 2, HALF_UP);
-                Some(ReviewCandidateDto {
-                    transaction_id: c.tx_id,
-                    account_id: c.account_id,
-                    account_name: c.account_name.clone(),
-                    date: c.date,
-                    description: c.description.clone(),
-                    merchant_label: c.merchant_label.clone(),
-                    amount: c.raw_amount,
-                    currency: c.native_currency.clone(),
-                    score: scored.score,
-                    resulting_personal_share_percent: pct,
-                    resulting_personal_amount: resulting_personal,
-                })
+                Some(review_candidate(c, scored.score, other_eur))
             })
             .collect()
     };
@@ -2505,6 +2354,19 @@ async fn entry_candidates(
     }
 
     Ok(axum::Json(out))
+}
+
+/// Only the sync decides what a co-payer's expense or a reimbursement is linked to.
+fn require_self_paid(match_status: &str) -> AppResult<()> {
+    if matches!(
+        Role::of_status(match_status),
+        Role::CoPayer | Role::Settlement
+    ) {
+        return Err(AppError::BadRequest(
+            "Co-payer imported entries and settlements are linked by the sync only".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 async fn unlink_entry(
@@ -2528,11 +2390,7 @@ async fn unlink_entry(
         return Err(AppError::NotFound("Tricount entry not found".to_owned()));
     };
 
-    if matches!(status.as_str(), "IMPORTED_CO_PAYER" | "SETTLEMENT") {
-        return Err(AppError::BadRequest(
-            "Co-payer imported entries and settlements cannot be unlinked".to_owned(),
-        ));
-    }
+    require_self_paid(&status)?;
 
     db::query(
         "UPDATE tricount_entry \
@@ -2573,7 +2431,7 @@ async fn manual_match_entry(
     // Load entry, its connection's budget_account_id & bank transaction outside write tx to compute FX cleanly.
     let mut read_conn = state.db.pool_handle();
     let entry: EntryWithBudgetAccountRow = db::query_as(
-        "SELECT te.id, te.entry_date, te.description, \
+        "SELECT te.id, te.entry_date, te.entry_type, te.description, \
          te.total_amount, te.currency, te.other_share, te.match_status, \
          te.matched_transaction_id, te.split_transaction_id, tc.budget_account_id \
          FROM tricount_entry te \
@@ -2585,6 +2443,7 @@ async fn manual_match_entry(
     .fetch_optional(&mut read_conn)
     .await?
     .ok_or_else(|| AppError::NotFound("Tricount entry not found".to_owned()))?;
+    require_self_paid(&entry.match_status)?;
     let budget_account_id = entry.budget_account_id;
 
     let bank_tx = transactions::find_by_id_and_member(&mut read_conn, tx_id, auth.member_id)
@@ -2593,6 +2452,19 @@ async fn manual_match_entry(
     if budget_account_id == Some(bank_tx.account_id) {
         return Err(AppError::BadRequest(
             "Cannot link a self-paid Tricount entry to the Tricount co-payer account".to_owned(),
+        ));
+    }
+    if bank_tx.amount.is_zero() || !moves_like(&entry.entry_type, bank_tx.amount) {
+        return Err(AppError::BadRequest(
+            "An expense is linked to a debit, an income to a credit".to_owned(),
+        ));
+    }
+    if linked_transaction_ids(&mut read_conn, auth.member_id, Some(entry.id))
+        .await?
+        .contains(&bank_tx.id)
+    {
+        return Err(AppError::BadRequest(
+            "This transaction is already linked to another Tricount entry".to_owned(),
         ));
     }
     let bank_eur = to_eur(
@@ -2664,6 +2536,7 @@ async fn ignore_entry(
     let Some((id, old_status, old_tx_id, old_split_id)) = found else {
         return Err(AppError::NotFound("Tricount entry not found".to_owned()));
     };
+    require_self_paid(&old_status)?;
 
     db::query(
         "UPDATE tricount_entry \

@@ -194,7 +194,7 @@ pub async fn fetch_registry(base_url: &str, public_key: &str) -> AppResult<Parse
         .send()
         .await
         .map_err(|e| {
-            tracing::warn!("Tricount installation request failed: {e}");
+            tracing::warn!("Tricount installation request failed: {}", e.without_url());
             bad_gateway("Failed to reach Tricount API")
         })?;
 
@@ -207,7 +207,10 @@ pub async fn fetch_registry(base_url: &str, public_key: &str) -> AppResult<Parse
     }
 
     let install_json: Value = install_resp.json().await.map_err(|e| {
-        tracing::warn!("Invalid JSON from Tricount installation: {e}");
+        tracing::warn!(
+            "Invalid JSON from Tricount installation: {}",
+            e.without_url()
+        );
         bad_gateway("Invalid response from Tricount API")
     })?;
 
@@ -224,7 +227,8 @@ pub async fn fetch_registry(base_url: &str, public_key: &str) -> AppResult<Parse
         .send()
         .await
         .map_err(|e| {
-            tracing::warn!("Tricount registry request failed: {e}");
+            // The URL carries the sharing key, which opens the Tricount to anyone.
+            tracing::warn!("Tricount registry request failed: {}", e.without_url());
             bad_gateway("Failed to fetch Tricount registry")
         })?;
 
@@ -244,7 +248,7 @@ pub async fn fetch_registry(base_url: &str, public_key: &str) -> AppResult<Parse
     }
 
     let reg_json: Value = reg_resp.json().await.map_err(|e| {
-        tracing::warn!("Invalid JSON from Tricount registry: {e}");
+        tracing::warn!("Invalid JSON from Tricount registry: {}", e.without_url());
         bad_gateway("Invalid Tricount registry response")
     })?;
 

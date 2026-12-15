@@ -19,6 +19,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
+use crate::accounts::query::iso_date;
 use crate::accounts::validation::{Check, ValidateAt};
 use crate::auth::Auth;
 use crate::error::{AppError, AppResult};
@@ -412,9 +413,9 @@ pub(crate) fn opt_date(args: &Map<String, Value>, key: &str) -> AppResult<Option
             if trimmed.is_empty() {
                 return Ok(None);
             }
-            NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+            iso_date(trimmed)
                 .map(Some)
-                .map_err(|_| invalid(key, "expected ISO date yyyy-MM-dd"))
+                .ok_or_else(|| invalid(key, "expected ISO date yyyy-MM-dd"))
         }
         Some(_) => Err(invalid(key, "expected ISO date yyyy-MM-dd")),
     }

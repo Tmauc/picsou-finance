@@ -6,7 +6,6 @@ import { tricountApi } from './api'
 export const tricountKeys = {
   all: ['tricount'] as const,
   connections: () => ['tricount', 'connections'] as const,
-  review: (connectionId: number) => ['tricount', 'review', connectionId] as const,
   entries: (connectionId: number, status: TricountEntryStatusFilter, q: string) =>
     ['tricount', 'entries', connectionId, status, q] as const,
   candidates: (entryId: number, q: string) => ['tricount', 'candidates', entryId, q] as const,
@@ -40,14 +39,6 @@ export function useSyncTricountConnection() {
     mutationFn: (id: number) => tricountApi.syncConnection(id),
     invalidates: [tricountKeys.all, ['accounts'], ['budget']],
     awaitRefresh: true,
-  })
-}
-
-export function useTricountReview(connectionId: number, enabled: boolean) {
-  return useQuery({
-    queryKey: tricountKeys.review(connectionId),
-    queryFn: () => tricountApi.getReview(connectionId),
-    enabled,
   })
 }
 

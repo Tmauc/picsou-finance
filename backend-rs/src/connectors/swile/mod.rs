@@ -94,7 +94,8 @@ pub struct SwileSyncResponse {
     pub status: SwileStatusResponse,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+/// The login requests hold secrets, hence no `Debug`.
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwileConnectRequest {
     #[serde(default)]
@@ -755,17 +756,25 @@ async fn verify_connect(
             &fields,
             req.otp_code.unwrap_or_default().trim(),
         )
-        .await
-        .map_err(map_client_error)?;
+        .await;
     let session = match outcome {
-        LoginOutcome::Session(session) => session,
-        LoginOutcome::OtpRequired(fields) => {
-            *challenge.fields.lock().unwrap_or_else(|e| e.into_inner()) = fields;
+        Ok(LoginOutcome::Session(session)) => session,
+        refused @ (Ok(LoginOutcome::OtpRequired(_)) | Err(SwileClientError::Unauthorized(_))) => {
+            if let Ok(LoginOutcome::OtpRequired(renewed)) = refused {
+                // A refusal may name only what changed: what it leaves out still identifies the
+                // login, and the next code needs it.
+                challenge
+                    .fields
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend(renewed);
+            }
             return Err(AppError::BadRequest(
-                "Swile did not accept this code. If it e-mailed another one, enter the latest; otherwise use a session token or a JSON/CSV import."
+                "Swile did not accept this code. Enter the latest one it e-mailed or ask for another; otherwise use a session token or a JSON/CSV import."
                     .into(),
             ));
         }
+        Err(err) => return Err(map_client_error(err)),
     };
     pending.remove(&id);
     let saved = save_session(
@@ -885,10 +894,19 @@ async fn sync_connection(
     State(state): State<AppState>,
     auth: Auth,
 ) -> AppResult<axum::Json<SwileSyncResponse>> {
-    let now = state.clock.now();
-    let mut row = find_connection(&state, auth.member_id)
+    let row = find_connection(&state, auth.member_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Swile connection not found".into()))?;
+    Ok(axum::Json(sync_stored(&state, auth.member_id, row).await?))
+}
+
+/// Syncs a connection with its stored session, the failure kept on it for the status.
+async fn sync_stored(
+    state: &AppState,
+    member_id: i64,
+    mut row: SwileConnectionRow,
+) -> AppResult<SwileSyncResponse> {
+    let now = state.clock.now();
     let Some(encrypted) = row.encrypted_session.as_deref().filter(|s| !s.is_empty()) else {
         return Err(AppError::BadRequest(
             "No stored Swile session token. Connect with a session token or import a JSON/CSV file."
@@ -905,7 +923,7 @@ async fn sync_connection(
         AppError::BadRequest("Stored Swile session is malformed; please reconnect.".into())
     })?;
 
-    let fetched = match fetch_renewing(&state, &mut row, &session).await {
+    let fetched = match fetch_renewing(state, &mut row, &session).await {
         Ok(res) => res,
         Err(err) => {
             let msg = err.to_string();
@@ -921,15 +939,14 @@ async fn sync_connection(
         }
     };
 
-    let account_id =
-        ensure_swile_account(&state, auth.member_id, row.account_id, None, now).await?;
+    let account_id = ensure_swile_account(state, member_id, row.account_id, None, now).await?;
     let (imported, skipped, balance) =
-        ingest_operations(&state, auth.member_id, account_id, &fetched, None, now).await?;
+        ingest_operations(state, member_id, account_id, &fetched, None, now).await?;
 
     let saved = upsert_connection(
-        &state,
+        state,
         UpsertConnectionParams {
-            member_id: auth.member_id,
+            member_id,
             account_id,
             auth_mode: &row.auth_mode,
             email: row.email.as_deref(),
@@ -942,13 +959,13 @@ async fn sync_connection(
     )
     .await?;
 
-    let status = build_status(&state, auth.member_id, Some(&saved)).await?;
-    Ok(axum::Json(SwileSyncResponse {
+    let status = build_status(state, member_id, Some(&saved)).await?;
+    Ok(SwileSyncResponse {
         imported,
         skipped_duplicates: skipped,
         total_parsed: i64::try_from(fetched.operations.len()).unwrap_or(0),
         status,
-    }))
+    })
 }
 
 async fn import_operations(
@@ -1045,113 +1062,45 @@ async fn disconnect(
 
 /// MemberSync hook: syncs a member's Swile connection when a token is stored; otherwise skips cleanly.
 pub async fn resync_reporting(state: &AppState, member_id: i64) -> SourceSyncResult {
-    let now = state.clock.now();
-    let mut row = match find_connection(state, member_id).await {
-        Ok(Some(r)) => r,
+    let report = |status, message: String| SourceSyncResult {
+        source: SOURCE.to_owned(),
+        status,
+        message,
+    };
+    let row = match find_connection(state, member_id).await {
+        Ok(Some(row)) => row,
         Ok(None) => {
-            return SourceSyncResult {
-                source: SOURCE.to_owned(),
-                status: SyncStatus::SkippedNotConnected,
-                message: "No Swile connection configured".to_owned(),
-            };
+            return report(
+                SyncStatus::SkippedNotConnected,
+                "No Swile connection configured".to_owned(),
+            );
         }
         Err(e) => {
             tracing::error!("Swile lookup failed for member {member_id}: {e}");
-            return SourceSyncResult {
-                source: SOURCE.to_owned(),
-                status: SyncStatus::Failed,
-                message: "Failed to load Swile connection".to_owned(),
+            return report(
+                SyncStatus::Failed,
+                "Failed to load Swile connection".to_owned(),
+            );
+        }
+    };
+    if row.encrypted_session.as_deref().is_none_or(str::is_empty) {
+        return report(
+            SyncStatus::SkippedNotConnected,
+            "Swile connection uses manual import".to_owned(),
+        );
+    }
+    match sync_stored(state, member_id, row).await {
+        Ok(done) => report(
+            SyncStatus::Synced,
+            format!("Synced Swile ({} new operations)", done.imported),
+        ),
+        Err(e) => {
+            tracing::warn!("Swile sync failed for member {member_id}: {e}");
+            let message = match e {
+                AppError::BadRequest(m) | AppError::Status { detail: m, .. } => m,
+                _ => "Swile sync failed".to_owned(),
             };
-        }
-    };
-
-    let Some(encrypted) = row.encrypted_session.as_deref().filter(|s| !s.is_empty()) else {
-        return SourceSyncResult {
-            source: SOURCE.to_owned(),
-            status: SyncStatus::SkippedNotConnected,
-            message: "Swile connection uses manual import".to_owned(),
-        };
-    };
-
-    let session: SwileStoredSession = match state
-        .crypto
-        .decrypt(encrypted)
-        .ok()
-        .and_then(|plain| serde_json::from_str(&plain).ok())
-    {
-        Some(s) => s,
-        None => {
-            return SourceSyncResult {
-                source: SOURCE.to_owned(),
-                status: SyncStatus::Failed,
-                message: "Stored Swile session could not be read".to_owned(),
-            };
-        }
-    };
-
-    match fetch_renewing(state, &mut row, &session).await {
-        Ok(fetched) => {
-            match ensure_swile_account(state, member_id, row.account_id, None, now).await {
-                Ok(account_id) => {
-                    match ingest_operations(state, member_id, account_id, &fetched, None, now).await
-                    {
-                        Ok((imported, _, balance)) => {
-                            let _ = upsert_connection(
-                                state,
-                                UpsertConnectionParams {
-                                    member_id,
-                                    account_id,
-                                    auth_mode: &row.auth_mode,
-                                    email: row.email.as_deref(),
-                                    encrypted_session: row.encrypted_session.as_deref(),
-                                    last_balance_eur: balance,
-                                    last_synced_at: Some(now),
-                                    last_error: None,
-                                    now,
-                                },
-                            )
-                            .await;
-                            SourceSyncResult {
-                                source: SOURCE.to_owned(),
-                                status: SyncStatus::Synced,
-                                message: format!("Synced Swile ({imported} new operations)"),
-                            }
-                        }
-                        Err(e) => {
-                            tracing::error!("Swile ingest failed for member {member_id}: {e}");
-                            SourceSyncResult {
-                                source: SOURCE.to_owned(),
-                                status: SyncStatus::Failed,
-                                message: "Swile transaction import failed".to_owned(),
-                            }
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::error!("Swile account creation failed for member {member_id}: {e}");
-                    SourceSyncResult {
-                        source: SOURCE.to_owned(),
-                        status: SyncStatus::Failed,
-                        message: "Swile account creation failed".to_owned(),
-                    }
-                }
-            }
-        }
-        Err(err) => {
-            let msg = err.to_string();
-            let _ = db::query(
-                "UPDATE swile_connection SET last_error = $2, updated_at = $3 WHERE id = $1",
-            )
-            .bind(row.id)
-            .bind(&msg)
-            .bind(now)
-            .execute(&state.db)
-            .await;
-            SourceSyncResult {
-                source: SOURCE.to_owned(),
-                status: SyncStatus::Failed,
-                message: msg,
-            }
+            report(SyncStatus::Failed, message)
         }
     }
 }

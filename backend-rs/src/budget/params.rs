@@ -10,6 +10,7 @@ use chrono::NaiveDate;
 
 use super::cycle::CashflowPeriod;
 use super::lens::Lens;
+use crate::accounts::query::iso_date;
 use crate::error::{AppError, AppResult};
 
 /// The query string of a request, decoded.
@@ -76,9 +77,7 @@ impl Params {
     pub fn date(&self, name: &str) -> AppResult<Option<NaiveDate>> {
         match self.value(name) {
             None => Ok(None),
-            Some(v) => NaiveDate::parse_from_str(v.trim(), "%Y-%m-%d")
-                .map(Some)
-                .map_err(|_| mismatch(name, v)),
+            Some(v) => iso_date(v).map(Some).ok_or_else(|| mismatch(name, v)),
         }
     }
 

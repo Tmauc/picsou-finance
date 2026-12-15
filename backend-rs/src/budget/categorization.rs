@@ -294,7 +294,11 @@ impl Validate for PatchTransactionRequest {
         if let Some(share) = self.personal_share_percent
             && (share < rust_decimal::Decimal::ZERO || share > rust_decimal::Decimal::ONE_HUNDRED)
         {
-            errors.add("personalSharePercent", "must be between 0 and 100");
+            let message = errors.default_message(
+                "must be between 0 and 100",
+                "doit être compris entre 0 et 100",
+            );
+            errors.add("personalSharePercent", message);
         }
     }
 }

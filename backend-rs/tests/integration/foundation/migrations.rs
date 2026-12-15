@@ -252,6 +252,44 @@ async fn renumbers_legacy_history_rows() {
     assert_eq!(script, "V93__fortuneo_session.sql");
 }
 
+/// A production database of the `mauc` fork recorded its migrations as V171 to V176, the numbers
+/// upstream 1.3.12 then took: they move to V9171 and up, and upstream's own V171 is applied.
+#[tokio::test]
+async fn the_fork_migrations_give_their_old_numbers_back_to_upstream() {
+    let db = fresh_database().await;
+    let mut conn = connect(&db).await;
+    let expected = history(&mut conn).await;
+    sqlx::query("DELETE FROM flyway_schema_history WHERE version = '171'")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let moved = sqlx::query(
+        "UPDATE flyway_schema_history SET version = substr(version, 2), script = 'V' || substr(script, 3) \
+         WHERE version BETWEEN '9171' AND '9176'",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(moved.rows_affected(), 6);
+
+    assert_eq!(
+        flyway::migrate(&mut conn).await.unwrap(),
+        1,
+        "upstream's V171"
+    );
+    flyway::verify(&mut conn).await.unwrap();
+    let versions = |text: &str| {
+        let mut lines: Vec<String> = text
+            .lines()
+            .map(|l| l.split('\t').skip(1).collect::<Vec<_>>().join("\t"))
+            .collect();
+        lines.sort();
+        lines
+    };
+    assert_eq!(versions(&history(&mut conn).await), versions(&expected));
+    assert_eq!(flyway::migrate(&mut conn).await.unwrap(), 0);
+}
+
 const V156: &str = "V156__account_holding_isin.sql";
 
 #[tokio::test]

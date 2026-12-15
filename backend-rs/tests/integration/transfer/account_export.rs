@@ -110,8 +110,16 @@ async fn restore(app: &TestApp, member_id: i64) -> Value {
                     .unwrap_or_else(|e| panic!("restore {table}: {e}"));
             }
         } else {
+            // The dump predates some columns: naming its own leaves the others on their default.
+            let columns = rows[0]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(|name| format!("\"{name}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
             picsou::db::query(&format!(
-                "INSERT INTO \"{table}\" SELECT * FROM jsonb_populate_recordset(NULL::\"{table}\", $1)"
+                "INSERT INTO \"{table}\" ({columns}) SELECT {columns} FROM jsonb_populate_recordset(NULL::\"{table}\", $1)"
             ))
             .bind(&rows)
             .execute(&app.state.db)

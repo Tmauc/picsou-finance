@@ -6,7 +6,6 @@ import type {
   TricountEntryStatusFilter,
   TricountPreviewResponse,
   TricountReviewCandidate,
-  TricountReviewItem,
   TricountSettlementBreakdown,
   TricountSyncSummary,
 } from '@/types/api'
@@ -20,8 +19,6 @@ export const tricountApi = {
     api.post<TricountSyncSummary>('/tricount/connections', data).then((r) => r.data),
   syncConnection: (id: number) =>
     api.post<TricountSyncSummary>(`/tricount/connections/${id}/sync`).then((r) => r.data),
-  getReview: (id: number) =>
-    api.get<TricountReviewItem[]>(`/tricount/connections/${id}/review`).then((r) => r.data),
   listEntries: (id: number, status: TricountEntryStatusFilter, q?: string) =>
     api
       .get<TricountEntriesResponse>(`/tricount/connections/${id}/entries`, {

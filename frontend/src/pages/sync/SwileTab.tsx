@@ -110,7 +110,7 @@ export function SwileTab() {
         handleConnected(
           await verifyLoginMutation.mutateAsync({
             challengeId,
-            otpCode: otpCode.trim(),
+            otpCode,
           })
         )
       } else {
@@ -120,6 +120,25 @@ export function SwileTab() {
         })
         if (res.status === "otp_required") setChallengeId(res.challengeId)
         else handleConnected(res.sync)
+      }
+    } catch (err) {
+      toast.error(formatApiError(err, t))
+    }
+  }
+
+  /** Logs in again: Swile e-mails a new code, under a new challenge. */
+  async function handleResend() {
+    try {
+      const res = await startLoginMutation.mutateAsync({
+        email: email.trim(),
+        password,
+      })
+      if (res.status === "otp_required") {
+        setChallengeId(res.challengeId)
+        setOtpCode("")
+        toast.success(t("sync.swile.codeResent"))
+      } else {
+        handleConnected(res.sync)
       }
     } catch (err) {
       toast.error(formatApiError(err, t))
@@ -199,7 +218,7 @@ export function SwileTab() {
     authTab === "token"
       ? token.trim().length > 0
       : challengeId
-        ? /^\d{6}$/.test(otpCode.trim())
+        ? otpCode.length === 6
         : email.trim().length > 0 && password.length > 0
   const connectLabel =
     authTab === "token"
@@ -369,11 +388,12 @@ export function SwileTab() {
                     id="swile-otp"
                     type="text"
                     autoFocus
-                    maxLength={6}
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value)}
+                    onChange={(e) =>
+                      setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                    }
                     placeholder="123456"
                   />
                 </div>
@@ -415,14 +435,24 @@ export function SwileTab() {
 
             <div className="flex flex-wrap justify-end gap-2">
               {authTab === "credentials" && challengeId && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={resetLogin}
-                >
-                  {t("common.back")}
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={resetLogin}
+                  >
+                    {t("common.back")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void handleResend()}
+                  >
+                    {t("sync.swile.resendCode")}
+                  </Button>
+                </>
               )}
               <Button type="submit" disabled={busy || !canConnect}>
                 {connecting ? t("common.loading") : t(connectLabel)}

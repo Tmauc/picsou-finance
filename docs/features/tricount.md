@@ -15,7 +15,10 @@ the matching rules (pure functions, no database), `mod.rs` the sync and the rout
 `tricount_entry`.
 
 An entry paid by the member (`self_alias`) goes through these passes. A transaction explains at most
-one entry, and a share the member typed (`personal_share_manual`) is never overwritten.
+one entry, and a share or a category the member chose (`personal_share_manual`, `category_manual`) is
+never overwritten. An expense only looks at debits; an entry of type `INCOME`, money the group
+received, only looks at credits. A keyword of `matching.rs` counts at the start of a word, and as a
+whole word up to three letters, so `bar` is not found in `barbier`.
 
 | Pass | Finds | Status |
 |------|-------|--------|
@@ -44,7 +47,32 @@ Both transactions get the same share, `(voucher + bank - other share) / (voucher
 SQLite V22): the next sync needs both to compute the same share again. Unlinking, ignoring or
 matching the entry by hand releases both.
 
+### The other entries
+
+- **Paid by someone else**: the member's part goes to a budget account excluded from the net worth,
+  as a debit, or as a credit for an `INCOME` entry.
+- **Reimbursement**: the bank transfer behind it, received or sent, is neutralised (share 0 and the
+  internal transfer category), since each expense already counts at its real cost.
+
+### Entries edited or removed in Tricount
+
+Each sync compares the stored entries with the registry. An entry that is gone, or that changed
+role (the payer changed, an expense became a reimbursement), is undone: its transactions get their
+full amount back, the one created on the budget account is deleted, and the entry is read again as
+a new one. A registry that comes back empty undoes nothing, because it is more likely a failure than
+a cleared Tricount.
+
+### Links made by hand
+
+Only an entry the member paid can be linked, unlinked or ignored. A link is refused with a 400 when
+the transaction goes the wrong way or already explains another entry.
+
 ## Gotchas / Pitfalls
+
+- The sharing key is part of the registry URL. Log a `reqwest` error with `without_url()` only.
+- A share set by a link made by hand stays as it is when the split changes later in Tricount. Unlink
+  and link the entry again.
+- Deleting the connection keeps the shares already set on the bank transactions.
 
 - If the bank leg is deleted while the voucher stays, the entry keeps the voucher alone and its
   share is computed on that amount. Unlink the entry and sync again.

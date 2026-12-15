@@ -2637,6 +2637,25 @@ async fn per_transaction_personal_share_weights_budget_and_falls_back_to_account
         .send()
         .await;
     assert_eq!(negative.status, 422, "{}", negative.text());
+    assert!(
+        negative.text().contains("must be between 0 and 100"),
+        "{}",
+        negative.text()
+    );
+
+    let in_french = c
+        .client
+        .patch(&patch_path)
+        .header("Accept-Language", "fr")
+        .json(&json!({ "personalSharePercent": 101 }))
+        .send()
+        .await;
+    assert_eq!(in_french.status, 422, "{}", in_french.text());
+    assert!(
+        in_french.text().contains("compris entre 0 et 100"),
+        "{}",
+        in_french.text()
+    );
 
     // Another member cannot patch Alice's transaction.
     let foreign = bob
@@ -3441,4 +3460,55 @@ async fn the_joint_forecast_lives_on_what_the_partners_transfer() {
         amount(&hers["months"][11]["projectedEndingBalance"]),
         Decimal::ZERO
     );
+}
+
+#[tokio::test]
+async fn every_view_answers_on_an_empty_member_and_refuses_impossible_ranges() {
+    let c = ctx().await;
+    let views = [
+        "/api/cashflow",
+        "/api/cashflow/flow",
+        "/api/spending/by-category",
+        "/api/allocation",
+        "/api/budget/insights",
+        "/api/budget/forecast",
+        "/api/budget/couple-balance",
+        "/api/budgets",
+        "/api/recurring",
+        "/api/recurring/calendar",
+        "/api/recurring/activity",
+    ];
+    // Nothing at all, then one account without a transaction.
+    for step in 0..2 {
+        for view in views {
+            for scope in ["me", "joint", "household"] {
+                for range in [
+                    "",
+                    "&period=YTD",
+                    "&period=ALL",
+                    "&period=CUSTOM&from=2026-01-15&to=2026-01-15",
+                    "&from=2031-01-01&to=2031-12-31",
+                    "&include_off_net_worth=false",
+                ] {
+                    let path = format!("{view}?scope={scope}{range}");
+                    let answer = c.client.get(&path).send().await;
+                    assert_eq!(answer.status, 200, "{step} {path}: {}", answer.text());
+                }
+            }
+        }
+        c.account("Empty", AccountType::Checking).await;
+    }
+    for view in &views[..5] {
+        for range in [
+            "period=CUSTOM",
+            "from=2026-01-31&to=2026-01-01",
+            "from=2026-01-01",
+            "from=-5000-01-01&to=2026-01-01",
+            "from=2026-01-01&to=%2B200000-01-01",
+            "anchor=-5000-01-01",
+        ] {
+            let answer = c.client.get(&format!("{view}?{range}")).send().await;
+            assert_eq!(answer.status, 400, "{view}?{range}: {}", answer.text());
+        }
+    }
 }

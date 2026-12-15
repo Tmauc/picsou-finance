@@ -1599,3 +1599,355 @@ async fn tricount_pass4_links_a_meal_voucher_and_its_bank_complement() {
     assert_eq!(manual.status, 204, "{}", manual.text());
     assert_eq!(shares(&app, &ids[..2]).await, [None, Some("0".to_owned())]);
 }
+
+/// One registry entry between Alice and Partner: who paid (or received) it, and each one's part.
+fn shared_entry(
+    [uuid, kind, payer, date]: [&str; 4],
+    total: &str,
+    [alice, partner]: [&str; 2],
+) -> Value {
+    let member =
+        |name: &str| json!({ "RegistryMembershipNonUser": { "alias": { "display_name": name } } });
+    json!({ "RegistryEntry": {
+        "uuid": uuid,
+        "date": format!("{date} 00:00:00.000000"),
+        "type_transaction": kind,
+        "description": uuid,
+        "amount": { "value": total, "currency": "EUR" },
+        "membership_owned": member(payer),
+        "allocations": [
+            { "membership": member("Alice"), "amount": { "value": alice, "currency": "EUR" } },
+            { "membership": member("Partner"), "amount": { "value": partner, "currency": "EUR" } }
+        ]
+    } })
+}
+
+fn registry_of(entries: Vec<Value>) -> Value {
+    json!({ "Response": [{ "Registry": {
+        "title": "Flat",
+        "currency": "EUR",
+        "memberships": [],
+        "all_registry_entry": entries
+    } }] })
+}
+
+/// Alice's bank account with these transactions (date, label, amount).
+async fn insert_bank_account(
+    app: &TestApp,
+    alice_id: i64,
+    rows: &[(&str, &str, &str)],
+) -> Vec<i64> {
+    let bank = NewAccount::new(alice_id, "Bank", AccountType::Checking);
+    let bank = accounts::insert(&app.state.db, &bank, epoch())
+        .await
+        .unwrap()
+        .id;
+    let mut ids = Vec::new();
+    for (date, label, amount) in rows {
+        let tx = NewTransaction::new(bank, day(date), *label, d(amount));
+        ids.push(
+            transactions::insert(&app.state.db, &tx, epoch())
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    ids
+}
+
+#[tokio::test]
+async fn tricount_undoes_what_a_removed_or_edited_entry_did() {
+    let keep = || {
+        shared_entry(
+            ["keep", "NORMAL", "Alice", "2026-01-05"],
+            "-12.00",
+            ["-6.00", "-6.00"],
+        )
+    };
+    let server = MockServer::start().await;
+    mount_tricount_mocks(
+        &server,
+        registry_of(vec![
+            keep(),
+            shared_entry(
+                ["gone", "NORMAL", "Alice", "2026-01-06"],
+                "-20.00",
+                ["-10.00", "-10.00"],
+            ),
+            shared_entry(
+                ["edited", "NORMAL", "Alice", "2026-01-07"],
+                "-31.00",
+                ["-15.50", "-15.50"],
+            ),
+            shared_entry(
+                ["typed", "NORMAL", "Alice", "2026-01-08"],
+                "-44.00",
+                ["-22.00", "-22.00"],
+            ),
+            shared_entry(
+                ["theirs", "NORMAL", "Partner", "2026-01-09"],
+                "-36.00",
+                ["-18.00", "-18.00"],
+            ),
+            shared_entry(
+                ["refund", "BALANCE", "Partner", "2026-01-10"],
+                "-55.00",
+                ["-55.00", "0.00"],
+            ),
+        ]),
+    )
+    .await;
+    let app = TestApp::builder()
+        .env("TRICOUNT_API_URL", server.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    app.clock.set(epoch());
+    let (_, alice_id) = app.create_member("alice", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+    let ids = insert_bank_account(
+        &app,
+        alice_id,
+        &[
+            ("2026-01-05", "CB 1", "-12.00"),
+            ("2026-01-06", "CB 2", "-20.00"),
+            ("2026-01-07", "CB 3", "-31.00"),
+            ("2026-01-08", "CB 4", "-44.00"),
+            ("2026-01-10", "VIR PARTNER", "55.00"),
+        ],
+    )
+    .await;
+    db::query(
+        "UPDATE \"transaction\" SET personal_share_percent = 80, personal_share_manual = true WHERE id = $1",
+    )
+    .bind(ids[3])
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    // A category the member chose stays, on a reimbursement too.
+    let mut categories = Vec::new();
+    for (slug, kind) in [("gifts", "INCOME"), ("virement-interne", "TRANSFER")] {
+        let id: i64 = db::query_scalar(&format!(
+            "INSERT INTO category (member_id, name, slug, kind, color, icon, sort_order, is_default, archived, created_at, updated_at) \
+             VALUES ($1, '{slug}', '{slug}', '{kind}', '#64748b', 'tag', 1, false, false, $2, $2) RETURNING id",
+        ))
+        .bind(alice_id)
+        .bind(epoch())
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+        categories.push(id);
+    }
+    db::query("UPDATE \"transaction\" SET category_id = $2, category_manual = true WHERE id = $1")
+        .bind(ids[4])
+        .bind(categories[0])
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let created = alice
+        .post("/api/tricount/connections")
+        .json(&json!({ "urlOrKey": PUBLIC_KEY, "selfAlias": "Alice" }))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let connection = created.json()["connection"].clone();
+    let conn_id = connection["id"].as_i64().unwrap();
+    let budget = connection["budgetAccountId"].as_i64().unwrap();
+    let share = |s: &str| Some(s.to_owned());
+    assert_eq!(
+        shares(&app, &ids).await,
+        [
+            share("50"),
+            share("50"),
+            share("50"),
+            share("80"),
+            share("0")
+        ]
+    );
+    let refund_category: Option<i64> =
+        db::query_scalar("SELECT category_id FROM \"transaction\" WHERE id = $1")
+            .bind(ids[4])
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(refund_category, Some(categories[0]));
+    let budget_rows = || async {
+        transactions::find_by_account_newest_first(&app.state.db, budget)
+            .await
+            .unwrap()
+            .len()
+    };
+    assert_eq!(budget_rows().await, 1);
+
+    let sync = || async {
+        let done = alice
+            .post(&format!("/api/tricount/connections/{conn_id}/sync"))
+            .send()
+            .await;
+        assert_eq!(done.status, 200, "{}", done.text());
+    };
+    let entry_count = || async {
+        let list = alice
+            .get(&format!("/api/tricount/connections/{conn_id}/entries"))
+            .send()
+            .await;
+        list.json()["counts"]["all"].as_i64().unwrap()
+    };
+
+    // "edited" is now for Alice alone; the four others left the Tricount.
+    server.reset().await;
+    let edited = shared_entry(
+        ["edited", "NORMAL", "Alice", "2026-01-07"],
+        "-31.00",
+        ["-31.00", "0.00"],
+    );
+    mount_tricount_mocks(&server, registry_of(vec![keep(), edited])).await;
+    sync().await;
+    let after = [share("50"), None, None, share("80"), None];
+    assert_eq!(shares(&app, &ids).await, after);
+    assert_eq!(budget_rows().await, 0);
+    assert_eq!(entry_count().await, 2);
+
+    // An answer without a single entry is no reason to undo everything.
+    server.reset().await;
+    mount_tricount_mocks(&server, registry_of(Vec::new())).await;
+    sync().await;
+    assert_eq!(shares(&app, &ids).await, after);
+    assert_eq!(entry_count().await, 2);
+}
+
+#[tokio::test]
+async fn tricount_income_is_a_credit_and_links_by_hand_are_checked() {
+    let server = MockServer::start().await;
+    mount_tricount_mocks(
+        &server,
+        registry_of(vec![
+            shared_entry(
+                ["received", "INCOME", "Alice", "2026-01-05"],
+                "100.00",
+                ["50.00", "50.00"],
+            ),
+            shared_entry(
+                ["theirs", "INCOME", "Partner", "2026-01-06"],
+                "20.00",
+                ["10.00", "10.00"],
+            ),
+            shared_entry(
+                ["open", "NORMAL", "Alice", "2026-01-07"],
+                "-70.00",
+                ["-35.00", "-35.00"],
+            ),
+        ]),
+    )
+    .await;
+    let app = TestApp::builder()
+        .env("TRICOUNT_API_URL", server.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    app.clock.set(epoch());
+    let (_, alice_id) = app.create_member("alice", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+    let ids = insert_bank_account(
+        &app,
+        alice_id,
+        &[
+            ("2026-01-05", "CB 1", "-100.00"),
+            ("2026-01-05", "VIR 1", "100.00"),
+            ("2026-01-01", "CB 2", "-90.00"),
+        ],
+    )
+    .await;
+
+    let created = alice
+        .post("/api/tricount/connections")
+        .json(&json!({ "urlOrKey": PUBLIC_KEY, "selfAlias": "Alice" }))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let connection = created.json()["connection"].clone();
+    let budget = connection["budgetAccountId"].as_i64().unwrap();
+    let half = Some("50".to_owned());
+    assert_eq!(shares(&app, &ids).await, [None, half.clone(), None]);
+    let imported = transactions::find_by_account_newest_first(&app.state.db, budget)
+        .await
+        .unwrap();
+    assert_eq!(imported.len(), 1);
+    assert_eq!(imported[0].amount, d("10"));
+
+    let list = alice
+        .get(&format!(
+            "/api/tricount/connections/{}/entries",
+            connection["id"]
+        ))
+        .send()
+        .await
+        .json();
+    let entries = list["entries"].as_array().unwrap();
+    let post = |uuid: &str, action: &str, tx_id: i64| {
+        let id = &entries.iter().find(|e| e["externalUuid"] == uuid).unwrap()["id"];
+        let request = alice
+            .post(&format!("/api/tricount/entries/{id}/{action}"))
+            .json(&json!({ "transactionId": tx_id }));
+        async move { request.send().await.status }
+    };
+    // Only the sync links a co-payer's entry.
+    assert_eq!(post("theirs", "ignore", ids[2]).await, 400);
+    assert_eq!(post("theirs", "match", ids[2]).await, 400);
+    // An expense is no credit, an income no debit.
+    assert_eq!(post("open", "match", ids[1]).await, 400);
+    assert_eq!(post("received", "match", ids[2]).await, 400);
+    assert_eq!(post("open", "match", ids[2]).await, 204);
+    assert_eq!(
+        shares(&app, &ids).await,
+        [None, half, Some("61.1111".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn a_bank_transaction_explains_one_tricount_entry() {
+    let server = MockServer::start().await;
+    mount_tricount_mocks(
+        &server,
+        half_shared_registry(&[
+            ("first", "2026-01-05", "Cinema", "12.00", "6.00"),
+            ("second", "2026-01-06", "Concert", "70.00", "35.00"),
+        ]),
+    )
+    .await;
+    let app = TestApp::builder()
+        .env("TRICOUNT_API_URL", server.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    app.clock.set(epoch());
+    let (_, alice_id) = app.create_member("alice", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+    let ids = insert_bank_account(&app, alice_id, &[("2026-01-05", "CB 1", "-12.00")]).await;
+    let created = alice
+        .post("/api/tricount/connections")
+        .json(&json!({ "urlOrKey": PUBLIC_KEY, "selfAlias": "Alice" }))
+        .send()
+        .await
+        .json();
+    let list = alice
+        .get(&format!(
+            "/api/tricount/connections/{}/entries?status=NEEDS_REVIEW",
+            created["connection"]["id"]
+        ))
+        .send()
+        .await
+        .json();
+    assert_eq!(list["entries"][0]["externalUuid"], "second");
+    let taken = alice
+        .post(&format!(
+            "/api/tricount/entries/{}/match",
+            list["entries"][0]["id"]
+        ))
+        .json(&json!({ "transactionId": ids[0] }))
+        .send()
+        .await;
+    assert_eq!(taken.status, 400, "{}", taken.text());
+    assert_eq!(shares(&app, &ids).await, [Some("50".to_owned())]);
+}

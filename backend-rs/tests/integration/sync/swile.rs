@@ -457,6 +457,63 @@ async fn swile_v3_paginates_with_per_50_and_before_splits_card_and_autocorrects_
     assert_eq!(fixed_omusubi.description, "Omusubi Gonbei");
 }
 
+#[tokio::test]
+async fn a_page_of_card_payments_does_not_end_the_swile_history() {
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v3/user/operations"))
+        .and(query_param_is_missing("before"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "pagination": { "before": "older" },
+            "operations": [{
+                "id": "card-1",
+                "date": "2025-12-10T12:00:00Z",
+                "name": "Bistro",
+                "amount": { "value": -1200 },
+                "transactions": [{ "payment_method": "CreditCard", "amount": { "value": -1200 } }]
+            }]
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v3/user/operations"))
+        .and(query_param("before", "older"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "operations": [{
+                "id": "lunch-1",
+                "date": "2025-12-09T12:00:00Z",
+                "name": "Lunch",
+                "amount": { "value": -900 }
+            }]
+        })))
+        .mount(&mock)
+        .await;
+    let app = TestApp::builder()
+        .env("SWILE_API_URL", mock.uri())
+        .env("SWILE_AUTH_URL", mock.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    app.clock.set(epoch());
+    app.create_member("alice", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+    let connected = alice
+        .post("/api/swile/connect")
+        .json(&json!({ "token": SYNTHETIC_TOKEN }))
+        .send()
+        .await;
+    assert_eq!(connected.status, 201, "{}", connected.text());
+    assert_eq!(connected.json()["imported"], 1);
+
+    // The tenth byte falls inside the last character: a wrong date, not a crash.
+    let refused = alice
+        .post("/api/swile/import")
+        .json(&json!({ "content": "date;libelle;montant\n12/09/202é;Lunch;-9,00" }))
+        .send()
+        .await;
+    assert_eq!(refused.status, 400, "{}", refused.text());
+}
+
 /// Operations answered only to `token`; any other session is expired.
 async fn mount_operations(mock: &MockServer, token: &str) {
     Mock::given(method("GET"))
@@ -652,4 +709,94 @@ async fn swile_login_without_a_code_connects_in_one_step_under_the_chosen_name()
     assert_eq!(body["status"], "connected");
     assert_eq!(body["sync"]["imported"], 1);
     assert_eq!(body["sync"]["status"]["accountName"], "Tickets resto");
+}
+
+#[tokio::test]
+async fn a_refused_swile_code_keeps_the_challenge_and_no_answer_quotes_a_secret() {
+    let mock = MockServer::start().await;
+    // Swile's refusals quote what they received, as some servers do.
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "invalid_grant",
+            "error_description": "bad secret-password with 000000 and synthetic-mfa"
+        })))
+        .with_priority(9)
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .and(body_partial_json(json!({
+            "grant_type": "password", "password": "secret-password"
+        })))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+            "error": "mfa_required", "mfa_token": "synthetic-mfa"
+        })))
+        .with_priority(5)
+        .mount(&mock)
+        .await;
+    // A wrong code: the answer does not repeat the token of the challenge.
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .and(body_partial_json(json!({ "otp_code": "111111" })))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({ "error": "invalid_otp" })))
+        .with_priority(2)
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .and(body_partial_json(json!({
+            "grant_type": "mfa_otp", "mfa_token": "synthetic-mfa", "otp_code": "123456"
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "access_token": "mfa-access" })),
+        )
+        .with_priority(1)
+        .mount(&mock)
+        .await;
+    mount_operations(&mock, "mfa-access").await;
+    let app = TestApp::builder()
+        .env("SWILE_API_URL", mock.uri())
+        .env("SWILE_AUTH_URL", mock.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    let admin = app.login_admin().await;
+    let start = async |password: &str| {
+        admin
+            .post("/api/swile/connect/start")
+            .json(&json!({ "email": "alice@example.com", "password": password }))
+            .send()
+            .await
+    };
+
+    let refused = start("other-secret").await;
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    let mut answers = vec![refused.text()];
+
+    let first = start("secret-password").await.json();
+    let second = start("secret-password").await.json();
+    let verify = async |challenge: &serde_json::Value, code: &str| {
+        admin
+            .post("/api/swile/connect/verify")
+            .json(&json!({ "challengeId": challenge["challengeId"], "otpCode": code }))
+            .send()
+            .await
+    };
+    // Asking for another code replaces the first challenge.
+    assert_eq!(verify(&first, "123456").await.status, 400);
+    for wrong in ["111111", "000000"] {
+        let answer = verify(&second, wrong).await;
+        assert_eq!(answer.status, 400);
+        assert!(answer.text().contains("did not accept this code"));
+        answers.push(answer.text());
+    }
+    for secret in ["secret", "000000", "111111", "synthetic-mfa"] {
+        assert!(
+            answers.iter().all(|a| !a.contains(secret)),
+            "{secret}: {answers:?}"
+        );
+    }
+    let connected = verify(&second, "123456").await;
+    assert_eq!(connected.status, 201, "{}", connected.text());
 }

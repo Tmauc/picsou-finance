@@ -227,6 +227,73 @@ describe("SwileTab", () => {
     )
   })
 
+  it("keeps the code step after a refused code and sends a new code on demand", async () => {
+    mocks.startMutateAsync
+      .mockReset()
+      .mockResolvedValueOnce({
+        status: "otp_required",
+        challengeId: "challenge-1",
+        message: "sent",
+      })
+      .mockResolvedValueOnce({
+        status: "otp_required",
+        challengeId: "challenge-2",
+        message: "sent",
+      })
+    mocks.verifyMutateAsync
+      .mockReset()
+      .mockRejectedValueOnce(new Error("refused"))
+      .mockResolvedValueOnce({
+        imported: 1,
+        skippedDuplicates: 0,
+        totalParsed: 1,
+        status: mocks.status,
+      })
+    render(<SwileTab />)
+    const credTab = screen.getByRole("tab", {
+      name: "sync.swile.tabCredentials",
+    })
+    fireEvent.mouseDown(credTab)
+    fireEvent.click(credTab)
+    fireEvent.change(screen.getByLabelText("sync.swile.emailLabel"), {
+      target: { value: "alice@example.com" },
+    })
+    fireEvent.change(screen.getByLabelText("sync.swile.passwordLabel"), {
+      target: { value: "secret-pass" },
+    })
+    fireEvent.click(
+      screen.getByRole("button", { name: "sync.swile.continueAction" })
+    )
+
+    const code = await screen.findByLabelText("sync.swile.otpLabel")
+    const verify = screen.getByRole("button", {
+      name: "sync.swile.verifyAction",
+    })
+    // A code pasted as it reads in the e-mail.
+    fireEvent.change(code, { target: { value: " 111 222 " } })
+    expect(code).toHaveValue("111222")
+    fireEvent.click(verify)
+    await waitFor(() => expect(mocks.verifyMutateAsync).toHaveBeenCalledOnce())
+    expect(screen.getByLabelText("sync.swile.otpLabel")).toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "sync.swile.resendCode" })
+    )
+    await waitFor(() => expect(code).toHaveValue(""))
+    expect(mocks.startMutateAsync).toHaveBeenLastCalledWith({
+      email: "alice@example.com",
+      password: "secret-pass",
+    })
+    fireEvent.change(code, { target: { value: "333444" } })
+    fireEvent.click(verify)
+    await waitFor(() =>
+      expect(mocks.verifyMutateAsync).toHaveBeenLastCalledWith({
+        challengeId: "challenge-2",
+        otpCode: "333444",
+      })
+    )
+  })
+
   it("imports pasted CSV operations and displays summary", async () => {
     render(<SwileTab />)
 

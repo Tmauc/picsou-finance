@@ -36,8 +36,8 @@ pub struct SwileFetchResult {
 }
 
 /// Session credentials serialized as JSON and encrypted with AES-256-GCM before DB storage.
-/// Never logged or returned in API responses.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Never logged or returned in API responses, hence no `Debug`.
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwileStoredSession {
     pub access_token: Option<String>,
@@ -68,8 +68,7 @@ impl std::fmt::Display for SwileClientError {
     }
 }
 
-/// What Swile answered to a password login.
-#[derive(Debug)]
+/// What Swile answered to a password login. Holds tokens, hence no `Debug`.
 pub enum LoginOutcome {
     Session(SwileStoredSession),
     /// Swile e-mailed a code. Holds the challenge fields to send back with it, if it named any.
@@ -230,10 +229,9 @@ impl SwileClient {
         if let Some(code) = otp_code {
             request = request.header("X-Swile-OTP", code).header("X-OTP", code);
         }
-        let resp =
-            request.json(&body).send().await.map_err(|e| {
-                SwileClientError::Upstream(format!("Swile auth request failed: {e}"))
-            })?;
+        let resp = request.json(&body).send().await.map_err(|e| {
+            SwileClientError::Upstream(format!("Swile auth request failed: {}", e.without_url()))
+        })?;
 
         let status = resp.status();
         let header_names: Vec<String> = resp.headers().keys().map(ToString::to_string).collect();
@@ -299,7 +297,7 @@ impl SwileClient {
             }
 
             let resp = req.send().await.map_err(|e| {
-                SwileClientError::Upstream(format!("Swile API request failed: {e}"))
+                SwileClientError::Upstream(format!("Swile API request failed: {}", e.without_url()))
             })?;
 
             let status = resp.status();
@@ -341,15 +339,17 @@ impl SwileClient {
                 balance_eur = page_res.balance_eur;
             }
 
-            let mut new_ops_on_page: usize = 0;
+            // A page of nothing but card payments or refusals is not the last one; a page of
+            // operations already seen is.
+            let mut repeats_itself = !page_res.operations.is_empty();
             for op in page_res.operations {
                 if seen_external_ids.insert(op.external_id.clone()) {
                     all_ops.push(op);
-                    new_ops_on_page += 1;
+                    repeats_itself = false;
                 }
             }
 
-            if raw_items.is_empty() || new_ops_on_page == 0 || page + 1 >= MAX_PAGES {
+            if raw_items.is_empty() || repeats_itself || page + 1 >= MAX_PAGES {
                 break;
             }
 
@@ -370,7 +370,6 @@ impl SwileClient {
         tracing::info!(
             pages = pages_fetched,
             operations = all_ops.len(),
-            balance_eur = ?balance_eur,
             "Fetched Swile operations"
         );
 
@@ -489,10 +488,9 @@ fn classify_token_response(status: u16, body: &Value) -> Result<LoginOutcome, Sw
             "Swile auth returned HTTP {status}"
         )));
     }
+    // Never Swile's own words: nothing says they do not quote what was sent.
     Err(SwileClientError::Unauthorized(
-        non_blank(body, "error_description")
-            .or_else(|| non_blank(body, "message"))
-            .unwrap_or_else(|| "Invalid Swile credentials".to_owned()),
+        "Swile refused the e-mail address or the password.".to_owned(),
     ))
 }
 
@@ -1302,19 +1300,11 @@ fn parse_decimal_str(raw: &str) -> Option<Decimal> {
 }
 
 fn parse_flexible_date(raw: &str) -> Option<NaiveDate> {
-    let s = raw.trim();
-    if s.len() >= 10 {
-        if let Ok(d) = NaiveDate::parse_from_str(&s[..10], "%Y-%m-%d") {
-            return Some(d);
-        }
-        if let Ok(d) = NaiveDate::parse_from_str(&s[..10], "%d/%m/%Y") {
-            return Some(d);
-        }
-        if let Ok(d) = NaiveDate::parse_from_str(&s[..10], "%d-%m-%Y") {
-            return Some(d);
-        }
-    }
-    None
+    // None, not a panic, when the tenth byte falls inside a character.
+    let day = raw.trim().get(..10)?;
+    ["%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"]
+        .iter()
+        .find_map(|format| NaiveDate::parse_from_str(day, format).ok())
 }
 
 fn split_csv_line(line: &str, delimiter: char) -> Vec<String> {

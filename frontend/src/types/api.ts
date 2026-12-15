@@ -2948,19 +2948,6 @@ export interface TricountReviewCandidate {
   resultingPersonalAmount: number
 }
 
-export interface TricountReviewItem {
-  entryId: number
-  externalUuid: string
-  entryDate: string
-  description: string
-  payerName: string
-  totalAmount: number
-  currency: string
-  selfShare: number
-  otherShare: number
-  candidates: TricountReviewCandidate[]
-}
-
 export type TricountEntryStatusFilter =
   | 'ALL'
   | 'NEEDS_REVIEW'

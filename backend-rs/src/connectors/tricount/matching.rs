@@ -39,7 +39,7 @@ pub struct BankCandidate {
     pub account_id: i64,
     pub account_name: String,
     pub date: NaiveDate,
-    /// Positive absolute EUR amount of the outgoing bank debit.
+    /// Absolute EUR amount; `raw_amount` has the sign.
     pub abs_amount_eur: Decimal,
     pub raw_amount: Decimal,
     pub native_currency: String,
@@ -81,9 +81,6 @@ pub struct SettlementCandidate {
     pub description: String,
     pub merchant_label: Option<String>,
     pub counterparty: Option<String>,
-    pub category_id: Option<i64>,
-    pub personal_share_percent: Option<Decimal>,
-    pub personal_share_manual: bool,
     pub budget_neutral: bool,
 }
 
@@ -243,6 +240,7 @@ const GROCERIES_KW: &[&str] = &[
     "courses",
     "course",
     "supermarche",
+    "hypermarche",
     "carrefour",
     "leclerc",
     "monoprix",
@@ -368,6 +366,7 @@ const TRANSPORT_KW: &[&str] = &[
 
 const HEALTH_KW: &[&str] = &[
     "pharmacie",
+    "parapharmacie",
     "medecin",
     "sante",
     "docteur",
@@ -432,8 +431,17 @@ const FORBIDDEN_MERCHANT_KW: &[&str] = &[
     "dgfip",
 ];
 
+/// Whether a word of the normalized text starts with one of the keywords. One of three letters or
+/// less must be a whole word: "bar" is no "barbier", and neither is in "cabaret".
 fn contains_any(haystack: &str, keywords: &[&str]) -> bool {
-    keywords.iter().any(|kw| haystack.contains(kw))
+    let padded = format!(" {haystack} ");
+    keywords.iter().any(|kw| {
+        if kw.len() <= 3 {
+            padded.contains(&format!(" {kw} "))
+        } else {
+            padded.contains(&format!(" {kw}"))
+        }
+    })
 }
 
 fn buckets_for_text(normalized: &str) -> Vec<DomainBucket> {
@@ -590,8 +598,7 @@ pub fn match_entry(
     }
     pass1.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     if let Some(&(best_id, best_score)) = pass1.first() {
-        // If two exact matches tie on the exact same score (e.g. two identical coffee purchases on
-        // the same day), pick deterministically only if unambiguous or clear winner.
+        // Two purchases of the same amount on the same day are worth the same: take the first one.
         return MatchOutcome::MatchedExact {
             tx_id: best_id,
             score: best_score,
@@ -1270,11 +1277,28 @@ mod tests {
             description: description.to_owned(),
             merchant_label: None,
             counterparty: None,
-            category_id: None,
-            personal_share_percent: None,
-            personal_share_manual: false,
             budget_neutral: false,
         }
+    }
+
+    #[test]
+    fn a_keyword_is_never_found_inside_another_word() {
+        for text in [
+            "frais de transaction",
+            "debut de mois",
+            "barbier",
+            "cabaret",
+        ] {
+            assert!(buckets_for_text(&normalize_text(text)).is_empty(), "{text}");
+        }
+        assert_eq!(
+            buckets_for_text(&normalize_text("Transports en commun")),
+            [DomainBucket::Transport]
+        );
+        assert_eq!(
+            buckets_for_text(&normalize_text("Restaurants & bar")),
+            [DomainBucket::Restaurants]
+        );
     }
 
     #[test]

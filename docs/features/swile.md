@@ -28,9 +28,19 @@ client (cookies, device ID, user agent) and the challenge fields Swile returned.
 
 - The challenge holds the password. It lives in memory only, for ten minutes, one per member, and is
   dropped once the login succeeds. It is never stored or logged.
-- A wrong code leaves the challenge open, so the member can enter the latest code received.
+- A wrong code leaves the challenge open and keeps what the first answer set, so the member can enter
+  the latest code received. "Send a new code" repeats step 1 with the credentials still in the form
+  and replaces the challenge.
+- No answer or log line quotes Swile's own error body, a credential or a balance.
 - The stored session includes the refresh token when Swile gives one. A sync that meets a 401
   renews the session once and stores the new pair at once.
+
+### Operations read
+
+The sync follows the pages until Swile returns an empty page or one it already returned. A page with
+only card payments or refused operations does not end the history: those lines are left out, but
+older vouchers can follow. When a card paid part of a purchase, only the voucher part is kept. An
+import skips a line whose date it cannot read.
 
 ### Limits
 

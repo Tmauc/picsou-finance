@@ -2137,6 +2137,8 @@
       "credentialsHint": "Swile vous envoie un code par e-mail quand il ne connaît pas cet appareil. Si votre compte utilise une Passkey, passez par l'onglet Jeton de session ou l'import JSON/CSV.",
       "continueAction": "Continuer",
       "codeSent": "Un code de vérification vient d'être envoyé par e-mail à {{email}}.",
+      "resendCode": "Renvoyer un code",
+      "codeResent": "Un nouveau code vient d'être envoyé. Saisissez le dernier reçu.",
       "verifyAction": "Valider le code et connecter",
       "connectAction": "Connecter et synchroniser",
       "syncSuccess": "Synchronisation Swile terminée : {{imported}} importées, {{skipped}} doublons ignorés.",

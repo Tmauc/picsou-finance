@@ -1637,6 +1637,8 @@
       "credentialsHint": "Swile sendet Ihnen einen Code per E-Mail, wenn es dieses Gerät nicht kennt. Wenn Ihr Konto einen Passkey nutzt, verwenden Sie das Sitzungs-Token oder den JSON-/CSV-Import.",
       "continueAction": "Weiter",
       "codeSent": "Ein Bestätigungscode wurde soeben per E-Mail an {{email}} gesendet.",
+      "resendCode": "Neuen Code senden",
+      "codeResent": "Ein neuer Code ist unterwegs. Geben Sie den zuletzt erhaltenen ein.",
       "verifyAction": "Code bestätigen und verbinden",
       "connectAction": "Verbinden & synchronisieren",
       "syncSuccess": "Swile-Synchronisation abgeschlossen: {{imported}} importiert, {{skipped}} Duplikate übersprungen.",

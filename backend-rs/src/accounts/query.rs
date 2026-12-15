@@ -3,9 +3,17 @@
 
 use std::collections::HashMap;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 
 use crate::error::AppError;
+
+/// An ISO date a request may carry. Chrono also reads years PostgreSQL cannot store (a 500 there
+/// while SQLite answers) or spans of thousands of years to group by month, so the year is bounded.
+pub fn iso_date(raw: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
+        .ok()
+        .filter(|day| (1900..=2200).contains(&day.year()))
+}
 
 #[derive(Debug, Default)]
 pub struct Params(HashMap<String, Vec<String>>);
@@ -68,9 +76,7 @@ impl Params {
         match self.first(name) {
             None => Ok(None),
             Some(v) if v.trim().is_empty() => Ok(None),
-            Some(v) => NaiveDate::parse_from_str(v.trim(), "%Y-%m-%d")
-                .map(Some)
-                .map_err(|_| Self::mismatch(name, v)),
+            Some(v) => iso_date(v).map(Some).ok_or_else(|| Self::mismatch(name, v)),
         }
     }
 

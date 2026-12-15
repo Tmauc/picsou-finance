@@ -336,7 +336,9 @@ pub fn specs() -> Vec<ToolSpec> {
                 ),
                 (
                     "expectedAmount",
-                    prop_num("Signed expected amount, negative for a debit"),
+                    prop_num(
+                        "Signed expected amount, negative for a debit. On a shared account, the full amount (rawAmount of the series), not the member's part",
+                    ),
                     true,
                 ),
                 (
@@ -374,7 +376,9 @@ pub fn specs() -> Vec<ToolSpec> {
                 ),
                 (
                     "expectedAmount",
-                    prop_num("Signed expected amount, negative for a debit"),
+                    prop_num(
+                        "Signed expected amount, negative for a debit. On a shared account, the full amount (rawAmount of the series), not the member's part",
+                    ),
                     true,
                 ),
                 (
