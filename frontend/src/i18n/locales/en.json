@@ -4706,7 +4706,9 @@
     "cardTitle": "Discover Picsou {{version}}",
     "seeMore": "See everything on GitHub",
     "forkTab": "Fork (mauc)",
-    "forkSubtitle": "What this version of Picsou adds to the original project."
+    "forkSubtitle": "What this version of Picsou adds to the original project.",
+    "forkOnly": "Fork-only",
+    "forkUpstream": "Upstream #{{issue}}"
   },
   "desktop": {
     "unavailable": "Not on desktop",

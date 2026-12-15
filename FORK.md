@@ -16,7 +16,7 @@ production database.
 
 The same summary, in four languages, is in the app: **Settings > Fork (mauc)**, or the
 **Fork (mauc)** tab of What's new. Its source is `frontend/src/lib/fork-features.ts`. A feature added
-to the fork goes in both places.
+to the fork goes in both places, and gets a line in the [tracking matrix](#8-upstream-tracking-matrix).
 
 ## Contents
 
@@ -27,6 +27,7 @@ to the fork goes in both places.
 5. [French connectors and net worth](#5-french-connectors-and-net-worth)
 6. [Fixes for upstream issues](#6-fixes-for-upstream-issues)
 7. [Fork infrastructure and upstream sync](#7-fork-infrastructure-and-upstream-sync)
+8. [Upstream tracking matrix](#8-upstream-tracking-matrix)
 
 ## 1. Couple and joint account
 
@@ -227,3 +228,44 @@ joint payment.
 Upstream files the fork changes the most, to read again at each sync:
 `budget/{recurring,repo,flow,cashflow,allocation}.rs`, `BudgetPeriodContext.tsx`, `CategorizeTab.tsx`,
 `TransactionDetailSheet.tsx`, `OwnershipEditor.tsx` and the four `i18n/locales/*.json` files.
+
+## 8. Upstream tracking matrix
+
+Every feature of the fork, whether an upstream issue asks for it, and what to do at the next rebase.
+The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `Upstream #…`.
+
+| ID | Feature | Upstream | Risk of a duplicate upstream | Migration | At the rebase |
+|---|---|---|---|---|---|
+| F01 | Amundi-TC employee savings portal | [`#1277`](https://github.com/Cloeille/picsou-finance/issues/1277) | High: a connector fix upstream would touch the same sidecar | none | Take upstream's version, drop the fork's |
+| F02 | Budget weighted by ownership share, refunds netted | [`#1284`](https://github.com/Cloeille/picsou-finance/issues/1284) | High: upstream plans refunds and shared expenses together | none | Take upstream's version, drop the fork's |
+| F03 | Budget-only accounts, outside net worth | Fork-only | Low | `V9171` `account.exclude_from_net_worth` | Keep the fork's |
+| F04 | Personal share per transaction | [`#1284`](https://github.com/Cloeille/picsou-finance/issues/1284) | High: same need, probably another schema | `V9172` `transaction.personal_share_percent` | Take upstream's version; copy the data with a new migration, keep the old one |
+| F05 | Tricount connector and matching | Fork-only | Low | `V9173` `tricount_connection`, `tricount_entry` | Keep the fork's |
+| F06 | Tricount split payments and reimbursements | Fork-only | Low | `V9176` `tricount_entry.split_transaction_id` | Keep the fork's |
+| F07 | Tricount entries with several transactions, refused links | Fork-only | Low | `V9178` `tricount_entry_transaction`, `tricount_entry_rejection` | Keep the fork's |
+| F08 | Amount gaps corrected on the real Tricount | Fork-only | Low | none | Keep the fork's |
+| F09 | Swile connector | Fork-only | Medium: a meal voucher connector is a likely addition | `V9175` `swile_connection` | Keep the fork's |
+| F10 | Free periods, charges calendar, merchant logos | Fork-only | Medium: upstream seeds brands too | `V9174` merchant brands and aliases | Keep the fork's |
+| F11 | Me, Joint or Household scope, envelopes per scope | Fork-only | Medium | `V9177` `budget.scope` | Keep the fork's |
+| F12 | Couple cockpit and shared spending | Fork-only | Low | none | Keep the fork's |
+| F13 | Insights, price-rise radar, 12-month forecast | Fork-only | Medium | none | Keep the fork's |
+| F14 | Search in every category picker | Fork-only | Medium | none | Keep the fork's |
+| F15 | Account status: active, paused, closed, archived | Fork-only | Medium | `V9177` `account.status`, `account.closed_at` | Keep the fork's |
+| F16 | Debts card: principal, interest, insurance | Fork-only | Low | none | Keep the fork's |
+| F17 | Family view with full account cards | Fork-only | Low | none | Keep the fork's |
+| F18 | Property cost in snapshots, no loss before the purchase | [`#1281`](https://github.com/Cloeille/picsou-finance/issues/1281) | High: reported upstream | none | Take upstream's version, drop the fork's |
+| F19 | Category rules at the Enable Banking import | [`#1280`](https://github.com/Cloeille/picsou-finance/issues/1280) | High: reported upstream | none | Take upstream's version, drop the fork's |
+| F20 | Real estate concentration net of loans | [`#1268`](https://github.com/Cloeille/picsou-finance/issues/1268) | High: reported upstream | none | Take upstream's version, drop the fork's |
+| F21 | All period with the whole history | [`#1058`](https://github.com/Cloeille/picsou-finance/issues/1058) | High: reported upstream | none | Take upstream's version, drop the fork's |
+| F22 | Navigation bar at the bottom on iOS Safari | [`#1272`](https://github.com/Cloeille/picsou-finance/issues/1272) | High: reported upstream | none | Take upstream's version, drop the fork's |
+| F23 | Swile wallets one by one | Fork-only | Low | `V9179` `swile_connection.wallets_json` | Keep the fork's |
+| F24 | Fixed and flexible envelopes, rollover | Fork-only | Medium | `V9179` `budget.kind`, `budget.rollover_enabled` | Keep the fork's |
+| F25 | Net worth attribution and FIRE simulator | Fork-only | Low | none | Keep the fork's |
+
+Before each sync, read the state of the issues above and the release notes. Then:
+
+1. **Upstream shipped it and it covers the need**: take theirs, drop the fork's code and its line here.
+2. **Upstream shipped part of it**: take theirs as the base and keep only what it lacks, on top.
+3. **Upstream shipped nothing**: keep the fork's, and resolve conflicts towards upstream's structure.
+4. **A migration already applied is never removed or edited**, whatever happens to its feature. A column
+   no longer used stays, and a new migration of the fork's range copies its data where upstream reads it.

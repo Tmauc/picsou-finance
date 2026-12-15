@@ -3,17 +3,23 @@ import type { WhatsNewLocale } from './whats-new-latest'
 /** Where the fork is described in full, migrations and merge procedure included. */
 export const FORK_DOCUMENT_URL = 'https://github.com/Tmauc/picsou-finance/blob/mauc/FORK.md'
 
+export const upstreamIssueUrl = (issue: number) =>
+  `https://github.com/Cloeille/picsou-finance/issues/${issue}`
+
 export interface ForkTheme {
   id: string
   title: Record<WhatsNewLocale, string>
   /** The same features, in the same order, in each language. */
   items: Record<WhatsNewLocale, string[]>
+  /** For each item, in order, the upstream issue that asks for the same thing; null when none does. */
+  upstream: (number | null)[]
 }
 
 /** What this fork adds to Picsou, by theme. Keep it in step with `FORK.md`. */
 export const FORK_THEMES: readonly ForkTheme[] = [
   {
     id: 'couple',
+    upstream: [null, 1284, null, null, null, null, null],
     title: {
       fr: 'Couple et compte joint',
       en: 'Couple and joint account',
@@ -61,6 +67,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
   },
   {
     id: 'tricount',
+    upstream: [null, null, null, null, null, null, null, null, null],
     title: { fr: 'Tricount', en: 'Tricount', de: 'Tricount', es: 'Tricount' },
     items: {
       fr: [
@@ -111,6 +118,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
   },
   {
     id: 'swile',
+    upstream: [null, null, null, null, null, null],
     title: {
       fr: 'Swile (titres-restaurant)',
       en: 'Swile (meal vouchers)',
@@ -124,6 +132,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Historique complet, et seule la part payée en titres-restaurant est retenue quand votre carte a réglé le reste.',
         'Solde réel : titres-restaurant et cagnottes cadeaux additionnés à chaque synchronisation.',
         'Compte réservé au budget, jamais compté dans votre patrimoine.',
+        'Détail par portefeuille : solde, montant utilisable aujourd’hui et date d’expiration, signalée à moins de 60 jours.',
       ],
       en: [
         'Log in with e-mail, password and the code sent by e-mail, or with a session token.',
@@ -131,6 +140,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Full history, and only the voucher part is kept when your card paid the rest.',
         'The real balance: meal vouchers and gift allowances added up at each sync.',
         'A budget-only account, never counted in your net worth.',
+        'Each wallet on its own: balance, what can be spent today and expiry date, flagged under 60 days.',
       ],
       de: [
         'Anmeldung mit E-Mail, Passwort und dem per E-Mail erhaltenen Code oder mit einem Sitzungstoken.',
@@ -138,6 +148,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Vollständiger Verlauf, und nur der Gutscheinanteil zählt, wenn Ihre Karte den Rest bezahlt hat.',
         'Der tatsächliche Saldo: Essensgutscheine und Geschenkguthaben, bei jeder Synchronisierung addiert.',
         'Ein reines Budgetkonto, das nie zum Vermögen zählt.',
+        'Jedes Guthaben einzeln: Saldo, heute verfügbarer Betrag und Ablaufdatum, hervorgehoben unter 60 Tagen.',
       ],
       es: [
         'Acceso con correo, contraseña y el código recibido por correo, o con un token de sesión.',
@@ -145,11 +156,13 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Historial completo, y solo se guarda la parte pagada con vales cuando su tarjeta pagó el resto.',
         'El saldo real: vales de comida y saldos de regalo sumados en cada sincronización.',
         'Una cuenta solo para el presupuesto, que nunca cuenta en su patrimonio.',
+        'Cada monedero por separado: saldo, importe disponible hoy y fecha de caducidad, señalada a menos de 60 días.',
       ],
     },
   },
   {
     id: 'budget',
+    upstream: [null, null, null, null, null, 1284, null, null],
     title: {
       fr: 'Budget, récurrents et prévisionnel',
       en: 'Budget, recurring payments and forecast',
@@ -165,6 +178,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Calendrier des échéances, hausses de prix, renouvellements proches et charges annuelles lissées.',
         'Part personnelle réglable sur chaque transaction, logos des marchands et récurrents ignorés repliés.',
         'Barre unique pour les onglets, la portée et la période, et des enveloppes propres à chaque portée.',
+        'Enveloppes fixes suivies par statut, enveloppes variables avec un repère du jour, et report du reste au mois suivant.',
       ],
       en: [
         'Type to search every category list, accents ignored.',
@@ -174,6 +188,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Calendar of due dates, price rises, upcoming renewals and smoothed yearly charges.',
         'Your own share on any transaction, merchant logos, and ignored recurring payments folded away.',
         'One toolbar for the tabs, the scope and the period, and separate envelopes for each scope.',
+        'Fixed envelopes followed by status, flexible ones with a mark for today, and the leftover carried into the next month.',
       ],
       de: [
         'Suche per Tastatur in allen Kategorielisten, Akzente werden ignoriert.',
@@ -183,6 +198,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Kalender der Fälligkeiten, Preiserhöhungen, anstehende Verlängerungen und geglättete Jahreskosten.',
         'Eigener Anteil je Buchung, Händlerlogos und eingeklappte ignorierte Zahlungen.',
         'Eine Leiste für Tabs, Umfang und Zeitraum sowie eigene Envelopes je Umfang.',
+        'Fixe Envelopes mit Status, variable mit einer Markierung für heute, und Übertrag des Rests in den nächsten Monat.',
       ],
       es: [
         'Búsqueda con el teclado en todas las listas de categorías, sin tener en cuenta los acentos.',
@@ -192,11 +208,13 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Calendario de vencimientos, subidas de precio, renovaciones próximas y cargos anuales repartidos.',
         'Su parte en cada transacción, logotipos de comercios y recurrentes ignorados plegados.',
         'Una sola barra para las pestañas, el ámbito y el periodo, y envelopes propios de cada ámbito.',
+        'Envelopes fijos con su estado, variables con una marca del día, y traslado de lo que queda al mes siguiente.',
       ],
     },
   },
   {
     id: 'wealth',
+    upstream: [1277, null, 1281, null, null, null, null],
     title: {
       fr: 'Connecteurs et patrimoine',
       en: 'Connectors and net worth',
@@ -211,6 +229,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Comptes en pause, fermés ou archivés : un compte fermé garde son historique et quitte les totaux du jour.',
         'Carte Dettes : capital, intérêts et assurance de chaque mensualité, et coût du crédit à ce jour.',
         'Plus-value immobilière dans l’historique du patrimoine, calculée sur le coût d’achat, frais et travaux compris.',
+        'Attribution du patrimoine entre épargne, capital remboursé et marchés, et simulateur d’indépendance financière pour vous ou le foyer.',
       ],
       en: [
         'Amundi employee savings: the Amundi-TC portal next to the usual one.',
@@ -219,6 +238,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Paused, closed or archived accounts: a closed one keeps its history and leaves today’s totals.',
         'Debts card: principal, interest and insurance of each monthly payment, and the cost of the loan so far.',
         'Property gains in the net-worth history, measured against the purchase cost, fees and works included.',
+        'Net worth changes split between savings, loan principal and markets, and a financial independence simulator for you or the household.',
       ],
       de: [
         'Amundi-Mitarbeitersparen: das Portal Amundi-TC neben dem üblichen Portal.',
@@ -227,6 +247,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Pausierte, geschlossene oder archivierte Konten: ein geschlossenes behält seinen Verlauf und verlässt die heutigen Summen.',
         'Schuldenkarte: Tilgung, Zinsen und Versicherung jeder Monatsrate und die bisherigen Kreditkosten.',
         'Immobiliengewinn im Vermögensverlauf, gemessen an den Kaufkosten samt Nebenkosten und Arbeiten.',
+        'Vermögensänderung aufgeteilt in Ersparnis, Tilgung und Märkte, und ein Simulator zur finanziellen Unabhängigkeit für Sie oder den Haushalt.',
       ],
       es: [
         'Ahorro salarial Amundi: el portal Amundi-TC además del habitual.',
@@ -235,11 +256,13 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Cuentas en pausa, cerradas o archivadas: una cerrada conserva su historial y sale de los totales de hoy.',
         'Tarjeta Deudas: capital, intereses y seguro de cada cuota, y el coste del préstamo hasta hoy.',
         'Plusvalía inmobiliaria en el historial del patrimonio, medida sobre el coste de compra, gastos y obras incluidos.',
+        'Evolución del patrimonio repartida entre ahorro, capital amortizado y mercados, y un simulador de independencia financiera para usted o el hogar.',
       ],
     },
   },
   {
     id: 'fixes',
+    upstream: [1280, 1268, 1058, 1272, 1284],
     title: {
       fr: 'Corrections',
       en: 'Fixes',
@@ -248,32 +271,32 @@ export const FORK_THEMES: readonly ForkTheme[] = [
     },
     items: {
       fr: [
-        'Les transactions Enable Banking suivent vos règles de catégories dès leur import (#1280).',
-        'L’alerte de concentration immobilière se fonde sur la valeur nette des crédits (#1268).',
-        'La période Tout montre l’historique entier des comptes et des objectifs (#1058).',
-        'La barre de navigation reste collée en bas de l’écran sur iPhone (#1272).',
-        'Un remboursement vient en déduction de sa catégorie de dépense (#1284).',
+        'Les transactions Enable Banking suivent vos règles de catégories dès leur import.',
+        'L’alerte de concentration immobilière se fonde sur la valeur nette des crédits.',
+        'La période Tout montre l’historique entier des comptes et des objectifs.',
+        'La barre de navigation reste collée en bas de l’écran sur iPhone.',
+        'Un remboursement vient en déduction de sa catégorie de dépense.',
       ],
       en: [
-        'Enable Banking transactions follow your category rules as soon as they are imported (#1280).',
-        'The real estate concentration alert uses the value net of loans (#1268).',
-        'The All period shows the full history of accounts and goals (#1058).',
-        'The navigation bar stays at the bottom of the screen on iPhone (#1272).',
-        'A refund is deducted from its expense category (#1284).',
+        'Enable Banking transactions follow your category rules as soon as they are imported.',
+        'The real estate concentration alert uses the value net of loans.',
+        'The All period shows the full history of accounts and goals.',
+        'The navigation bar stays at the bottom of the screen on iPhone.',
+        'A refund is deducted from its expense category.',
       ],
       de: [
-        'Enable-Banking-Buchungen folgen Ihren Kategorieregeln schon beim Import (#1280).',
-        'Die Warnung zur Immobilienkonzentration nutzt den Wert abzüglich der Kredite (#1268).',
-        'Der Zeitraum Alles zeigt den ganzen Verlauf von Konten und Zielen (#1058).',
-        'Die Navigationsleiste bleibt auf dem iPhone am unteren Bildschirmrand (#1272).',
-        'Eine Erstattung wird von ihrer Ausgabenkategorie abgezogen (#1284).',
+        'Enable-Banking-Buchungen folgen Ihren Kategorieregeln schon beim Import.',
+        'Die Warnung zur Immobilienkonzentration nutzt den Wert abzüglich der Kredite.',
+        'Der Zeitraum Alles zeigt den ganzen Verlauf von Konten und Zielen.',
+        'Die Navigationsleiste bleibt auf dem iPhone am unteren Bildschirmrand.',
+        'Eine Erstattung wird von ihrer Ausgabenkategorie abgezogen.',
       ],
       es: [
-        'Las transacciones de Enable Banking siguen sus reglas de categorías desde la importación (#1280).',
-        'La alerta de concentración inmobiliaria usa el valor neto de préstamos (#1268).',
-        'El periodo Todo muestra el historial completo de cuentas y objetivos (#1058).',
-        'La barra de navegación se mantiene en la parte inferior de la pantalla en iPhone (#1272).',
-        'Un reembolso se descuenta de su categoría de gasto (#1284).',
+        'Las transacciones de Enable Banking siguen sus reglas de categorías desde la importación.',
+        'La alerta de concentración inmobiliaria usa el valor neto de préstamos.',
+        'El periodo Todo muestra el historial completo de cuentas y objetivos.',
+        'La barra de navegación se mantiene en la parte inferior de la pantalla en iPhone.',
+        'Un reembolso se descuenta de su categoría de gasto.',
       ],
     },
   },

@@ -1,8 +1,23 @@
 import { useTranslation } from 'react-i18next'
 import { ArrowSquareOut } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
-import { FORK_DOCUMENT_URL, FORK_THEMES } from '@/lib/fork-features'
+import { FORK_DOCUMENT_URL, FORK_THEMES, upstreamIssueUrl } from '@/lib/fork-features'
 import { resolveWhatsNewLocale } from '@/lib/whats-new-latest'
+
+/** Whether upstream has an issue for the same thing, which its own fix may one day replace. */
+function UpstreamBadge({ issue }: { issue: number | null }) {
+  const { t } = useTranslation()
+  if (issue == null) {
+    return <Badge variant="outline" className="font-normal text-muted-foreground">{t('whatsNew.forkOnly')}</Badge>
+  }
+  return (
+    <Badge asChild variant="secondary" className="tabular-nums">
+      <a href={upstreamIssueUrl(issue)} target="_blank" rel="noreferrer">
+        {t('whatsNew.forkUpstream', { issue })}
+      </a>
+    </Badge>
+  )
+}
 
 /** What this fork adds to Picsou, by theme: the "Fork (mauc)" tab of Settings and What's new. */
 export function ForkFeatures() {
@@ -33,10 +48,13 @@ export function ForkFeatures() {
               <Badge variant="secondary" className="tabular-nums">{theme.items[locale].length}</Badge>
             </div>
             <ul className="space-y-2 text-sm text-foreground/90">
-              {theme.items[locale].map((item) => (
-                <li key={item} className="flex items-start gap-2.5">
+              {theme.items[locale].map((item, index) => (
+                <li key={item} className="flex flex-wrap items-start gap-x-2.5 gap-y-1 sm:flex-nowrap">
                   <span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary/70" aria-hidden="true" />
-                  <span>{item}</span>
+                  <span className="min-w-0 flex-1">{item}</span>
+                  <span className="w-full pl-4 sm:w-auto sm:pl-0">
+                    <UpstreamBadge issue={theme.upstream[index]} />
+                  </span>
                 </li>
               ))}
             </ul>

@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { FORK_DOCUMENT_URL, FORK_THEMES } from '@/lib/fork-features'
+import { FORK_DOCUMENT_URL, FORK_THEMES, upstreamIssueUrl } from '@/lib/fork-features'
 import { PICSOU_UPDATE_COMMAND, WHATS_NEW_RELEASES } from '@/lib/whats-new'
 
 function memoryStorage(): Storage {
@@ -111,7 +111,16 @@ describe('WhatsNewDialog', () => {
 
     for (const theme of FORK_THEMES) {
       const section = screen.getByRole('region', { name: theme.title.en })
-      expect(within(section).getAllByRole('listitem').map((li) => li.textContent)).toEqual(theme.items.en)
+      const items = within(section).getAllByRole('listitem')
+      expect(items).toHaveLength(theme.items.en.length)
+      items.forEach((item, index) => {
+        const issue = theme.upstream[index]
+        expect(item).toHaveTextContent(theme.items.en[index])
+        expect(item).toHaveTextContent(issue == null ? 'whatsNew.forkOnly' : 'whatsNew.forkUpstream')
+        if (issue != null) {
+          expect(within(item).getByRole('link')).toHaveAttribute('href', upstreamIssueUrl(issue))
+        }
+      })
     }
     expect(screen.getByRole('link', { name: 'whatsNew.seeMore' })).toHaveAttribute('href', FORK_DOCUMENT_URL)
   })
