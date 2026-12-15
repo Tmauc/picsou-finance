@@ -618,6 +618,11 @@ pub const SYNC_URLS: &[(&str, &str, &str)] = &[
     ("swile-api", "SWILE_API_URL", "https://neobank-api.swile.co"),
     ("swile-auth", "SWILE_AUTH_URL", "https://directory.swile.co"),
     (
+        "swile-wallets",
+        "SWILE_WALLETS_URL",
+        "https://employee-bff-api.swile.co",
+    ),
+    (
         "ibkr-flex",
         "IBKR_FLEX_URL",
         "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService",

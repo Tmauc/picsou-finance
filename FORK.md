@@ -89,6 +89,8 @@ Note: [docs/features/swile.md](docs/features/swile.md).
   a JSON / CSV import without duplicates. The password and the code are neither stored nor logged.
   The session is encrypted in the database and renews itself.
 - **Swile API v3**: amounts in cents, pagination to the end of the history.
+- **Real balance**: meal vouchers plus gift wallets, read where Swile's own web app reads them, and kept in
+  the snapshot of the day.
 - **Card part left out**: when the bank card completes a payment, only the voucher part goes on the
   account. The bank debit already exists elsewhere.
 

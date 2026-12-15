@@ -31,6 +31,7 @@ use crate::http::json::{Errors, Json, Validate};
 use crate::ledger::accounts::NewAccount;
 use crate::ledger::model::{AccountType, NewTransaction};
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
+use crate::ledger::valuation::{self, SnapshotContext};
 use crate::ledger::{accounts, categorize, transactions};
 use crate::routes::Routes;
 
@@ -257,6 +258,7 @@ fn client_for(state: &AppState) -> SwileClient {
     SwileClient::new(
         state.config.sync_url("swile-api"),
         state.config.sync_url("swile-auth"),
+        state.config.sync_url("swile-wallets"),
     )
 }
 
@@ -560,6 +562,16 @@ async fn ingest_operations(
         .bind(member_id)
         .execute(&state.db)
         .await?;
+        if let Some(account) =
+            accounts::find_by_id_and_member(&state.db, account_id, member_id).await?
+        {
+            let ctx = SnapshotContext {
+                prices: &*state.ledger.prices,
+                today: state.clock.today(),
+                now,
+            };
+            valuation::upsert_snapshot(&mut handle, &ctx, &account, bal, ctx.today).await?;
+        }
         Some(bal)
     } else {
         db::query(

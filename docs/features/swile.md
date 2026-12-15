@@ -47,6 +47,21 @@ only card payments or refused operations does not end the history: those lines a
 older vouchers can follow. When a card paid part of a purchase, only the voucher part is kept. An
 import skips a line whose date it cannot read.
 
+### Balance
+
+The balance is the sum of the meal voucher and gift wallets (the Christmas allowance is one), in euros and
+still open. It comes from the request the web app makes, read in the public JavaScript of `team.swile.co`:
+`GET https://employee-bff-api.swile.co/api/wallets/get-wallets` with the session's bearer token and
+`X-API-Version: 0`. It answers `{ "wallets": [{ type, balance: { value, currency: { iso3 } }, archivedAt,
+expiredAt }] }`.
+
+- `balance.value` is in euros, whole numbers included, while the amounts of an operation are in cents.
+- The personal (`currency`), mobility and CESU wallets are left out, since the account holds vouchers.
+- A sync writes the balance on the account and in the snapshot of the day.
+- When the wallets cannot be read, the operations are kept and the balance stays as it was. The log line
+  `Swile wallets response` gives the status, the number and kinds of wallets and the JSON keys, never an
+  amount.
+
 ### Limits
 
 - The tests run against a mock. If a live login fails, the log line `Swile auth response` gives the

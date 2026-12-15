@@ -64,16 +64,13 @@ async fn swile_token_connect_sync_encryption_budget_only_account_and_member_isol
         .await;
 
     Mock::given(method("GET"))
-        .and(path("/api/v3/user/wallets"))
-        .and(header(
-            "Authorization",
-            format!("Bearer {SYNTHETIC_TOKEN}"),
-        ))
+        .and(path("/api/wallets/get-wallets"))
+        .and(header("Authorization", format!("Bearer {SYNTHETIC_TOKEN}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "wallets": [
                 {
                     "type": "meal_voucher",
-                    "balance": { "value": 18350, "currency": { "iso_3": "EUR", "subunit_to_unit": 100 } }
+                    "balance": { "value": 183.5, "currency": { "iso3": "EUR" } }
                 }
             ]
         })))
@@ -83,6 +80,7 @@ async fn swile_token_connect_sync_encryption_budget_only_account_and_member_isol
     let app = TestApp::builder()
         .env("SWILE_API_URL", mock.uri())
         .env("SWILE_AUTH_URL", mock.uri())
+        .env("SWILE_WALLETS_URL", mock.uri())
         .with_admin()
         .spawn()
         .await;
@@ -200,6 +198,7 @@ async fn swile_csv_and_json_import_deduplicates_and_handles_passkey_block_gracef
     let app = TestApp::builder()
         .env("SWILE_API_URL", mock.uri())
         .env("SWILE_AUTH_URL", mock.uri())
+        .env("SWILE_WALLETS_URL", mock.uri())
         .with_admin()
         .spawn()
         .await;
@@ -362,29 +361,34 @@ async fn swile_v3_paginates_with_per_50_and_before_splits_card_and_autocorrects_
         .mount(&mock)
         .await;
 
-    // Wallets endpoint returns a root JSON array with both MealVoucherWallet and GiftWallet in cents.
+    // The wallets come from another host, in euros where the operations are in cents.
     Mock::given(method("GET"))
-        .and(path("/api/v3/user/wallets"))
-        .and(header(
-            "Authorization",
-            format!("Bearer {SYNTHETIC_TOKEN}"),
-        ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+        .and(path("/api/wallets/get-wallets"))
+        .and(header("X-API-Version", "0"))
+        .and(header("Authorization", format!("Bearer {SYNTHETIC_TOKEN}")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "wallets": [
             {
-                "type": "Wallets::MealVoucherWallet",
-                "available_balance": { "value": 16116, "currency": { "iso_3": "EUR", "subunit_to_unit": 100 } }
+                "type": "meal_voucher",
+                "balance": { "value": 910.32, "currency": { "iso3": "EUR" } },
+                "archivedAt": null,
+                "expiredAt": null
             },
             {
-                "type": "Wallets::GiftWallet",
-                "balance": { "value": 7500, "currency": { "iso_3": "EUR" } }
+                "type": "gift",
+                "balance": { "value": 75, "currency": { "iso3": "EUR" } },
+                "archivedAt": null,
+                "expiredAt": null
             }
-        ])))
+        ] })),
+        )
         .mount(&mock)
         .await;
 
     let app = TestApp::builder()
         .env("SWILE_API_URL", mock.uri())
         .env("SWILE_AUTH_URL", mock.uri())
+        .env("SWILE_WALLETS_URL", mock.uri())
         .with_admin()
         .spawn()
         .await;
@@ -404,10 +408,23 @@ async fn swile_v3_paginates_with_per_50_and_before_splits_card_and_autocorrects_
     assert_eq!(body["imported"], 4);
     assert_eq!(body["skippedDuplicates"], 0);
     assert_eq!(body["status"]["transactionCount"], 4);
-    // 161.16 (MealVoucherWallet) + 75.00 (GiftWallet) = 236.16 EUR.
-    assert_eq!(d(&num(&body["status"]["currentBalance"])), d("236.16"));
+    assert_eq!(d(&num(&body["status"]["currentBalance"])), d("985.32"));
 
     let account_id = body["status"]["accountId"].as_i64().unwrap();
+    let snapshots = || async {
+        let rows: Vec<(chrono::NaiveDate, Decimal)> =
+            db::query_as("SELECT date, balance FROM balance_snapshot WHERE account_id = $1")
+                .bind(account_id)
+                .fetch_all(&app.state.db)
+                .await
+                .unwrap();
+        rows
+    };
+    assert_eq!(
+        snapshots().await,
+        [(epoch().date_naive(), d("985.32"))],
+        "the balance of the day is recorded"
+    );
     let txs = transactions::find_by_account_newest_first(&app.state.db, account_id)
         .await
         .unwrap();
@@ -455,6 +472,7 @@ async fn swile_v3_paginates_with_per_50_and_before_splits_card_and_autocorrects_
     assert_eq!(fixed_omusubi.id, omusubi_id);
     assert_eq!(fixed_omusubi.amount, d("-16.70"));
     assert_eq!(fixed_omusubi.description, "Omusubi Gonbei");
+    assert_eq!(snapshots().await.len(), 1);
 }
 
 #[tokio::test]
@@ -491,6 +509,7 @@ async fn a_page_of_card_payments_does_not_end_the_swile_history() {
     let app = TestApp::builder()
         .env("SWILE_API_URL", mock.uri())
         .env("SWILE_AUTH_URL", mock.uri())
+        .env("SWILE_WALLETS_URL", mock.uri())
         .with_admin()
         .spawn()
         .await;
@@ -575,6 +594,7 @@ async fn swile_email_login_takes_the_code_in_a_second_step_and_renews_its_sessio
     let app = TestApp::builder()
         .env("SWILE_API_URL", mock.uri())
         .env("SWILE_AUTH_URL", mock.uri())
+        .env("SWILE_WALLETS_URL", mock.uri())
         .with_admin()
         .spawn()
         .await;
@@ -695,6 +715,7 @@ async fn swile_login_without_a_code_connects_in_one_step_under_the_chosen_name()
     let app = TestApp::builder()
         .env("SWILE_API_URL", mock.uri())
         .env("SWILE_AUTH_URL", mock.uri())
+        .env("SWILE_WALLETS_URL", mock.uri())
         .with_admin()
         .spawn()
         .await;
@@ -775,6 +796,7 @@ async fn a_refused_swile_code_keeps_the_challenge_and_no_answer_quotes_a_secret(
     let app = TestApp::builder()
         .env("SWILE_API_URL", mock.uri())
         .env("SWILE_AUTH_URL", mock.uri())
+        .env("SWILE_WALLETS_URL", mock.uri())
         .with_admin()
         .spawn()
         .await;
