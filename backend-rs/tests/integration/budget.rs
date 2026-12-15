@@ -3027,6 +3027,81 @@ async fn the_scope_filters_and_weighs_the_recurring_series() {
     }
 }
 
+#[tokio::test]
+async fn a_series_tells_its_price_rise_and_its_monthly_provision() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let own = c.account("Own", AccountType::Checking).await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    share_with(&c, &joint, bob_id).await;
+    for (date, stream, box_) in [
+        ("2025-10-05", "-30.00", "-20.00"),
+        ("2025-11-05", "-30.00", "-20.00"),
+        ("2025-12-05", "-30.00", "-20.00"),
+        ("2026-01-05", "-33.00", "-20.90"),
+    ] {
+        c.tx(&joint, date, stream, "Streamline", None).await;
+        c.tx(&own, date, box_, "Fibrebox", None).await;
+    }
+    let detected = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(detected["detected"], 2, "{detected}");
+    // Two yearly charges are never linked: their name is enough.
+    c.tx(&own, "2024-01-20", "-600.00", "Roof Insurance", None)
+        .await;
+    c.tx(&own, "2025-01-20", "-660.00", "Roof Insurance", None)
+        .await;
+    for (label, cadence, amount) in [
+        ("Roof Insurance", "YEARLY", -660),
+        ("Water", "QUARTERLY", -90),
+        ("Rental income", "QUARTERLY", 300),
+    ] {
+        let created = c
+            .client
+            .post("/api/recurring")
+            .json(&json!({
+                "label": label, "cadence": cadence, "expectedAmount": amount,
+                "nextDueDate": "2026-01-20"
+            }))
+            .send()
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text());
+    }
+
+    let find = |body: &Value, label: &str| {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["label"] == label)
+            .unwrap_or_else(|| panic!("{label}: {body}"))
+            .clone()
+    };
+    // The share is the member's, the percentage is the price's.
+    for (scope, rise, yearly) in [("me", "1.5", "18"), ("joint", "3", "36")] {
+        let body = c.get(&format!("/api/recurring?scope={scope}")).await;
+        let stream = find(&body, "Streamline");
+        assert_eq!(amount(&stream["priceChangeAmount"]), d(rise), "{stream}");
+        assert_eq!(amount(&stream["priceChangePercent"]), d("10"));
+        assert_eq!(amount(&stream["annualizedImpact"]), d(yearly));
+        assert!(stream.get("monthlyProvision").is_none());
+    }
+    let mine = c.get("/api/recurring").await;
+    // 4.5% but less than a euro.
+    assert!(
+        find(&mine, "Fibrebox").get("priceChangeAmount").is_none(),
+        "{mine}"
+    );
+    let roof = find(&mine, "Roof Insurance");
+    assert_eq!(amount(&roof["priceChangeAmount"]), d("60"), "{roof}");
+    assert_eq!(amount(&roof["annualizedImpact"]), d("60"));
+    assert_eq!(amount(&roof["monthlyProvision"]), d("55"));
+    assert_eq!(amount(&find(&mine, "Water")["monthlyProvision"]), d("30"));
+    assert!(
+        find(&mine, "Rental income")
+            .get("monthlyProvision")
+            .is_none()
+    );
+}
+
 /// A JSON number, whatever its scale.
 fn amount(v: &Value) -> Decimal {
     d(&num(v)).normalize()
@@ -3103,6 +3178,9 @@ async fn the_couple_cockpit_averages_the_joint_pot_and_spreads_its_yearly_charge
     // A tie: both categories cost 400 a month over the window.
     assert_eq!(three["categories"].as_array().unwrap().len(), 2);
     assert_eq!(amount(&three["categories"][0]["monthlyAmount"]), d("400"));
+    // 500 paid in each month; what leaves for a personal account is no funding.
+    assert_eq!(amount(&three["monthlyFunding"]), d("500"));
+    assert_eq!(amount(&three["monthlyDelta"]), Decimal::ZERO);
     let year = &b["windows"][2];
     assert_eq!(
         (&year["months"], &year["monthsCovered"]),
@@ -3115,4 +3193,252 @@ async fn the_couple_cockpit_averages_the_joint_pot_and_spreads_its_yearly_charge
     let his = bob.get("/api/budget/couple-balance").send().await.json();
     assert_eq!(amount(&his["windows"][0]["burnRate"]), d("800"), "{his}");
     assert_eq!(amount(&his["monthlyIncome"]), Decimal::ZERO);
+
+    // Back from the joint savings: the pot moved its own money. A salary paid into it does count,
+    // and so does a transfer no joint account sent.
+    let livret = c.account("Joint savings", AccountType::LivretA).await;
+    share_with(&c, &livret, bob_id).await;
+    c.tx(&livret, "2025-12-18", "-300", "Back", Some(moves))
+        .await;
+    c.tx(&joint, "2025-12-20", "300", "Back", Some(moves)).await;
+    c.tx(&joint, "2025-12-21", "90", "Bonus", Some(salary))
+        .await;
+    c.tx(&joint, "2025-12-26", "300", "Extra", Some(moves))
+        .await;
+    let topped = c.get("/api/budget/couple-balance").await;
+    let three = &topped["windows"][0];
+    assert_eq!(amount(&three["monthlyFunding"]), d("630"), "{three}");
+    assert_eq!(amount(&three["monthlyDelta"]), d("130"));
+}
+
+#[tokio::test]
+async fn insights_give_the_safe_to_spend_both_savings_rates_and_the_top_merchants() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let own = c.account("Own", AccountType::Checking).await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    share_with(&c, &joint, bob_id).await;
+    c.account("Livret", AccountType::LivretA).await;
+    let loan = c.account("Home loan", AccountType::Loan).await;
+    share_with(&c, &loan, bob_id).await;
+    // 1200.00 over 12 months at 0%: 100.00 of principal on the 10th of each month.
+    picsou::db::query(
+        "INSERT INTO debt (account_id, member_id, borrowed_amount, interest_rate, start_date, end_date) \
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(loan.id)
+    .bind(c.member)
+    .bind(d("1200"))
+    .bind(d("0"))
+    .bind(day("2025-06-10"))
+    .bind(day("2026-06-10"))
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+
+    let food = c.category("Meals", "EXPENSE", None).await;
+    let salary = c.category("Pay", "INCOME", None).await;
+    c.tx(&own, "2026-01-02", "1000", "Acme Payroll", Some(salary))
+        .await;
+    c.tx(&own, "2026-01-03", "-60", "Corner Shop", Some(food))
+        .await;
+    c.tx(&own, "2026-01-04", "-60", "CORNER SHOP", Some(food))
+        .await;
+    c.tx(&own, "2026-01-05", "20", "Corner Shop", Some(food))
+        .await;
+    c.tx(&joint, "2026-01-06", "-200", "Bookstall", Some(food))
+        .await;
+    // Today is the 15th: the previous cycle compares over its first fifteen days only.
+    c.tx(&own, "2025-12-10", "-80", "Corner Shop", Some(food))
+        .await;
+    c.tx(&own, "2025-12-28", "-500", "Corner Shop", Some(food))
+        .await;
+    for (label, due, amount) in [
+        ("Phone", "2026-01-20", -30),
+        ("Rent", "2026-01-31", -400),
+        ("Next cycle", "2026-02-01", -70),
+        ("Bonus", "2026-01-25", 900),
+    ] {
+        let created = c
+            .client
+            .post("/api/recurring")
+            .json(&json!({
+                "label": label, "cadence": "MONTHLY", "expectedAmount": amount, "nextDueDate": due
+            }))
+            .send()
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text());
+    }
+
+    let me = c.get("/api/budget/insights").await;
+    let safe = &me["safeToSpend"];
+    // 1000 of her own and half the pot; neither the savings nor the loan is money to spend.
+    assert_eq!(amount(&safe["liquidCheckingBalance"]), d("1500"), "{me}");
+    assert_eq!(amount(&safe["upcomingRecurringExpenses"]), d("430"));
+    assert_eq!(amount(&safe["safeToSpend"]), d("1070"));
+    assert_eq!(safe["cycleEnd"], "2026-01-31");
+    assert_eq!(safe["daysRemainingInCycle"], 17);
+    assert_eq!(amount(&safe["dailySafeToSpend"]), d("62.94"));
+    // Income 1000, spent 60 + 60 - 20 + 200/2; half of the 100.00 of principal is hers.
+    let savings = &me["savings"];
+    assert_eq!(amount(&savings["liquidSavingsRate"]), d("0.8"), "{me}");
+    assert_eq!(savings["hasMortgage"], true);
+    assert_eq!(amount(&savings["mortgagePrincipalAmortized"]), d("50"));
+    assert_eq!(amount(&savings["patrimonialSavingsRate"]), d("0.85"));
+    let top = me["topMerchants"].as_array().unwrap();
+    assert_eq!(top.len(), 2, "{me}");
+    let shop = top.iter().find(|m| m["visits"] == 2).expect("the shop");
+    assert_eq!(amount(&shop["total"]), d("100"));
+    assert_eq!(amount(&shop["deltaPercent"]), d("25"));
+    let stall = top.iter().find(|m| m["visits"] == 1).expect("the stall");
+    assert!(stall.get("deltaPercent").is_none(), "{stall}");
+
+    let pot = c.get("/api/budget/insights?scope=joint").await;
+    assert_eq!(
+        amount(&pot["safeToSpend"]["liquidCheckingBalance"]),
+        d("1000"),
+        "{pot}"
+    );
+    assert_eq!(
+        amount(&pot["savings"]["mortgagePrincipalAmortized"]),
+        d("100")
+    );
+    assert!(pot["savings"].get("liquidSavingsRate").is_none());
+    assert_eq!(amount(&pot["topMerchants"][0]["total"]), d("200"));
+    // A finished cycle: nothing before it, and the whole of December.
+    let december = c.get("/api/budget/insights?anchor=2025-12-15").await;
+    assert_eq!(amount(&december["topMerchants"][0]["total"]), d("580"));
+}
+
+#[tokio::test]
+async fn the_forecast_puts_each_charge_in_its_month_and_averages_the_rest() {
+    let c = ctx().await;
+    let own = c.account("Own", AccountType::Checking).await;
+    c.account("Livret", AccountType::LivretA).await;
+    let food = c.category("Meals", "EXPENSE", None).await;
+    let tax = c.category("Taxes", "EXPENSE", None).await;
+    let moves = c.category("Moves", "TRANSFER", None).await;
+    for month in ["2025-10", "2025-11", "2025-12"] {
+        c.tx(
+            &own,
+            &format!("{month}-05"),
+            "-310.00",
+            "Market",
+            Some(food),
+        )
+        .await;
+        c.tx(&own, &format!("{month}-06"), "-500", "Savings", Some(moves))
+            .await;
+    }
+    // The payment of a series, and a month that is not over: neither is everyday spending.
+    c.tx(&own, "2025-10-15", "-900.00", "Property Tax", Some(tax))
+        .await;
+    c.tx(&own, "2026-01-03", "-777", "Market", Some(food)).await;
+    for (label, cadence, amount, due) in [
+        ("Salary", "MONTHLY", "2000.00", "2026-01-28"),
+        ("Rent", "MONTHLY", "-800.10", "2026-01-31"),
+        ("Water", "QUARTERLY", "-90.05", "2026-02-10"),
+        ("Property Tax", "YEARLY", "-900.00", "2026-10-15"),
+    ] {
+        let created = c
+            .client
+            .post("/api/recurring")
+            .json(&json!({
+                "label": label, "cadence": cadence, "expectedAmount": d(amount), "nextDueDate": due
+            }))
+            .send()
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text());
+    }
+
+    let b = c.get("/api/budget/forecast").await;
+    let months = b["months"].as_array().unwrap();
+    assert_eq!(months.len(), 12, "{b}");
+    // The current account alone, without the savings.
+    assert_eq!(amount(&b["startingBalance"]), d("1000"));
+    assert_eq!(amount(&b["averageVariableExpenses"]), d("310"));
+    assert_eq!(b["monthsCovered"], 3);
+    // Today is the 15th: 17 days of 31 are left.
+    let january = &months[0];
+    assert_eq!(january["month"], "2026-01-01");
+    assert_eq!(amount(&january["projectedIncome"]), d("2000"));
+    assert_eq!(amount(&january["projectedFixedExpenses"]), d("800.1"));
+    assert_eq!(amount(&january["projectedVariableExpenses"]), d("170"));
+    assert_eq!(amount(&january["projectedNet"]), d("1029.9"));
+    assert_eq!(amount(&january["projectedEndingBalance"]), d("2029.9"));
+    let february = &months[1];
+    assert_eq!(amount(&february["projectedFixedExpenses"]), d("890.15"));
+    assert_eq!(amount(&february["projectedEndingBalance"]), d("2829.75"));
+    assert_eq!(february["dueItems"][0]["label"], "Water");
+    assert_eq!(amount(&february["dueItems"][0]["amount"]), d("90.05"));
+    // The rent of the 31st is clamped, never skipped, and the tax peaks in October only.
+    for (index, month) in months.iter().enumerate() {
+        let fixed = amount(&month["projectedFixedExpenses"]);
+        let expected = match index {
+            1 | 4 | 7 | 10 => "890.15",
+            9 => "1700.1",
+            _ => "800.1",
+        };
+        assert_eq!(fixed, d(expected), "{month}");
+    }
+    assert_eq!(months[9]["dueItems"][0]["label"], "Property Tax");
+    assert_eq!(months[9]["dueItems"][0]["dueDate"], "2026-10-15");
+    assert_eq!(months[0]["dueItems"], json!([]));
+
+    let fixed_only = c
+        .get("/api/budget/forecast?months=1&include_variable=false")
+        .await;
+    assert_eq!(fixed_only["months"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        amount(&fixed_only["months"][0]["projectedEndingBalance"]),
+        d("2199.9")
+    );
+    for months in ["0", "25", "x"] {
+        let path = format!("/api/budget/forecast?months={months}");
+        assert_eq!(c.client.get(&path).send().await.status, 400, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_joint_forecast_lives_on_what_the_partners_transfer() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let own = c.account("Own", AccountType::Checking).await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    share_with(&c, &joint, bob_id).await;
+    let food = c.category("Meals", "EXPENSE", None).await;
+    let moves = c.category("Moves", "TRANSFER", None).await;
+    for month in ["2025-10", "2025-11", "2025-12"] {
+        c.tx(&joint, &format!("{month}-01"), "930", "Pot", Some(moves))
+            .await;
+        c.tx(&joint, &format!("{month}-05"), "-620", "Market", Some(food))
+            .await;
+        c.tx(&own, &format!("{month}-07"), "-50", "Solo", Some(food))
+            .await;
+    }
+    let b = c
+        .get("/api/budget/forecast?scope=joint&months=2&include_variable=true")
+        .await;
+    assert_eq!(amount(&b["startingBalance"]), d("1000"), "{b}");
+    let january = &b["months"][0];
+    assert_eq!(amount(&january["projectedIncome"]), d("510"));
+    assert_eq!(amount(&january["projectedVariableExpenses"]), d("340"));
+    let february = &b["months"][1];
+    assert_eq!(amount(&february["projectedIncome"]), d("930"));
+    assert_eq!(amount(&february["projectedEndingBalance"]), d("1480"));
+
+    // A member outside the pot reads none of it.
+    c.app.create_member("carol", "password-1234").await;
+    let carol = c.app.login("carol", "password-1234").await;
+    let hers = carol
+        .get("/api/budget/forecast?scope=household")
+        .send()
+        .await;
+    assert_eq!(hers.status, 200, "{}", hers.text());
+    let hers = hers.json();
+    assert_eq!(amount(&hers["startingBalance"]), Decimal::ZERO);
+    assert_eq!(
+        amount(&hers["months"][11]["projectedEndingBalance"]),
+        Decimal::ZERO
+    );
 }

@@ -4,6 +4,8 @@ import type {
   AiJobStatus,
   AllocationResponse,
   Budget,
+  BudgetForecast,
+  BudgetInsights,
   BudgetRequest,
   BudgetSettings,
   BudgetSettingsRequest,
@@ -115,6 +117,10 @@ export const budgetApi = {
   getAllocation: (period: CashflowPeriod, lens: BudgetLens, anchor?: string, range?: DateRange) =>
     api.get<AllocationResponse>('/allocation', { params: periodParams(period, lens, anchor, range) }).then(r => r.data),
 
+  getInsights: (period: CashflowPeriod, lens: BudgetLens, anchor?: string, range?: DateRange) =>
+    api.get<BudgetInsights>('/budget/insights', { params: periodParams(period, lens, anchor, range) }).then(r => r.data),
+  getForecast: (includeVariable: boolean, lens: BudgetLens) =>
+    api.get<BudgetForecast>('/budget/forecast', { params: { include_variable: includeVariable, ...lensParams(lens) } }).then(r => r.data),
   getCoupleBalance: () => api.get<CoupleBalance>('/budget/couple-balance').then(r => r.data),
 
   // ─── Spending breakdown & drill ───────────────────────────────────────────

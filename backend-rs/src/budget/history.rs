@@ -52,22 +52,64 @@ impl History {
         Ok(Self { cycles, rows, refs })
     }
 
+    fn rows_of(&self, months: usize) -> impl Iterator<Item = &Movement> {
+        let from = months
+            .min(self.cycles.len())
+            .checked_sub(1)
+            .and_then(|i| self.cycles.get(i))
+            .map(|oldest| oldest.start);
+        self.rows.iter().filter(move |tx| {
+            from.is_some_and(|from| tx.date >= from)
+                && self.refs.accounts.contains_key(&tx.account_id)
+        })
+    }
+
+    /// The transfers of the last `months` cycles over the rows `keep` takes, in less out.
+    pub fn transferred(&self, months: usize, keep: impl Fn(&Movement) -> bool) -> Decimal {
+        self.rows_of(months)
+            .filter(|tx| tx.is_transfer(&self.refs) && keep(tx))
+            .map(|tx| tx.amount)
+            .sum()
+    }
+
+    /// The transfers the accounts `receives` takes got from outside over the last `months` cycles.
+    /// One that left another of the `keep` rows' accounts within three days only moved money around.
+    pub fn funded(
+        &self,
+        months: usize,
+        keep: impl Fn(&Movement) -> bool,
+        receives: impl Fn(i64) -> bool,
+    ) -> Decimal {
+        let (received, mut sent): (Vec<_>, Vec<_>) = self
+            .rows_of(months)
+            .filter(|tx| tx.is_transfer(&self.refs) && keep(tx))
+            .partition(|tx| tx.amount > Decimal::ZERO);
+        received
+            .into_iter()
+            .filter(|tx| receives(tx.account_id))
+            .filter(|tx| {
+                let origin = sent.iter().position(|out| {
+                    out.account_id != tx.account_id
+                        && out.amount + tx.amount == Decimal::ZERO
+                        && (out.date - tx.date).num_days().abs() <= 3
+                });
+                origin.map(|i| sent.swap_remove(i)).is_none()
+            })
+            .map(|tx| tx.amount)
+            .sum()
+    }
+
     /// Income and spending of the last `months` cycles, over the rows `keep` takes.
     pub fn over(&self, months: usize, keep: impl Fn(&Movement) -> bool) -> Monthly {
-        let covered = months.min(self.cycles.len());
         let mut sides = Sides::default();
-        if let Some(oldest) = covered.checked_sub(1).and_then(|i| self.cycles.get(i)) {
-            for tx in self.rows.iter().filter(|tx| {
-                tx.date >= oldest.start
-                    && self.refs.accounts.contains_key(&tx.account_id)
-                    && !tx.is_transfer(&self.refs)
-                    && keep(tx)
-            }) {
-                sides.add(tx, &self.refs);
-            }
+        for tx in self
+            .rows_of(months)
+            .filter(|tx| !tx.is_transfer(&self.refs) && keep(tx))
+        {
+            sides.add(tx, &self.refs);
         }
         Monthly {
-            months: covered,
+            months: months.min(self.cycles.len()),
             totals: sides.settle(),
         }
     }

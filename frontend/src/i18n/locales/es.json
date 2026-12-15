@@ -4165,7 +4165,24 @@
       },
       "ignoreAction": "Ignorar",
       "deleteTitle": "Eliminar pago recurrente",
-      "deleteDescription": "¿Eliminar «{{name}}»? Las transacciones asociadas se conservan."
+      "deleteDescription": "¿Eliminar «{{name}}»? Las transacciones asociadas se conservan.",
+      "renewal": {
+        "today": "Vence hoy",
+        "inDays_one": "Vence en {{count}} día",
+        "inDays_other": "Vence en {{count}} días"
+      },
+      "smoothed": {
+        "title": "Gastos prorrateados",
+        "detail": "Anuales: {{yearly}}. Trimestrales: {{quarterly}}."
+      },
+      "filter": {
+        "label": "Filtrar los recurrentes",
+        "all": "Todos",
+        "priceRise": "Subidas de precio",
+        "yearly": "Anuales"
+      },
+      "priceRise": "+{{amount}} (+{{yearly}} al año)",
+      "priceRiseHint": "El último cargo supera en un {{percent}} el precio habitual"
     },
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
@@ -4320,10 +4337,46 @@
       "syncedOn": "Sincronizado el {{date}}",
       "categories": "Gastos comunes al mes",
       "noSpending": "Sin gastos comunes en este período.",
+      "funding": "Aportaciones y gastos",
+      "fundingIn": "Aportaciones al mes",
+      "fundingNeed": "Gastos y provisiones al mes",
+      "surplus": "Excedente al mes",
+      "deficit": "Déficit al mes",
+      "balanced": "En equilibrio",
+      "topUp": "Añadid {{amount}} por persona",
+      "fundingNoHistory": "Hace falta un mes completo de historial para comparar.",
       "window": "Período de la media",
       "noJointAccount": "Aún no hay ninguna cuenta conjunta. Abre una cuenta corriente y elige «Compartir la cuenta» en el menú de acciones.",
       "openAccounts": "Ver las cuentas",
       "error": "No se pudo cargar el equilibrio de la pareja."
+    },
+    "insights": {
+      "safeToSpend": "Disponible para gastar",
+      "perDay_one": "{{amount}} al día, último día del ciclo ({{date}})",
+      "perDay_other": "{{amount}} al día durante {{count}} días, hasta el {{date}}",
+      "safeDetail": "{{balance}} en cuentas corrientes, menos {{upcoming}} de cargos recurrentes por venir",
+      "savingsRate": "Tasa de ahorro",
+      "noIncome": "Sin ingresos en este período.",
+      "patrimonialRate": "{{rate}} con el capital de préstamo amortizado",
+      "patrimonialLabel": "Sobre la tasa con préstamos",
+      "patrimonialHint": "Amortizar el capital de un préstamo aumenta su patrimonio: {{amount}} en este período se suman a lo que ha ahorrado.",
+      "topMerchants": "Principales comercios",
+      "visits_one": "{{count}} compra",
+      "visits_other": "{{count}} compras",
+      "vsPrevious": "{{delta}} respecto al período anterior"
+    },
+    "forecast": {
+      "title": "Previsión de saldo a 12 meses",
+      "threshold": "Umbral de seguridad",
+      "includeVariable": "Incluir los gastos variables medios (3 meses)",
+      "balance": "Saldo previsto",
+      "income": "Ingresos",
+      "fixed": "Gastos fijos",
+      "variable": "Gastos variables",
+      "below": "{{month}}: saldo previsto de {{amount}}, por debajo de su umbral de {{threshold}}.",
+      "belowBecause": "{{month}}: saldo previsto de {{amount}}, por debajo de su umbral de {{threshold}} ({{cause}}).",
+      "basis": "Parte de {{balance}} en las cuentas corrientes. Gastos variables medios: {{variable}} al mes.",
+      "error": "No se ha podido cargar la previsión."
     }
   },
   "oauthConsent": {

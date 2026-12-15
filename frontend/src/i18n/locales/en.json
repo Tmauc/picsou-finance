@@ -1328,7 +1328,24 @@
       },
       "ignoreAction": "Ignore",
       "deleteTitle": "Delete recurring payment",
-      "deleteDescription": "Delete \"{{name}}\"? Associated transactions are kept."
+      "deleteDescription": "Delete \"{{name}}\"? Associated transactions are kept.",
+      "renewal": {
+        "today": "Due today",
+        "inDays_one": "Due in {{count}} day",
+        "inDays_other": "Due in {{count}} days"
+      },
+      "smoothed": {
+        "title": "Smoothed charges",
+        "detail": "Yearly: {{yearly}}. Quarterly: {{quarterly}}."
+      },
+      "filter": {
+        "label": "Filter recurring payments",
+        "all": "All",
+        "priceRise": "Price rises",
+        "yearly": "Yearly"
+      },
+      "priceRise": "+{{amount}} (+{{yearly}} per year)",
+      "priceRiseHint": "The latest charge is {{percent}} above the usual price"
     },
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
@@ -1483,10 +1500,46 @@
       "syncedOn": "Synced on {{date}}",
       "categories": "Shared spending per month",
       "noSpending": "No shared spending over this period.",
+      "funding": "Money in and spending",
+      "fundingIn": "Paid in per month",
+      "fundingNeed": "Spending and set-asides per month",
+      "surplus": "Surplus per month",
+      "deficit": "Shortfall per month",
+      "balanced": "Balanced",
+      "topUp": "Add {{amount}} each",
+      "fundingNoHistory": "One complete month of history is needed to compare.",
       "window": "Averaging period",
       "noJointAccount": "No joint account yet. Open a current account, then choose “Share the account” in the Actions menu.",
       "openAccounts": "See accounts",
       "error": "Could not load the couple balance."
+    },
+    "insights": {
+      "safeToSpend": "Safe to spend",
+      "perDay_one": "{{amount}} a day, last day of the cycle ({{date}})",
+      "perDay_other": "{{amount}} a day for {{count}} days, until {{date}}",
+      "safeDetail": "{{balance}} in current accounts, less {{upcoming}} of recurring charges to come",
+      "savingsRate": "Savings rate",
+      "noIncome": "No income over this period.",
+      "patrimonialRate": "{{rate}} with the loan principal paid back",
+      "patrimonialLabel": "About the rate with loans",
+      "patrimonialHint": "Paying back loan principal grows your net worth: {{amount}} over this period adds to what you saved.",
+      "topMerchants": "Top merchants",
+      "visits_one": "{{count}} purchase",
+      "visits_other": "{{count}} purchases",
+      "vsPrevious": "{{delta}} vs the previous period"
+    },
+    "forecast": {
+      "title": "12-month balance forecast",
+      "threshold": "Safety threshold",
+      "includeVariable": "Include average variable spending (3 months)",
+      "balance": "Projected balance",
+      "income": "Income",
+      "fixed": "Fixed charges",
+      "variable": "Variable spending",
+      "below": "{{month}}: projected balance of {{amount}}, below your {{threshold}} threshold.",
+      "belowBecause": "{{month}}: projected balance of {{amount}}, below your {{threshold}} threshold ({{cause}}).",
+      "basis": "Starts from {{balance}} on the current accounts. Average variable spending: {{variable}} per month.",
+      "error": "The forecast could not be loaded."
     }
   },
   "addAccount": {

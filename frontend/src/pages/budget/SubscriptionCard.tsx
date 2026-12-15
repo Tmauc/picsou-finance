@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowDownLeft, ArrowUpRight, Check, DotsThree, PencilSimple, Trash, TrendUp, X } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
@@ -26,6 +26,8 @@ import { cn, formatDate, formatPercent, getLocale } from '@/lib/utils'
 import { formatBankLabel } from '@/lib/bank-label'
 import { useMoney } from '@/hooks/use-money'
 import type { RecurringSeries } from '@/types/api'
+import { RenewalBadge } from './RenewalBadge'
+import { daysToRenewal } from './recurring-summary'
 import { CADENCE_LABEL_KEY, RUNTIME_STATUS_META, STATUS_LABEL_KEY } from './budget-meta'
 import { RecurringForm } from './RecurringForm'
 
@@ -63,7 +65,12 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
   const isIncome = series.expectedAmount > 0
   const showStatusBadge = series.status !== 'CONFIRMED'
   const statusVariant = series.status === 'SUGGESTED' ? 'secondary' : 'outline'
-  const runtime = series.runtimeStatus !== 'SCHEDULED' ? RUNTIME_STATUS_META[series.runtimeStatus] : null
+  const renewalDays = useMemo(
+    () => (series.status === 'CONFIRMED' ? daysToRenewal(series, new Date()) : null),
+    [series],
+  )
+  // The renewal badge already says when: "due soon" would only repeat it.
+  const runtime = series.runtimeStatus !== 'SCHEDULED' && renewalDays == null ? RUNTIME_STATUS_META[series.runtimeStatus] : null
   const showPriceChange = series.priceChangedAt != null && series.previousAmount != null
   const isShared =
     series.sharePercent != null && series.sharePercent < 100 && series.rawAmount != null
@@ -118,6 +125,22 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
           {runtime && (
             <Badge variant="outline" className={runtime.className}>
               {t(runtime.labelKey)}
+            </Badge>
+          )}
+          {renewalDays != null && <RenewalBadge days={renewalDays} />}
+          {series.priceChangeAmount != null && series.annualizedImpact != null && (
+            <Badge
+              variant="destructive"
+              className="tabular-nums"
+              title={t('budget.recurring.priceRiseHint', {
+                percent: formatPercent(series.priceChangePercent ?? 0),
+              })}
+            >
+              <TrendUp aria-hidden="true" />
+              {t('budget.recurring.priceRise', {
+                amount: money.amount(series.priceChangeAmount),
+                yearly: money.amount(series.annualizedImpact),
+              })}
             </Badge>
           )}
           {series.variable && (

@@ -19,6 +19,8 @@ vi.mock('react-i18next', () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
       opts && 'percent' in opts
         ? `${key}:${String(opts.percent)}`
+        : opts && 'yearly' in opts
+          ? `${key}:${String(opts.amount)}:${String(opts.yearly)}`
         : opts && 'amount' in opts
           ? `${key}:${String(opts.amount)}`
           : opts && 'name' in opts
@@ -88,6 +90,20 @@ describe('SubscriptionCard', () => {
     const badge = screen.getByText('budget.recurring.runtime.dueSoon')
     expect(badge.className).toContain('bg-secondary')
     expect(badge.className).not.toContain('amber')
+  })
+
+  it('shows what a price rise costs per charge and per year', () => {
+    render(<SubscriptionCard series={series({ priceChangeAmount: 3, priceChangePercent: 30, annualizedImpact: 36 })} />)
+    expect(screen.getByText(/^budget\.recurring\.priceRise:.*3\D.*:.*36\D/)).toBeInTheDocument()
+  })
+
+  it('says when a yearly charge renews instead of "due soon"', () => {
+    vi.useFakeTimers({ now: new Date(2026, 10, 26, 12), toFake: ['Date'] })
+    const nextDueDate = '2026-12-01'
+    render(<SubscriptionCard series={series({ cadence: 'YEARLY', monthlyProvision: 10, nextDueDate, runtimeStatus: 'DUE_SOON' })} />)
+    expect(screen.getByText('budget.recurring.renewal.inDays')).toBeInTheDocument()
+    expect(screen.queryByText('budget.recurring.runtime.dueSoon')).not.toBeInTheDocument()
+    vi.useRealTimers()
   })
 
   it('keeps one-click triage buttons for SUGGESTED rows and guards delete behind ConfirmDialog', async () => {

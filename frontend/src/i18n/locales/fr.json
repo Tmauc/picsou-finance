@@ -1328,7 +1328,24 @@
       },
       "ignoreAction": "Ignorer",
       "deleteTitle": "Supprimer le paiement récurrent",
-      "deleteDescription": "Supprimer « {{name}} » ? Les transactions associées sont conservées."
+      "deleteDescription": "Supprimer « {{name}} » ? Les transactions associées sont conservées.",
+      "renewal": {
+        "today": "Échéance aujourd'hui",
+        "inDays_one": "Échéance dans {{count}} jour",
+        "inDays_other": "Échéance dans {{count}} jours"
+      },
+      "smoothed": {
+        "title": "Charges lissées",
+        "detail": "Annuelles : {{yearly}}. Trimestrielles : {{quarterly}}."
+      },
+      "filter": {
+        "label": "Filtrer les récurrents",
+        "all": "Tous",
+        "priceRise": "Hausses de prix",
+        "yearly": "Annuels"
+      },
+      "priceRise": "+{{amount}} (+{{yearly}} par an)",
+      "priceRiseHint": "Le dernier prélèvement dépasse de {{percent}} le prix habituel"
     },
     "categorize": {
       "subtitle": "Affectez une catégorie aux transactions non classées.",
@@ -1483,10 +1500,46 @@
       "syncedOn": "Synchronisé le {{date}}",
       "categories": "Dépenses communes par mois",
       "noSpending": "Aucune dépense commune sur cette période.",
+      "funding": "Alimentation et dépenses",
+      "fundingIn": "Alimentation par mois",
+      "fundingNeed": "Dépenses et provisions par mois",
+      "surplus": "Excédent par mois",
+      "deficit": "Déficit par mois",
+      "balanced": "À l’équilibre",
+      "topUp": "Ajoutez {{amount}} par personne",
+      "fundingNoHistory": "Il faut un mois complet d’historique pour comparer.",
       "window": "Période de moyenne",
       "noJointAccount": "Aucun compte joint pour le moment. Ouvrez un compte courant, puis choisissez « Partager le compte » dans le menu Actions.",
       "openAccounts": "Voir les comptes",
       "error": "Impossible de charger l’équilibre du couple."
+    },
+    "insights": {
+      "safeToSpend": "Reste à vivre",
+      "perDay_one": "{{amount}} par jour, dernier jour du cycle ({{date}})",
+      "perDay_other": "{{amount}} par jour pendant {{count}} jours, jusqu’au {{date}}",
+      "safeDetail": "{{balance}} sur les comptes courants, moins {{upcoming}} de charges récurrentes à venir",
+      "savingsRate": "Taux d’épargne",
+      "noIncome": "Aucun revenu sur cette période.",
+      "patrimonialRate": "{{rate}} avec le capital de crédit remboursé",
+      "patrimonialLabel": "Comprendre le taux patrimonial",
+      "patrimonialHint": "Rembourser le capital d’un crédit augmente votre patrimoine : {{amount}} sur cette période s’ajoutent à ce que vous avez épargné.",
+      "topMerchants": "Principaux marchands",
+      "visits_one": "{{count}} achat",
+      "visits_other": "{{count}} achats",
+      "vsPrevious": "{{delta}} par rapport à la période précédente"
+    },
+    "forecast": {
+      "title": "Prévision de solde sur 12 mois",
+      "threshold": "Seuil de sécurité",
+      "includeVariable": "Inclure les dépenses variables moyennes (3 mois)",
+      "balance": "Solde projeté",
+      "income": "Revenus",
+      "fixed": "Charges fixes",
+      "variable": "Dépenses variables",
+      "below": "{{month}} : solde projeté de {{amount}}, sous votre seuil de {{threshold}}.",
+      "belowBecause": "{{month}} : solde projeté de {{amount}}, sous votre seuil de {{threshold}} ({{cause}}).",
+      "basis": "Part de {{balance}} sur les comptes courants. Dépenses variables moyennes : {{variable}} par mois.",
+      "error": "Impossible de charger la prévision."
     }
   },
   "addAccount": {

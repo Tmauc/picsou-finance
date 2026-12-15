@@ -303,6 +303,7 @@ function SettlementBreakdownDialog({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <Badge
                           variant={item.direction === 'CREDITED_TO_YOU' ? 'secondary' : 'outline'}
+                          className="h-auto max-w-full shrink whitespace-normal"
                         >
                           {breakdownItemBadgeLabel(item, t)}
                         </Badge>
@@ -741,7 +742,7 @@ function EntriesInspector({
                       </p>
                     )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     <CurrencyDisplay
                       value={displayAmount}
                       currency={entry.currency}

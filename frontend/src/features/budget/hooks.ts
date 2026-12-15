@@ -308,6 +308,27 @@ export function useCashflowFlow(period: CashflowPeriod, anchor?: string, range?:
   })
 }
 
+export function useBudgetInsights(period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
+  const lens = useBudgetLens()
+  return useQuery({
+    queryKey: ['budget', 'insights', period, rangeKey(period, anchor, range), lens],
+    queryFn: () => budgetApi.getInsights(period, lens, anchor, range),
+    staleTime: QUERY_STALE_TIMES.budget,
+    placeholderData: keepPreviousData,
+    enabled: isRangeReady(period, range),
+  })
+}
+
+export function useBudgetForecast(includeVariable: boolean) {
+  const lens = useBudgetLens()
+  return useQuery({
+    queryKey: ['budget', 'forecast', includeVariable, lens],
+    queryFn: () => budgetApi.getForecast(includeVariable, lens),
+    staleTime: QUERY_STALE_TIMES.budget,
+    placeholderData: keepPreviousData,
+  })
+}
+
 /** Always the joint accounts: the page's scope does not follow the selector. */
 export function useCoupleBalance() {
   return useQuery({

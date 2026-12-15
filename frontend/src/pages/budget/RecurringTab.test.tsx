@@ -237,3 +237,34 @@ it('toggles upcoming payments between List and Calendar views', () => {
   expect(listTab).toHaveAttribute('aria-selected', 'true')
   expect(screen.queryByRole('button', { name: 'budget.recurring.calendar.nextMonth' })).not.toBeInTheDocument()
 })
+
+it('narrows the series to the price rises or the yearly ones, and offers neither when there is none', () => {
+  const series = (id: number, label: string, more: object) => ({
+    id, label, status: 'CONFIRMED', cadence: 'MONTHLY', expectedAmount: -10, ...more,
+  })
+  recurringMocks.seriesData = [
+    series(1, 'Streaming', { priceChangeAmount: 2 }),
+    series(2, 'Insurance', { cadence: 'YEARLY' }),
+    series(3, 'Gym', {}),
+  ]
+  const page = render(<RecurringTab />)
+  const pick = (name: string) => {
+    const tab = screen.getByRole('tab', { name: `budget.recurring.filter.${name}` })
+    fireEvent.mouseDown(tab)
+    fireEvent.click(tab)
+  }
+  pick('priceRise')
+  expect(screen.getByText('Streaming')).toBeInTheDocument()
+  expect(screen.queryByText('Insurance')).not.toBeInTheDocument()
+  expect(screen.queryByText('Gym')).not.toBeInTheDocument()
+  pick('yearly')
+  expect(screen.getByText('Insurance')).toBeInTheDocument()
+  expect(screen.queryByText('Streaming')).not.toBeInTheDocument()
+  pick('all')
+  expect(screen.getByText('Gym')).toBeInTheDocument()
+  page.unmount()
+
+  recurringMocks.seriesData = [series(3, 'Gym', {})]
+  render(<RecurringTab />)
+  expect(screen.queryByRole('tab', { name: 'budget.recurring.filter.all' })).not.toBeInTheDocument()
+})

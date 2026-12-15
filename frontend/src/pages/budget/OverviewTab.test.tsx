@@ -27,6 +27,8 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }))
+vi.mock('./CashflowForecastCard', () => ({ CashflowForecastCard: () => null }))
+vi.mock('./OverviewInsights', () => ({ OverviewInsights: () => null }))
 vi.mock('./PeriodNavigator', () => ({ PeriodNavigator: () => null }))
 vi.mock('./BudgetPeriodContext', () => ({
   useBudgetPeriod: () => ({

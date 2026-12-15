@@ -3,19 +3,19 @@ import { useState } from 'react'
 const PREFIX = 'picsou_budget_amount_'
 
 /** Amounts the member types once and keeps on this device. The server never sees them. */
-export type StoredAmountKey = 'partner_income'
+export type StoredAmountKey = 'partner_income' | 'forecast_threshold'
 
-function read(key: StoredAmountKey): string {
+function read(key: StoredAmountKey, fallback: string): string {
   try {
-    return window.localStorage.getItem(PREFIX + key) ?? ''
+    return window.localStorage.getItem(PREFIX + key) ?? fallback
   } catch {
-    return ''
+    return fallback
   }
 }
 
-/** A text field's value kept in localStorage; empty until the member types one. */
-export function useStoredAmount(key: StoredAmountKey): [string, (value: string) => void] {
-  const [value, setValue] = useState(() => read(key))
+/** A text field's value kept in localStorage; `fallback` until the member types one. */
+export function useStoredAmount(key: StoredAmountKey, fallback = ''): [string, (value: string) => void] {
+  const [value, setValue] = useState(() => read(key, fallback))
   return [
     value,
     (next) => {

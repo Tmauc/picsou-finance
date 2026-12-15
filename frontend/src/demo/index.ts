@@ -48,6 +48,8 @@ import {
   mockCategoryDetail,
   mockCoupleBalance,
   mockFlow,
+  mockForecast,
+  mockInsights,
   mockLedger,
   mockRecurring,
   mockRules,
@@ -1445,6 +1447,17 @@ handlers.set(key('GET', '/swile/status'), () => ({
   transactionCount: 0,
   hasStoredToken: false,
 }))
+handlers.set(key('POST', '/swile/connect/start'), () => ({
+  status: 'otp_required',
+  challengeId: 'demo-challenge',
+  message: 'Swile e-mailed a code',
+}))
+handlers.set(key('POST', '/swile/connect/verify'), () => ({
+  imported: 0,
+  skippedDuplicates: 0,
+  totalParsed: 0,
+  status: { connected: false, excludeFromNetWorth: true, transactionCount: 0, hasStoredToken: false },
+}))
 handlers.set(key('GET', '/tricount/connections'), () => [])
 handlers.set(key('GET', '/tricount/connections/:id/review'), () => [])
 handlers.set(key('GET', '/tricount/connections/:id/entries'), () => ({
@@ -2369,6 +2382,10 @@ handlers.set(key('GET', '/cashflow/flow'), (config) =>
 handlers.set(key('GET', '/allocation'), (config) =>
   mockAllocation(((config.params?.period as CashflowPeriod) ?? 'CYCLE'), _demoAccounts))
 
+handlers.set(key('GET', '/budget/insights'), (config) =>
+  mockInsights(((config.params?.period as CashflowPeriod) ?? 'CYCLE')))
+handlers.set(key('GET', '/budget/forecast'), (config) =>
+  mockForecast(config.params?.include_variable !== false, config.params?.scope === 'joint'))
 handlers.set(key('GET', '/budget/couple-balance'), () => mockCoupleBalance)
 
 // Spending breakdown & per-category drill (one handler per known category id)

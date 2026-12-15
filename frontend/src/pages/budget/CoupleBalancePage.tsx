@@ -12,13 +12,17 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCoupleBalance } from '@/features/budget/hooks'
+import { BudgetLensContext, type BudgetLens } from '@/features/budget/lens'
 import { useStoredAmount } from '@/features/budget/stored-amount'
 import { useMoney } from '@/hooks/use-money'
 import { formatDate, formatNumber, formatPercent, parseAmount } from '@/lib/utils'
 import type { CoupleBalance, CoupleTricount, CoupleWindow } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
+import { CashflowForecastCard } from './CashflowForecastCard'
 import { ColorDot } from './budget-utils'
 import { splitNeed, type SplitMode, type SplitPart } from './couple-split'
+
+const JOINT: BudgetLens = { scope: 'joint', includeOffNetWorth: true }
 
 function Kpi({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -35,7 +39,7 @@ function Kpi({ label, hint, children }: { label: string; hint?: string; children
 function JointKpis({ data, current }: { data: CoupleBalance; current: CoupleWindow }) {
   const { t } = useTranslation()
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 @sm:grid-cols-2 @4xl:grid-cols-4">
       <Kpi label={t('budget.couple.balance')} hint={data.jointAccounts.map((a) => a.name).join(' · ')}>
         <CurrencyDisplay value={data.jointBalance} />
       </Kpi>
@@ -60,6 +64,46 @@ function JointKpis({ data, current }: { data: CoupleBalance; current: CoupleWind
             })}
       </Kpi>
     </div>
+  )
+}
+
+/** Whether what the couple pays in covers what the joint account costs. */
+function FundingCard({ current }: { current: CoupleWindow }) {
+  const { t } = useTranslation()
+  const money = useMoney()
+  const delta = current.monthlyDelta
+  const standing = delta > 0 ? 'surplus' : delta < 0 ? 'deficit' : 'balanced'
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">{t('budget.couple.funding')}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {current.monthsCovered === 0 ? (
+          <p className="text-sm text-muted-foreground">{t('budget.couple.fundingNoHistory')}</p>
+        ) : (
+          <dl className="grid grid-cols-1 gap-4 @2xl:grid-cols-3">
+            <div>
+              <dt className="text-sm text-muted-foreground">{t('budget.couple.fundingIn')}</dt>
+              <dd><CurrencyDisplay value={current.monthlyFunding} className="text-xl font-bold" /></dd>
+            </div>
+            <div>
+              <dt className="text-sm text-muted-foreground">{t('budget.couple.fundingNeed')}</dt>
+              <dd><CurrencyDisplay value={current.monthlyNeed} className="text-xl font-bold" /></dd>
+            </div>
+            <div>
+              <dt className="text-sm text-muted-foreground">{t(`budget.couple.${standing}`)}</dt>
+              <dd><CurrencyDisplay value={delta} showSign colorBySign className="text-xl font-bold" /></dd>
+              {delta < 0 && (
+                <dd className="text-sm text-muted-foreground">
+                  {t('budget.couple.topUp', { amount: money.amount(Math.ceil(Math.round(-delta * 100) / 2) / 100) })}
+                </dd>
+              )}
+            </div>
+          </dl>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
@@ -244,7 +288,7 @@ export function CoupleBalancePage() {
   const current = data.windows.find((w) => w.months === months) ?? data.windows[0]
 
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4">
       {data.jointAccounts.length === 0 ? (
         <AlertBanner variant="neutral">
           {t('budget.couple.noJointAccount')}{' '}
@@ -266,7 +310,11 @@ export function CoupleBalancePage() {
             </Tabs>
           </div>
           <JointKpis data={data} current={current} />
+          <FundingCard current={current} />
           <ContributionSimulator data={data} current={current} />
+          <BudgetLensContext.Provider value={JOINT}>
+            <CashflowForecastCard />
+          </BudgetLensContext.Provider>
         </>
       )}
       <TricountCard tricounts={data.tricounts} />

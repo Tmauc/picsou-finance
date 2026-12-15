@@ -18,17 +18,20 @@ function calendarIso(year: number, month: number, day: number): string {
   return new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10)
 }
 
-// Every monthly due date from `first` to `last` (inclusive), each one month after the previous,
-// with the day clamped to the end of a shorter month like the backend's LocalDate.plusMonths(1).
-function expectedMonthlyDueDates(first: string, last: string): string[] {
+// Every due date from `first` to `last` (inclusive), each `months` after the previous,
+// with the day clamped to the end of a shorter month like the backend's LocalDate.plusMonths.
+const CADENCE_MONTHS: Record<string, number> = { MONTHLY: 1, QUARTERLY: 3, YEARLY: 12 }
+
+function expectedDueDates(first: string, last: string, months: number): string[] {
   const dates: string[] = []
   let [year, month, day] = first.split('-').map(Number)
   for (let due = first; due <= last; ) {
     dates.push(due)
-    month += 1
+    const next = new Date(Date.UTC(year, month - 1 + months, 1))
+    year = next.getUTCFullYear()
+    month = next.getUTCMonth() + 1
     day = Math.min(day, new Date(Date.UTC(year, month, 0)).getUTCDate())
     due = calendarIso(year, month, day)
-    ;[year, month] = due.split('-').map(Number)
   }
   return dates
 }
@@ -72,7 +75,7 @@ describe.each(ZONES)('demo budget dates in %s', (tz) => {
     const occurrences = mockCalendar(horizonDays)
     for (const series of mockRecurring.filter((s) => s.status !== 'IGNORED')) {
       const dueDates = occurrences.filter((o) => o.seriesId === series.id).map((o) => o.dueDate)
-      expect(dueDates, series.label).toEqual(expectedMonthlyDueDates(series.nextDueDate!, horizonEnd))
+      expect(dueDates, series.label).toEqual(expectedDueDates(series.nextDueDate!, horizonEnd, CADENCE_MONTHS[series.cadence]))
     }
   })
 })

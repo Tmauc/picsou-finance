@@ -50,7 +50,25 @@ const PAGES = [
   ['/accounts/2', '+ Ajouter'],
   ['/goals', 'Apport immobilier'],
   ['/goals/1/calendar', 'Voyage au Japon'],
+  ['/budget', 'Principaux marchands'],
+  ['/budget/couple', 'Alimentation et dépenses'],
+  ['/budget/subscriptions', 'Hausses de prix'],
+  ['/budget/envelopes', 'Courses'],
+  ['/sync?tab=swile', 'Connexion directe Swile'],
 ] as const
+
+// From 768px the sidebar takes a third of the screen: the cards are narrower than on a wide phone.
+test.describe('Tablet layout (768px)', () => {
+  test.use({ viewport: { width: 768, height: 1024 } })
+
+  for (const [path, label] of PAGES.filter(([path]) => path.startsWith('/budget'))) {
+    test(`nothing is clipped on ${path}`, async ({ page }) => {
+      await open(page, path)
+      await expect(page.getByRole('main').getByText(label).first()).toBeVisible()
+      expect(await clippedElements(page)).toEqual([])
+    })
+  }
+})
 
 test.describe('Phone layout (360px)', () => {
   test.use({ viewport: { width: 360, height: 800 } })

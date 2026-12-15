@@ -8,7 +8,24 @@ const MONTHLY_FACTOR: Record<RecurringCadence, number> = {
   YEARLY: 1 / 12,
 }
 
+/** Days ahead the renewal radar looks. */
+const RENEWAL_DAYS = 30
+
+export interface Renewal {
+  series: RecurringSeries
+  days: number
+}
+
+export interface SmoothedCharges {
+  total: number
+  yearly: number
+  quarterly: number
+  /** Soonest first. */
+  renewals: Renewal[]
+}
+
 export interface RecurringSummary {
+  smoothed: SmoothedCharges
   hasSummary: boolean
   monthlyExpenses: number
   expenseCount: number
@@ -23,6 +40,34 @@ function localIsoDate(d: Date): string {
   const mm = String(d.getMonth() + 1).padStart(2, '0')
   const dd = String(d.getDate()).padStart(2, '0')
   return `${d.getFullYear()}-${mm}-${dd}`
+}
+
+/** Days until a quarterly or yearly expense falls due, when that is within the radar. */
+export function daysToRenewal(series: RecurringSeries, today: Date): number | null {
+  if (series.monthlyProvision == null || !series.nextDueDate) return null
+  // Both days at UTC midnight: a daylight saving change is no missing day.
+  const days = (Date.parse(series.nextDueDate) - Date.parse(localIsoDate(today))) / 86_400_000
+  return days >= 0 && days <= RENEWAL_DAYS ? days : null
+}
+
+function smoothedCharges(expenses: RecurringSeries[], today: Date): SmoothedCharges {
+  const provision = (cadence: RecurringCadence) =>
+    expenses
+      .filter((s) => s.cadence === cadence)
+      .reduce((sum, s) => sum + (s.monthlyProvision ?? 0), 0)
+  const yearly = provision('YEARLY')
+  const quarterly = provision('QUARTERLY')
+  return {
+    total: yearly + quarterly,
+    yearly,
+    quarterly,
+    renewals: expenses
+      .flatMap((s) => {
+        const days = daysToRenewal(s, today)
+        return days == null ? [] : [{ series: s, days }]
+      })
+      .sort((a, b) => a.days - b.days),
+  }
 }
 
 /**
@@ -46,6 +91,7 @@ export function recurringSummary(
   const next30 = calendar.filter((item) => item.dueDate <= cutoffIso)
 
   return {
+    smoothed: smoothedCharges(expenses, today),
     hasSummary: active.length > 0 || next30.length > 0,
     monthlyExpenses: expenses.reduce((sum, s) => sum + Math.abs(monthly(s)), 0),
     expenseCount: expenses.length,
@@ -54,4 +100,13 @@ export function recurringSummary(
     next30Net: next30.reduce((sum, item) => sum + item.expectedAmount, 0),
     next30Count: next30.length,
   }
+}
+
+export const RECURRING_FILTERS = ['all', 'priceRise', 'yearly'] as const
+export type RecurringFilter = (typeof RECURRING_FILTERS)[number]
+
+export function matchesFilter(series: RecurringSeries, filter: RecurringFilter): boolean {
+  if (filter === 'priceRise') return series.priceChangeAmount != null
+  if (filter === 'yearly') return series.cadence === 'YEARLY'
+  return true
 }

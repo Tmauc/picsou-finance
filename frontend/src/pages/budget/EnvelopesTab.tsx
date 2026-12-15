@@ -275,7 +275,7 @@ export function EnvelopesTab() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-foreground">{t('budget.tab.envelopes')}</h2>
         <Button size="sm" onClick={openAdd}>
@@ -287,7 +287,7 @@ export function EnvelopesTab() {
       {isError && <ErrorState message={t('budget.envelope.error')} onRetry={() => refetch()} />}
 
       {isLoading && (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
           <Skeleton className="h-24 w-full rounded-xl" />
           <Skeleton className="h-24 w-full rounded-xl" />
         </div>
@@ -307,7 +307,7 @@ export function EnvelopesTab() {
       )}
 
       {budgets && budgets.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
           {budgets.map((b) => (
             <EnvelopeRow
               key={b.id}

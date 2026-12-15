@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useBudgetLens } from '@/features/budget/lens'
 import { clearStoredAmounts } from '@/features/budget/stored-amount'
 import type { CoupleBalance } from '@/types/api'
 import { CoupleBalancePage } from './CoupleBalancePage'
@@ -11,12 +12,15 @@ const state = vi.hoisted(() => ({ data: undefined as unknown, isLoading: false, 
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { value?: unknown; count?: number }) =>
-      options ? `${key}:${options.value ?? options.count ?? ''}` : key,
+    t: (key: string, options?: { value?: unknown; count?: number; amount?: string }) =>
+      options ? `${key}:${options.amount ?? options.value ?? options.count ?? ''}` : key,
     i18n: { resolvedLanguage: 'en', language: 'en' },
   }),
 }))
 vi.mock('@/features/budget/hooks', () => ({ useCoupleBalance: () => state }))
+vi.mock('./CashflowForecastCard', () => ({
+  CashflowForecastCard: () => <p>forecast of {useBudgetLens().scope}</p>,
+}))
 vi.mock('@/components/shared/CurrencyDisplay', () => ({
   CurrencyDisplay: ({ value }: { value: number }) => <span>{value.toFixed(2)}</span>,
 }))
@@ -25,8 +29,8 @@ const balance: CoupleBalance = {
   jointAccounts: [{ id: 1, name: 'Joint', balance: 1000, sharePercent: 50 }],
   jointBalance: 1000,
   windows: [
-    { months: 3, monthsCovered: 3, burnRate: 800, everydayRate: 400, monthlyNeed: 500, equalContribution: 250, runwayMonths: 1.3, categories: [{ categoryId: 2, name: 'Food', color: '#22c55e', monthlyAmount: 640 }, { monthlyAmount: 160 }] },
-    { months: 6, monthsCovered: 4, burnRate: 700, everydayRate: 420, monthlyNeed: 520, equalContribution: 260, categories: [] },
+    { months: 3, monthsCovered: 3, burnRate: 800, everydayRate: 400, monthlyNeed: 500, equalContribution: 250, monthlyFunding: 414.99, monthlyDelta: -85.01, runwayMonths: 1.3, categories: [{ categoryId: 2, name: 'Food', color: '#22c55e', monthlyAmount: 640 }, { monthlyAmount: 160 }] },
+    { months: 6, monthsCovered: 4, burnRate: 700, everydayRate: 420, monthlyNeed: 520, equalContribution: 260, monthlyFunding: 640, monthlyDelta: 120, categories: [] },
   ],
   monthlyProvision: 100,
   provisions: [{ seriesId: 5, label: 'Tax', cadence: 'YEARLY', amount: 1200, monthlyAmount: 100 }],
@@ -41,6 +45,12 @@ const balance: CoupleBalance = {
 function renderPage() {
   return render(<MemoryRouter><CoupleBalancePage /></MemoryRouter>)
 }
+
+it('forecasts the joint accounts, whatever the selector says', () => {
+  Object.assign(state, { data: balance, isLoading: false, isError: false })
+  renderPage()
+  expect(screen.getByText('forecast of joint')).toBeInTheDocument()
+})
 
 describe('splitNeed', () => {
   it('halves the need, and gives the odd cent to one side only', () => {
@@ -96,6 +106,27 @@ describe('CoupleBalancePage', () => {
     expect(screen.getByLabelText('budget.couple.partnerIncome')).toHaveValue('2000')
     clearStoredAmounts()
     expect(localStorage).toHaveLength(0)
+  })
+
+  it('weighs what comes in against the need, and says what each should add', () => {
+    const page = renderPage()
+    expect(screen.getByText('414.99')).toBeInTheDocument()
+    expect(screen.getByText('budget.couple.deficit')).toBeInTheDocument()
+    expect(screen.getByText('-85.01')).toBeInTheDocument()
+    // Rounded up to the cent: two halves must cover the gap.
+    expect(screen.getByText(/budget\.couple\.topUp:.*42\.51/)).toBeInTheDocument()
+    page.unmount()
+
+    state.data = { ...balance, windows: [balance.windows[1]] }
+    const richer = renderPage()
+    expect(screen.getByText('budget.couple.surplus')).toBeInTheDocument()
+    expect(screen.queryByText(/budget\.couple\.topUp/)).not.toBeInTheDocument()
+    richer.unmount()
+
+    state.data = { ...balance, windows: [{ ...balance.windows[0], monthsCovered: 0, monthlyFunding: 0, monthlyDelta: -100 }] }
+    renderPage()
+    expect(screen.getByText('budget.couple.fundingNoHistory')).toBeInTheDocument()
+    expect(screen.queryByText('budget.couple.deficit')).not.toBeInTheDocument()
   })
 
   it('says who owes whom on each Tricount and links to its tab', () => {

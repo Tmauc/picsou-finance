@@ -2330,6 +2330,10 @@ export interface RecurringSeries {
   merchantBrandId?: number | null    // resolved offline merchant brand id (for opt-in logos)
   merchantColor?: string | null      // brand colour hex from the merchant KB
   merchantMonogram?: string | null   // brand monogram from the merchant KB
+  priceChangeAmount?: number         // what the latest charge added to the usual price
+  priceChangePercent?: number
+  annualizedImpact?: number
+  monthlyProvision?: number          // a quarterly or yearly expense spread over its months
 }
 
 export interface RecurringSeriesRequest {
@@ -2379,6 +2383,57 @@ export interface RecurringActivity {
   categoryIcon: string | null
 }
 
+/** `GET /budget/insights`. Rates are fractions of the income, absent without any. */
+export interface BudgetInsights {
+  /** Always the cycle under way, whatever the period asked for. */
+  safeToSpend: {
+    liquidCheckingBalance: number
+    upcomingRecurringExpenses: number
+    safeToSpend: number
+    cycleEnd: string
+    daysRemainingInCycle: number
+    dailySafeToSpend: number
+  }
+  savings: {
+    liquidSavingsRate?: number | null
+    hasMortgage: boolean
+    mortgagePrincipalAmortized: number
+    patrimonialSavingsRate?: number | null
+  }
+  topMerchants: TopMerchant[]
+}
+
+export interface TopMerchant {
+  name: string
+  merchantBrandId?: number | null
+  merchantColor?: string | null
+  merchantMonogram?: string | null
+  visits: number
+  total: number
+  deltaPercent?: number | null
+}
+
+/** `GET /budget/forecast`: the projected balance of the current accounts. */
+export interface BudgetForecast {
+  startingBalance: number
+  /** The monthly average, whether the projection includes it or not. */
+  averageVariableExpenses: number
+  monthsCovered: number
+  months: ForecastMonth[]
+}
+
+export interface ForecastMonth {
+  /** First day of the calendar month; the one under way counts from today. */
+  month: string
+  projectedIncome: number
+  projectedFixedExpenses: number
+  projectedVariableExpenses: number
+  projectedNet: number
+  projectedEndingBalance: number
+  /** The quarterly and yearly charges due, largest first. */
+  dueItems: { label: string; amount: number; dueDate: string }[]
+}
+
 /** `GET /budget/couple-balance`: what the joint accounts hold and cost. */
 export interface CoupleBalance {
   jointAccounts: CoupleJointAccount[]
@@ -2409,6 +2464,10 @@ export interface CoupleWindow {
   everydayRate: number
   monthlyNeed: number
   equalContribution: number
+  /** What the joint current accounts receive from outside, per month. */
+  monthlyFunding: number
+  /** `monthlyFunding` less `monthlyNeed`: below zero the pot runs down. */
+  monthlyDelta: number
   /** Absent when nothing is spent. */
   runwayMonths?: number | null
   categories: { categoryId?: number | null; name?: string | null; color?: string | null; monthlyAmount: number }[]

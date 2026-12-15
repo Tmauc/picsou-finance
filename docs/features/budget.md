@@ -133,9 +133,58 @@ envelopes tabs:
 - `household` stays inside the accounts the member owns or co-owns. An account another member only
   shares through the family settings shares a balance, not its transactions.
 - A recurring series follows the account of its latest linked transaction, else of the latest one of
-  the last 400 days that carries its name (a yearly charge is never detected, so never linked). With
+  the last 760 days that carries its name (a yearly charge is never detected, so never linked). With
   neither, it is left out of `joint`. A series the co-payer pays still counts for the member's part only.
 - Writes answer with the member's own view, whatever the scope on screen.
+
+### Overview insights (`budget/insights.rs`)
+
+`GET /api/budget/insights` takes the period and scope of the other views.
+
+- **Safe to spend** always reads the cycle under way: the `CHECKING` balances less the recurring
+  charges due until the cycle ends, over the days left, today included. A detected charge whose date
+  passed without showing up on the account still counts; one entered by hand does not, since its
+  date never moves.
+- **Savings rates** are fractions of the period's income. The second one adds the principal of the
+  loan installments due so far, from the amortization schedule of every `LOAN` account in scope,
+  weighted by share. It assumes the installment is booked as an expense: filed under a transfer, it
+  already left the spending and its principal counts twice.
+- **Top merchants** group the spending by brand, else by label, refunds taken off. The change
+  compares with the window just before, cut to the same number of elapsed days while the period runs.
+
+### Price rises, renewals and smoothed charges (`budget/recurring.rs`)
+
+`GET /api/recurring` adds these to each series, weighed like `expectedAmount`:
+
+- **Price rise**: the latest charge against the median of the three before it (the one before it
+  when there are fewer), reported above 3% *and* 1.00 EUR, with `annualizedImpact` over a year. It
+  reads the charges, not `previousAmount`: the expected amount is a median that follows a new price
+  two charges late. Income and variable series never report one. Charges come from the linked
+  transactions, else from those with the series' name within 25% of its amount.
+- **`monthlyProvision`**: a quarterly or yearly expense over 3 or 12 months. The page adds up the
+  confirmed, non-stale ones. There is no half-yearly cadence.
+- **Renewal radar**: computed in the browser from `nextDueDate`, for quarterly and yearly expenses
+  due within 30 days; the badge stands out under 14.
+
+### Balance forecast (`budget/forecast.rs`)
+
+`GET /api/budget/forecast?months=12&include_variable=true` (1 to 24 months, plus the scope
+parameters) walks calendar months from what the current accounts hold today.
+
+- **Fixed charges** are the dated occurrences of the confirmed series, so a yearly charge weighs on
+  its own month only (listed in `dueItems` with the quarterly ones), plus the credit-card payments
+  already announced. A detected series whose date passed this month unseen still counts.
+- **Income** is the recurring income due that month. Without any recurring income in scope it is the
+  average of the last three complete pay cycles; in `joint`, that average includes the net transfers
+  into the shared current accounts, since the partners fund the pot that way.
+- **Variable spending** is the three-cycle average of what no series paid, Tricount co-payer
+  accounts left out. `include_variable=false` drops it.
+- The month under way counts averages for the days left only.
+- Other transfers are not projected: money moved to savings every month lowers the real balance, not
+  the forecast.
+
+The card shows on the overview, in the scope selected, and on the couple page, always `joint`. The
+safety threshold stays in `localStorage` (1000 by default) and is cleared at sign-out.
 
 ### Couple cockpit (`budget/couple.rs`)
 
@@ -148,6 +197,10 @@ the Tricount co-payer accounts: what the partner paid there left no joint accoun
   months. The transactions that paid them leave `everydayRate`, so `monthlyNeed` (`everydayRate` +
   provisions) never counts a yearly charge twice. A series is tied to its payments by its link, else
   by its name and an amount within 25%.
+- **Funding** is what the joint `CHECKING` accounts receive from outside, per month: transfers in and
+  income. A transfer whose exact opposite left another joint account within three days (joint
+  savings, say) only moved money and is left out. `monthlyDelta` is the funding less `monthlyNeed`;
+  a deficit shows half of it as each partner's top-up.
 - **Balance** is what the shared `CHECKING` accounts hold; **runway** is the balance over the burn
   rate.
 - **Income** is the member's own `INCOME` rows over 6 cycles. It prefills the simulator; the

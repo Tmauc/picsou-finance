@@ -13,7 +13,9 @@ pub mod cycle;
 pub mod detection;
 pub mod envelopes;
 pub mod flow;
+pub mod forecast;
 mod history;
+pub mod insights;
 pub mod jdec;
 pub mod lens;
 pub mod logos;
@@ -38,6 +40,8 @@ pub fn register(routes: &mut Routes) {
     categorization::register(routes);
     recurring::register(routes);
     couple::register(routes);
+    insights::register(routes);
+    forecast::register(routes);
     logos::register(routes);
 }
 

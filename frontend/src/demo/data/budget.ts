@@ -6,6 +6,8 @@ import type {
   AllocationStock,
   AssetClass,
   Budget,
+  BudgetForecast,
+  BudgetInsights,
   BudgetSettings,
   CashflowBucket,
   CashflowFlowResponse,
@@ -20,6 +22,7 @@ import type {
   FlowLink,
   FlowNode,
   RecurringActivity,
+  RecurringCadence,
   RecurringOccurrence,
   RecurringSeries,
   SpendingByCategoryResponse,
@@ -268,11 +271,13 @@ export function mockAllocation(period: CashflowPeriod, accounts: Account[]): All
 // series the user ignored. runtimeStatus is what the backend would compute from nextDueDate vs
 // today (Netflix at +6d → DUE_SOON, everything else outside the 7-day window → SCHEDULED).
 export const mockRecurring: RecurringSeries[] = [
-  { id: 1, label: 'Netflix', counterparty: 'NETFLIX.COM', expectedAmount: -13.49, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: daysFromNow(6), lastSeenDate: daysFromNow(-24), categoryId: 6, categoryName: 'Abonnements', categoryColor: '#8b5cf6', categoryIcon: null, confidence: 0.86, amountMin: -13.49, amountMax: -13.49, variable: false, previousAmount: -10.99, priceChangedAt: daysFromNow(-3), autoConfirmed: true, runtimeStatus: 'DUE_SOON' },
+  { id: 1, label: 'Netflix', counterparty: 'NETFLIX.COM', expectedAmount: -13.49, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: daysFromNow(6), lastSeenDate: daysFromNow(-24), categoryId: 6, categoryName: 'Abonnements', categoryColor: '#8b5cf6', categoryIcon: null, confidence: 0.86, amountMin: -13.49, amountMax: -13.49, variable: false, previousAmount: -10.99, priceChangedAt: daysFromNow(-3), autoConfirmed: true, runtimeStatus: 'DUE_SOON', priceChangeAmount: 2.5, priceChangePercent: 22.7, annualizedImpact: 30 },
   { id: 2, label: 'Loyer', counterparty: 'AGENCE IMMO', expectedAmount: -1100, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: daysFromNow(12), lastSeenDate: daysFromNow(-18), categoryId: 3, categoryName: 'Logement', categoryColor: '#6366f1', categoryIcon: null, confidence: 0.92, amountMin: -1100, amountMax: -1100, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
   { id: 3, label: 'Spotify', counterparty: 'SPOTIFY', expectedAmount: -10.99, cadence: 'MONTHLY', status: 'SUGGESTED', nextDueDate: daysFromNow(9), lastSeenDate: daysFromNow(-21), categoryId: 6, categoryName: 'Abonnements', categoryColor: '#8b5cf6', categoryIcon: null, confidence: 0.74, amountMin: -10.99, amountMax: -10.99, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
   { id: 4, label: 'Salaire', counterparty: 'EMPLOYEUR SAS', expectedAmount: 3200, cadence: 'MONTHLY', status: 'CONFIRMED', nextDueDate: daysFromNow(20), lastSeenDate: daysFromNow(-5), categoryId: 1, categoryName: 'Salaire', categoryColor: '#10b981', categoryIcon: null, confidence: 0.95, amountMin: 3180, amountMax: 3220, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: true, runtimeStatus: 'SCHEDULED' },
   { id: 5, label: 'Assurance auto', counterparty: 'MAIF', expectedAmount: -42.6, cadence: 'MONTHLY', status: 'IGNORED', nextDueDate: daysFromNow(15), lastSeenDate: daysFromNow(-16), categoryId: 4, categoryName: 'Transport', categoryColor: '#0ea5e9', categoryIcon: null, confidence: 0.61, amountMin: -55.2, amountMax: -38.4, variable: true, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED' },
+  { id: 6, label: 'Taxe foncière', counterparty: 'DGFIP', expectedAmount: -960, cadence: 'YEARLY', status: 'CONFIRMED', nextDueDate: daysFromNow(24), lastSeenDate: daysFromNow(-341), categoryId: 3, categoryName: 'Logement', categoryColor: '#6366f1', categoryIcon: null, confidence: null, amountMin: null, amountMax: null, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED', monthlyProvision: 80 },
+  { id: 7, label: 'Eau', counterparty: 'VEOLIA', expectedAmount: -90, cadence: 'QUARTERLY', status: 'CONFIRMED', nextDueDate: daysFromNow(11), lastSeenDate: daysFromNow(-80), categoryId: 3, categoryName: 'Logement', categoryColor: '#6366f1', categoryIcon: null, confidence: null, amountMin: null, amountMax: null, variable: false, previousAmount: null, priceChangedAt: null, autoConfirmed: false, runtimeStatus: 'SCHEDULED', monthlyProvision: 30 },
 ]
 
 /**
@@ -285,10 +290,12 @@ export const mockActivity: RecurringActivity[] = [
   { seriesId: 4, label: 'Salaire', type: 'AUTO_CONFIRMED', occurredOn: daysFromNow(-5), expectedAmount: 3200, previousAmount: null, cadence: 'MONTHLY', categoryId: 1, categoryName: 'Salaire', categoryColor: '#10b981', categoryIcon: null },
 ]
 
-// Clamp monthly dates like LocalDate.plusMonths(1), so October 31 does not skip November.
-function nextMonth(d: Date): Date {
-  const lastDayOfNextMonth = new Date(d.getFullYear(), d.getMonth() + 2, 0).getDate()
-  return new Date(d.getFullYear(), d.getMonth() + 1, Math.min(d.getDate(), lastDayOfNextMonth))
+const CADENCE_MONTHS: Partial<Record<RecurringCadence, number>> = { QUARTERLY: 3, YEARLY: 12 }
+
+// Clamp dates like LocalDate.plusMonths, so October 31 does not skip November.
+function plusMonths(d: Date, months: number): Date {
+  const lastDay = new Date(d.getFullYear(), d.getMonth() + months + 1, 0).getDate()
+  return new Date(d.getFullYear(), d.getMonth() + months, Math.min(d.getDate(), lastDay))
 }
 
 /** Project upcoming occurrences from the confirmed/suggested series across the horizon. */
@@ -311,7 +318,7 @@ export function mockCalendar(horizonDays: number): RecurringOccurrence[] {
         categoryColor: s.categoryColor,
         categoryIcon: s.categoryIcon,
       })
-      due = nextMonth(due)
+      due = plusMonths(due, CADENCE_MONTHS[s.cadence] ?? 1)
     }
   }
   return occ.sort((a, b) => a.dueDate.localeCompare(b.dueDate))
@@ -660,10 +667,37 @@ export function mockTransactionSearch(params: {
     .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
 }
 
+// ── Insights ──────────────────────────────────────────────────────────────────
+
+export function mockInsights(period: CashflowPeriod): BudgetInsights {
+  const { income, net } = mockCashflow(period)
+  const months = period === 'CYCLE' ? 1 : NOW.getMonth() + 1
+  const principal = 512 * months
+  const daysRemainingInCycle = CYCLE_END.getDate() - NOW.getDate() + 1
+  const rate = (saved: number) => (income > 0 ? saved / income : null)
+  return {
+    safeToSpend: {
+      liquidCheckingBalance: 1840, upcomingRecurringExpenses: 320, safeToSpend: 1520,
+      cycleEnd: isoDate(CYCLE_END), daysRemainingInCycle,
+      dailySafeToSpend: Math.round((1520 / daysRemainingInCycle) * 100) / 100,
+    },
+    savings: {
+      liquidSavingsRate: rate(net), hasMortgage: true, mortgagePrincipalAmortized: principal,
+      patrimonialSavingsRate: rate(net + principal),
+    },
+    topMerchants: [
+      { name: 'Carrefour', visits: 6 * months, total: 312.4 * months, deltaPercent: 8.2 },
+      { name: 'SNCF', visits: 2 * months, total: 118 * months, deltaPercent: -12.5 },
+      { name: 'Boulangerie du Parc', visits: 9 * months, total: 46.8 * months },
+    ],
+  }
+}
+
 // ── Couple ────────────────────────────────────────────────────────────────────
 
 const COUPLE_JOINT_BALANCE = 3240
 const COUPLE_PROVISION = 145
+const COUPLE_FUNDING = 1950
 
 function coupleWindow(months: number, burnRate: number, everydayRate: number): CoupleWindow {
   const monthlyNeed = everydayRate + COUPLE_PROVISION
@@ -675,6 +709,8 @@ function coupleWindow(months: number, burnRate: number, everydayRate: number): C
     everydayRate,
     monthlyNeed,
     equalContribution: monthlyNeed / 2,
+    monthlyFunding: COUPLE_FUNDING,
+    monthlyDelta: COUPLE_FUNDING - monthlyNeed,
     runwayMonths: Math.round((COUPLE_JOINT_BALANCE / burnRate) * 10) / 10,
     categories: share.map(([id, part]) => {
       const category = mockCategories.find((c) => c.id === id)
@@ -697,4 +733,47 @@ export const mockCoupleBalance: CoupleBalance = {
   tricounts: [
     { connectionId: 1, title: 'Maison', balance: 42.5, needsReview: 2, lastSyncedAt: NOW.toISOString() },
   ],
+}
+
+// ── Forecast ──────────────────────────────────────────────────────────────────
+
+/** Twelve months from the demo's own recurring series, or from the joint pot's charges. */
+export function mockForecast(includeVariable: boolean, joint: boolean): BudgetForecast {
+  const variable = joint ? 1900 : 1450
+  const charges = joint
+    ? mockCoupleBalance.provisions.map((p) => ({
+        label: p.label, amount: -p.amount, cadence: p.cadence, due: p.nextDueDate!,
+      }))
+    : mockRecurring
+        .filter((s) => s.status === 'CONFIRMED' && s.nextDueDate)
+        .map((s) => ({ label: s.label, amount: s.expectedAmount, cadence: s.cadence, due: s.nextDueDate! }))
+  const startingBalance = joint ? COUPLE_JOINT_BALANCE : 1840
+  let balance = startingBalance
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const start = new Date(NOW.getFullYear(), NOW.getMonth() + i, 1)
+    const month = isoDate(start)
+    const due = charges.flatMap((charge) => {
+      const every = CADENCE_MONTHS[charge.cadence] ?? 1
+      for (let date = new Date(`${charge.due}T00:00:00`); isoDate(date).slice(0, 7) <= month.slice(0, 7); date = plusMonths(date, every)) {
+        if (isoDate(date).slice(0, 7) === month.slice(0, 7)) return [{ ...charge, every, dueDate: isoDate(date) }]
+      }
+      return []
+    })
+    const total = (sign: 1 | -1) => r2(due.reduce((sum, c) => sum + Math.max(c.amount * sign, 0), 0))
+    const days = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate()
+    const left = i === 0 ? (days - NOW.getDate() + 1) / days : 1
+    const projectedIncome = joint ? r2(2000 * left) : total(1)
+    const projectedFixedExpenses = total(-1)
+    const projectedVariableExpenses = includeVariable ? r2(variable * left) : 0
+    const projectedNet = r2(projectedIncome - projectedFixedExpenses - projectedVariableExpenses)
+    balance = r2(balance + projectedNet)
+    return {
+      month, projectedIncome, projectedFixedExpenses, projectedVariableExpenses, projectedNet,
+      projectedEndingBalance: balance,
+      dueItems: due
+        .filter((c) => c.amount < 0 && c.every > 1)
+        .map((c) => ({ label: c.label, amount: -c.amount, dueDate: c.dueDate })),
+    }
+  })
+  return { startingBalance, averageVariableExpenses: variable, monthsCovered: 3, months }
 }

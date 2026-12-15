@@ -9,6 +9,7 @@ use serde::Serialize;
 use super::history::{History, Monthly};
 use super::lens::{self, Lens, Perimeter, Scope};
 use super::recurring::{self, Series};
+use super::repo::Movement;
 use super::{allocation, jdec};
 use crate::AppState;
 use crate::auth::Auth;
@@ -70,6 +71,12 @@ pub struct JointWindow {
     /// `monthly_need` split in two.
     #[serde(with = "jdec")]
     pub equal_contribution: Decimal,
+    /// What the joint current accounts receive from outside: contributions and income.
+    #[serde(with = "jdec")]
+    pub monthly_funding: Decimal,
+    /// `monthly_funding` less `monthly_need`: below zero the pot runs down.
+    #[serde(with = "jdec")]
+    pub monthly_delta: Decimal,
     /// How long the balance lasts at the burn rate; absent when nothing is spent.
     #[serde(with = "jdec::option")]
     pub runway_months: Option<Decimal>,
@@ -131,6 +138,7 @@ fn window(
     months: usize,
     all: Monthly,
     everyday: &Monthly,
+    monthly_funding: Decimal,
     provision: Decimal,
     balance: Decimal,
 ) -> JointWindow {
@@ -157,6 +165,8 @@ fn window(
         everyday_rate,
         monthly_need,
         equal_contribution: divide(monthly_need, Decimal::TWO, 2, HALF_UP),
+        monthly_funding,
+        monthly_delta: monthly_funding - monthly_need,
         runway_months: (burn_rate > Decimal::ZERO)
             .then(|| divide(balance.max(Decimal::ZERO), burn_rate, 1, HALF_UP)),
         categories,
@@ -206,11 +216,21 @@ pub async fn compute(state: &AppState, member_id: i64) -> AppResult<CoupleBalanc
     let windows = WINDOWS
         .into_iter()
         .map(|months| {
-            let all = history.over(months, |tx| !co_payer.contains(&tx.account_id));
-            let everyday = history.over(months, |tx| {
-                !co_payer.contains(&tx.account_id) && !provisioned(tx.id)
-            });
-            window(months, all, &everyday, monthly_provision, joint_balance)
+            let pot = |tx: &Movement| !co_payer.contains(&tx.account_id);
+            let current = |id: i64| joint_accounts.iter().any(|a| a.id == id);
+            let all = history.over(months, pot);
+            let everyday = history.over(months, |tx| pot(tx) && !provisioned(tx.id));
+            let earned = history.over(months, |tx| current(tx.account_id));
+            let transferred = history.funded(months, pot, current);
+            let funding = earned.average(earned.totals.total_income + transferred);
+            window(
+                months,
+                all,
+                &everyday,
+                funding,
+                monthly_provision,
+                joint_balance,
+            )
         })
         .collect();
 

@@ -18,6 +18,8 @@ import { useUpcomingDividends } from '@/features/dividends/hooks'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent } from '@/lib/utils'
 import { ColorDot, CustomRangeInputs, PeriodToggle } from './budget-utils'
+import { CashflowForecastCard } from './CashflowForecastCard'
+import { OverviewInsights } from './OverviewInsights'
 import { PeriodNavigator } from './PeriodNavigator'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
@@ -262,6 +264,9 @@ export function OverviewTab() {
           </p>
         </RecapCard>
       </div>
+
+      <OverviewInsights current={!viewingPast} />
+      {!viewingPast && <CashflowForecastCard />}
 
       {/* Capital-income forecast — current window only, and never part of the core gate. */}
       {!viewingPast && <CapitalIncomeAhead />}

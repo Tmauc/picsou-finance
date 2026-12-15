@@ -36,9 +36,13 @@ const DUE_SOON_DAYS: u64 = 7;
 /// Missed periods that make a series stale.
 const STALE_MISSED_PERIODS: u32 = 2;
 
-/// How far back a series without linked transactions looks for one of its name: a yearly charge
-/// and a month of delay.
-const NAMED_LOOKBACK_DAYS: u64 = 400;
+/// How far back a series looks for its own charges: two yearly ones and a month of delay.
+const CHARGES_LOOKBACK_DAYS: u64 = 760;
+/// The latest charge is compared with the median of this many before it, when there are as many.
+const PRICE_REFERENCE_CHARGES: usize = 3;
+/// A price rise is worth an alert above both thresholds.
+const PRICE_RISE_MIN_PERCENT: Decimal = Decimal::from_parts(3, 0, 0, false, 0);
+const PRICE_RISE_MIN_AMOUNT: Decimal = Decimal::ONE;
 
 pub fn register(routes: &mut Routes) {
     routes
@@ -330,6 +334,16 @@ pub struct RecurringSeriesResponse {
     pub merchant_brand_id: Option<i64>,
     pub merchant_color: Option<String>,
     pub merchant_monogram: Option<String>,
+    /// What the latest charge added to the usual price; list only, like the two below.
+    #[serde(with = "jdec::option")]
+    pub price_change_amount: Option<Decimal>,
+    #[serde(with = "jdec::option")]
+    pub price_change_percent: Option<Decimal>,
+    #[serde(with = "jdec::option")]
+    pub annualized_impact: Option<Decimal>,
+    /// A quarterly or yearly expense spread over its months.
+    #[serde(with = "jdec::option")]
+    pub monthly_provision: Option<Decimal>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -338,7 +352,7 @@ struct ShareMeta {
     raw_amount: Decimal,
 }
 
-fn resolve_brand<'a>(
+pub(super) fn resolve_brand<'a>(
     kb: &'a KnowledgeBase,
     counterparty: Option<&str>,
     label: &str,
@@ -385,17 +399,23 @@ fn response(
         merchant_brand_id: brand.map(|b| b.id),
         merchant_color: brand.and_then(|b| b.color.clone()),
         merchant_monogram: brand.and_then(|b| b.monogram.clone()),
+        price_change_amount: None,
+        price_change_percent: None,
+        annualized_impact: None,
+        monthly_provision: (s.expected_amount < Decimal::ZERO)
+            .then(|| monthly_provision(s.cadence, jdec::negate(s.expected_amount)))
+            .flatten(),
     }
 }
 
-/// A transaction of the last [`NAMED_LOOKBACK_DAYS`] that carries the name of a series.
-#[derive(Clone, Copy)]
+/// A transaction of the last [`CHARGES_LOOKBACK_DAYS`] that carries the name of a series.
 struct Named {
     series_id: i64,
     transaction_id: i64,
     account_id: i64,
     share: Option<Decimal>,
     amount: Decimal,
+    native_currency: String,
 }
 
 #[derive(DbFromRow)]
@@ -404,6 +424,7 @@ struct NamedRow {
     account_id: i64,
     personal_share_percent: Option<Decimal>,
     amount: Decimal,
+    native_currency: String,
     merchant_label: Option<String>,
     counterparty: Option<String>,
     description: Option<String>,
@@ -436,11 +457,11 @@ async fn named_like(
     let since = state
         .clock
         .today()
-        .checked_sub_days(Days::new(NAMED_LOOKBACK_DAYS))
+        .checked_sub_days(Days::new(CHARGES_LOOKBACK_DAYS))
         .unwrap_or(NaiveDate::MIN);
     let rows: Vec<NamedRow> = crate::db::query_as(
-        "SELECT t.id, t.account_id, t.personal_share_percent, t.amount, t.merchant_label, \
-         t.counterparty, t.description FROM \"transaction\" t \
+        "SELECT t.id, t.account_id, t.personal_share_percent, t.amount, t.native_currency, \
+         t.merchant_label, t.counterparty, t.description FROM \"transaction\" t \
          WHERE t.account_id = ANY($1) AND t.date >= $2 ORDER BY t.date DESC, t.id DESC",
     )
     .bind(&accounts)
@@ -460,6 +481,7 @@ async fn named_like(
                 account_id: row.account_id,
                 share: row.personal_share_percent,
                 amount: row.amount,
+                native_currency: row.native_currency,
             })
         })
         .collect())
@@ -618,6 +640,20 @@ fn pays(amount: Decimal, expected: Decimal) -> bool {
     (amount - expected).abs() * Decimal::from(4) <= expected.abs()
 }
 
+/// The series due since `from` and not seen on the account yet: detection moves the due date on
+/// once they are. A series entered by hand never moves, so its date proves nothing.
+pub(super) fn overdue(
+    series: &[Series],
+    from: NaiveDate,
+    today: NaiveDate,
+) -> impl Iterator<Item = &Series> {
+    series.iter().filter(move |s| {
+        s.last_seen_date.is_some()
+            && s.next_due_date
+                .is_some_and(|due| due >= from && due < today)
+    })
+}
+
 /// The confirmed series still running, as the lens counts them.
 pub(super) struct Active {
     pub series: Vec<Series>,
@@ -652,6 +688,92 @@ pub(super) async fn active(state: &AppState, member_id: i64, lens: Lens) -> AppR
     Ok(Active { series, paid_by })
 }
 
+/// What the expense series without a variable amount were charged, newest first, in euros at
+/// 100%. Today's rate converts every charge, so a moving rate is no price change.
+async fn charges(
+    state: &AppState,
+    member_id: i64,
+    series: &[Series],
+) -> sqlx::Result<HashMap<i64, Vec<Decimal>>> {
+    let today = state.clock.today();
+    let watched: HashMap<i64, &Series> = series
+        .iter()
+        .filter(|s| !s.is_variable && s.expected_amount < Decimal::ZERO)
+        .map(|s| (s.id, s))
+        .collect();
+    let ids: Vec<i64> = watched.keys().copied().collect();
+    let linked: Vec<(i64, Decimal, String)> = crate::db::query_as(
+        "SELECT recurring_series_id, amount, native_currency FROM \"transaction\" \
+         WHERE recurring_series_id = ANY($1) AND date >= $2 ORDER BY date DESC, id DESC",
+    )
+    .bind(&ids)
+    .bind(
+        today
+            .checked_sub_days(Days::new(CHARGES_LOOKBACK_DAYS))
+            .unwrap_or(NaiveDate::MIN),
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let mut by_series: HashMap<i64, Vec<(Decimal, String)>> = HashMap::new();
+    for (id, amount, currency) in linked {
+        by_series.entry(id).or_default().push((amount, currency));
+    }
+    by_series.retain(|_, charged| charged.len() > 1);
+    let unlinked: Vec<&Series> = watched
+        .values()
+        .copied()
+        .filter(|s| !by_series.contains_key(&s.id))
+        .collect();
+    for row in named_like(state, member_id, &unlinked).await? {
+        if watched
+            .get(&row.series_id)
+            .is_some_and(|s| pays(row.amount, s.expected_amount))
+        {
+            by_series
+                .entry(row.series_id)
+                .or_default()
+                .push((row.amount, row.native_currency));
+        }
+    }
+    let mut charges: HashMap<i64, Vec<Decimal>> = HashMap::new();
+    for (id, charged) in by_series {
+        for (amount, currency) in charged {
+            // A refund is no price.
+            if amount < Decimal::ZERO {
+                let eur = repo::amount_in_eur(&*state.ledger.prices, today, amount, &currency);
+                charges.entry(id).or_default().push(jdec::negate(eur.await));
+            }
+        }
+    }
+    Ok(charges)
+}
+
+/// How much the latest charge rose over the usual price, and that rise in percent.
+fn price_rise(charges: &[Decimal]) -> Option<(Decimal, Decimal)> {
+    let (latest, before) = charges.split_first()?;
+    let usual = match before.get(..PRICE_REFERENCE_CHARGES) {
+        Some(reference) => detection::median_amount(reference),
+        None => *before.first()?,
+    };
+    if usual <= Decimal::ZERO {
+        return None;
+    }
+    let rise = *latest - usual;
+    let percent = rise * Decimal::ONE_HUNDRED;
+    (rise > PRICE_RISE_MIN_AMOUNT && percent > usual * PRICE_RISE_MIN_PERCENT)
+        .then(|| (rise, divide(percent, usual, 1, HALF_UP)))
+}
+
+fn charges_per_year(cadence: RecurringCadence) -> Decimal {
+    Decimal::from(match cadence {
+        RecurringCadence::Weekly => 52,
+        RecurringCadence::Biweekly => 26,
+        RecurringCadence::Monthly => 12,
+        RecurringCadence::Quarterly => 4,
+        RecurringCadence::Yearly => 1,
+    })
+}
+
 pub async fn list_for(
     state: &AppState,
     member_id: i64,
@@ -660,13 +782,24 @@ pub async fn list_for(
 ) -> AppResult<Vec<RecurringSeriesResponse>> {
     let today = state.clock.today();
     let mut series = series_of_member(&state.db, member_id, status).await?;
+    // Before the lens weighs the expected amounts the charges are matched with.
+    let charges = charges(state, member_id, &series).await?;
     let share_meta = apply_lens(state, member_id, lens, &mut series).await?;
     let kb = state.ledger.knowledge_base(&state.db).await?;
     Ok(series
         .iter()
         .map(|s| {
             let brand = resolve_brand(&kb, s.counterparty.as_deref(), &s.label);
-            response(s, Some(today), share_meta.get(&s.id).copied(), brand)
+            let share = share_meta.get(&s.id).copied();
+            let mut dto = response(s, Some(today), share, brand);
+            if let Some((rise, percent)) = charges.get(&s.id).and_then(|c| price_rise(c)) {
+                let part = share.map_or(Decimal::ONE_HUNDRED, |m| m.share_percent);
+                let rise = repo::weigh_eur(rise, part);
+                dto.price_change_amount = Some(rise);
+                dto.price_change_percent = Some(percent);
+                dto.annualized_impact = Some(rise * charges_per_year(s.cadence));
+            }
+            dto
         })
         .collect())
 }
@@ -1120,6 +1253,28 @@ mod tests {
             price_changed_at: None,
             auto_confirmed: false,
         }
+    }
+
+    #[test]
+    fn a_price_rise_needs_more_than_three_percent_and_one_euro_over_the_usual_price() {
+        let rise = |charges: &[&str]| {
+            let charges: Vec<Decimal> = charges.iter().map(|c| c.parse().unwrap()).collect();
+            price_rise(&charges).map(|(amount, percent)| (amount.to_string(), percent.to_string()))
+        };
+        let hit = |amount: &str, percent: &str| Some((amount.to_owned(), percent.to_owned()));
+        assert_eq!(rise(&["13.00", "10.00"]), hit("3.00", "30.0"));
+        // The median of the three before: one odd charge is no reference.
+        assert_eq!(
+            rise(&["13.00", "13.00", "10.00", "10.00", "99.00"]),
+            hit("3.00", "30.0")
+        );
+        assert_eq!(rise(&["13.00", "13.00", "13.00", "10.00"]), None);
+        assert_eq!(rise(&["11.00", "10.00"]), None, "exactly one euro");
+        assert_eq!(rise(&["103.00", "100.00"]), None, "exactly 3%");
+        assert_eq!(rise(&["103.01", "100.00"]), hit("3.01", "3.0"));
+        assert_eq!(rise(&["8.00", "10.00"]), None, "a drop");
+        assert_eq!(rise(&["8.00"]), None);
+        assert_eq!(rise(&[]), None);
     }
 
     #[test]

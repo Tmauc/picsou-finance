@@ -21,11 +21,12 @@ import { signedAmountClass } from '@/lib/money'
 import { useMoney } from '@/hooks/use-money'
 import { cn, formatNumber, formatPercent, getLocale, capitalizeFirst } from '@/lib/utils'
 import { formatBankLabel } from '@/lib/bank-label'
+import { SmoothedChargesCard } from './SmoothedChargesCard'
 import { SubscriptionCard } from './SubscriptionCard'
 import { RecurringForm } from './RecurringForm'
 import { ActivityFeed } from './ActivityFeed'
 import { RecurringCalendarView } from './RecurringCalendarView'
-import { recurringSummary } from './recurring-summary'
+import { matchesFilter, RECURRING_FILTERS, recurringSummary, type RecurringFilter } from './recurring-summary'
 
 /** Group upcoming occurrences by `yyyy-MM` for a compact agenda. */
 function useGroupedCalendar(horizonDays: number) {
@@ -58,6 +59,7 @@ export function RecurringTab() {
     total,
   } = useGroupedCalendar(90)
   const [formOpen, setFormOpen] = useState(false)
+  const [filter, setFilter] = useState<RecurringFilter>('all')
   const [ignoredOpen, setIgnoredOpen] = useState(false)
   const [upcomingView, setUpcomingView] = useState<'list' | 'calendar'>('list')
 
@@ -69,6 +71,10 @@ export function RecurringTab() {
     }
   }, [series])
 
+  // Only the filters that hold something: alone, "all" is no choice.
+  const filters = RECURRING_FILTERS.filter((f) => activeSeries.some((s) => matchesFilter(s, f)))
+  const activeFilter = filters.includes(filter) ? filter : 'all'
+
   const summary = useMemo(
     () => recurringSummary(series ?? [], calendarItems, new Date()),
     [series, calendarItems],
@@ -76,6 +82,8 @@ export function RecurringTab() {
 
   return (
     <div className="@container space-y-4">
+      {summary.smoothed.total > 0 && <SmoothedChargesCard charges={summary.smoothed} />}
+
       {/* Compact top-aligned KPI summary strip matching OverviewTab. The tab's root is the
           container: at 768 px the sidebar left a three-column grid 131 px a card, which cut
           "+3 200,00 €". It splits once each card gets about 180 px, and "par mois" wraps under
@@ -163,9 +171,22 @@ export function RecurringTab() {
               description={t('budget.recurring.noUpcomingHint')}
             />
           )}
+          {!isLoading && !seriesError && filters.length > 1 && (
+            <Tabs value={activeFilter} onValueChange={(v) => setFilter(v as RecurringFilter)} className="mb-4">
+              <TabsList aria-label={t('budget.recurring.filter.label')}>
+                {filters.map((f) => (
+                  <TabsTrigger key={f} value={f} className="min-w-0 flex-none whitespace-nowrap px-2 sm:px-3">
+                    {t(`budget.recurring.filter.${f}`)}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          )}
           {!isLoading && !seriesError && activeSeries.length > 0 && (
             <div className="divide-y divide-border/60">
-              {activeSeries.map((s) => <SubscriptionCard key={s.id} series={s} />)}
+              {activeSeries
+                .filter((s) => matchesFilter(s, activeFilter))
+                .map((s) => <SubscriptionCard key={s.id} series={s} />)}
             </div>
           )}
           {!isLoading && !seriesError && ignoredSeries.length > 0 && (

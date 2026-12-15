@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RecurringOccurrence, RecurringSeries } from '@/types/api'
-import { recurringSummary } from './recurring-summary'
+import { daysToRenewal, recurringSummary } from './recurring-summary'
 
 function series(overrides: Partial<RecurringSeries>): RecurringSeries {
   return {
@@ -32,6 +32,25 @@ describe('recurringSummary', () => {
     expect(s.expenseCount).toBe(3)
     expect(s.monthlyIncome).toBe(3000)
     expect(s.incomeCount).toBe(1)
+  })
+
+  it('adds up the provisions of the active yearly and quarterly expenses and lists the next renewals', () => {
+    const { smoothed } = recurringSummary([
+      series({ id: 1, cadence: 'YEARLY', monthlyProvision: 50, nextDueDate: '2026-12-20' }),
+      series({ id: 2, cadence: 'QUARTERLY', monthlyProvision: 30, nextDueDate: '2026-11-25' }),
+      series({ id: 3, cadence: 'YEARLY', monthlyProvision: 5, nextDueDate: '2026-12-21' }),
+      series({ id: 4, cadence: 'YEARLY', monthlyProvision: 99, status: 'SUGGESTED' }),
+      series({ id: 5, cadence: 'YEARLY', monthlyProvision: 99, runtimeStatus: 'STALE' }),
+      series({ id: 6, cadence: 'MONTHLY', nextDueDate: '2026-11-25' }),
+    ], [], TODAY)
+    expect(smoothed).toMatchObject({ total: 85, yearly: 55, quarterly: 30 })
+    expect(smoothed.renewals.map((r) => [r.series.id, r.days])).toEqual([[2, 5], [1, 30]])
+  })
+
+  it('counts a renewal from today, and never an overdue one', () => {
+    const yearly = (nextDueDate: string) => series({ cadence: 'YEARLY', monthlyProvision: 1, nextDueDate })
+    expect(daysToRenewal(yearly('2026-11-20'), TODAY)).toBe(0)
+    expect(daysToRenewal(yearly('2026-11-19'), TODAY)).toBeNull()
   })
 
   it('leaves suggested, ignored and stale series out of the monthly totals', () => {

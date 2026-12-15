@@ -4165,7 +4165,24 @@
       },
       "ignoreAction": "Ignorieren",
       "deleteTitle": "Wiederkehrende Zahlung löschen",
-      "deleteDescription": "„{{name}}“ löschen? Zugehörige Transaktionen bleiben erhalten."
+      "deleteDescription": "„{{name}}“ löschen? Zugehörige Transaktionen bleiben erhalten.",
+      "renewal": {
+        "today": "Heute fällig",
+        "inDays_one": "Fällig in {{count}} Tag",
+        "inDays_other": "Fällig in {{count}} Tagen"
+      },
+      "smoothed": {
+        "title": "Geglättete Kosten",
+        "detail": "Jährlich: {{yearly}}. Vierteljährlich: {{quarterly}}."
+      },
+      "filter": {
+        "label": "Wiederkehrende Zahlungen filtern",
+        "all": "Alle",
+        "priceRise": "Preiserhöhungen",
+        "yearly": "Jährlich"
+      },
+      "priceRise": "+{{amount}} (+{{yearly}} pro Jahr)",
+      "priceRiseHint": "Die letzte Abbuchung liegt {{percent}} über dem üblichen Preis"
     },
     "categorize": {
       "subtitle": "Assign a category to unclassified transactions.",
@@ -4320,10 +4337,46 @@
       "syncedOn": "Synchronisiert am {{date}}",
       "categories": "Gemeinsame Ausgaben pro Monat",
       "noSpending": "Keine gemeinsamen Ausgaben in diesem Zeitraum.",
+      "funding": "Einzahlungen und Ausgaben",
+      "fundingIn": "Einzahlungen pro Monat",
+      "fundingNeed": "Ausgaben und Rücklagen pro Monat",
+      "surplus": "Überschuss pro Monat",
+      "deficit": "Fehlbetrag pro Monat",
+      "balanced": "Ausgeglichen",
+      "topUp": "{{amount}} mehr pro Person",
+      "fundingNoHistory": "Für den Vergleich ist ein vollständiger Monat nötig.",
       "window": "Zeitraum des Durchschnitts",
       "noJointAccount": "Noch kein Gemeinschaftskonto. Öffnen Sie ein Girokonto und wählen Sie im Aktionsmenü „Konto teilen“.",
       "openAccounts": "Konten ansehen",
       "error": "Die Paarbilanz konnte nicht geladen werden."
+    },
+    "insights": {
+      "safeToSpend": "Frei verfügbar",
+      "perDay_one": "{{amount}} pro Tag, letzter Tag des Zyklus ({{date}})",
+      "perDay_other": "{{amount}} pro Tag für {{count}} Tage, bis {{date}}",
+      "safeDetail": "{{balance}} auf Girokonten, abzüglich {{upcoming}} anstehender wiederkehrender Kosten",
+      "savingsRate": "Sparquote",
+      "noIncome": "Keine Einnahmen in diesem Zeitraum.",
+      "patrimonialRate": "{{rate}} mit getilgtem Darlehenskapital",
+      "patrimonialLabel": "Zur Quote mit Tilgung",
+      "patrimonialHint": "Die Tilgung eines Darlehens erhöht Ihr Vermögen: {{amount}} in diesem Zeitraum kommen zu Ihren Ersparnissen hinzu.",
+      "topMerchants": "Wichtigste Händler",
+      "visits_one": "{{count}} Einkauf",
+      "visits_other": "{{count}} Einkäufe",
+      "vsPrevious": "{{delta}} gegenüber dem vorherigen Zeitraum"
+    },
+    "forecast": {
+      "title": "Saldoprognose für 12 Monate",
+      "threshold": "Sicherheitsschwelle",
+      "includeVariable": "Durchschnittliche variable Ausgaben einbeziehen (3 Monate)",
+      "balance": "Voraussichtlicher Saldo",
+      "income": "Einnahmen",
+      "fixed": "Fixkosten",
+      "variable": "Variable Ausgaben",
+      "below": "{{month}}: voraussichtlicher Saldo von {{amount}}, unter Ihrer Schwelle von {{threshold}}.",
+      "belowBecause": "{{month}}: voraussichtlicher Saldo von {{amount}}, unter Ihrer Schwelle von {{threshold}} ({{cause}}).",
+      "basis": "Ausgehend von {{balance}} auf den Girokonten. Durchschnittliche variable Ausgaben: {{variable}} pro Monat.",
+      "error": "Die Prognose konnte nicht geladen werden."
     }
   },
   "oauthConsent": {
