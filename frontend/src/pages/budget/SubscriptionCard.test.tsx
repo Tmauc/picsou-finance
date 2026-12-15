@@ -18,9 +18,11 @@ vi.mock('react-i18next', () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
       opts && 'percent' in opts
         ? `${key}:${String(opts.percent)}`
-        : opts && 'name' in opts
-          ? `${key}:${String(opts.name)}`
-          : key,
+        : opts && 'amount' in opts
+          ? `${key}:${String(opts.amount)}`
+          : opts && 'name' in opts
+            ? `${key}:${String(opts.name)}`
+            : key,
     i18n: { resolvedLanguage: 'en', language: 'en' },
   }),
 }))
@@ -152,6 +154,22 @@ describe('SubscriptionCard', () => {
     )
   })
 
+  it('edits the full amount of a shared series, not the weighted share', () => {
+    render(
+      <SubscriptionCard
+        series={series({ status: 'CONFIRMED', expectedAmount: -966.29, sharePercent: 50, rawAmount: -1932.58 })}
+      />,
+    )
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'common.actionsFor:Netflix' }),
+      { button: 0, ctrlKey: false })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.edit' }))
+
+    expect(screen.getByLabelText('budget.recurring.amount')).toHaveValue('-1932.58')
+    fireEvent.change(screen.getByLabelText('budget.recurring.label'), { target: { value: 'Mortgage' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(mocks.updateMutate.mock.calls[0][0].data).toMatchObject({ label: 'Mortgage', expectedAmount: -1932.58 })
+  })
+
   function editInPrivacyMode() {
     useAppStore.setState({ hideAmounts: true })
     render(<SubscriptionCard series={series({ status: 'CONFIRMED' })} />)
@@ -209,5 +227,29 @@ describe('SubscriptionCard', () => {
       expect.objectContaining({ data: expect.objectContaining({ nextDueDate: '2027-02-28' }) }),
       expect.anything(),
     )
+  })
+
+  it('shows the ownership share badge and raw 100% amount when weighted below 100%', () => {
+    render(
+      <SubscriptionCard
+        series={series({
+          label: 'Joint Mortgage',
+          expectedAmount: -966.29,
+          sharePercent: 50,
+          rawAmount: -1932.58,
+        })}
+      />,
+    )
+
+    expect(screen.getByText(/50\s?%/)).toBeInTheDocument()
+    expect(screen.getByText(/^budget\.recurring\.ofRawAmount:.*1\D?932[.,]58/)).toBeInTheDocument()
+    expect(screen.getByText(/966[.,]29/)).toBeInTheDocument()
+  })
+
+  it('omits share badge and raw amount when series is fully owned', () => {
+    render(<SubscriptionCard series={series({ expectedAmount: -13.49 })} />)
+
+    expect(screen.queryByText(/budget\.recurring\.ofRawAmount/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/50\s?%/)).not.toBeInTheDocument()
   })
 })

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CalendarCheck, Plus, ArrowsClockwise, Repeat } from '@phosphor-icons/react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyState } from '@/components/shared/EmptyState'
@@ -14,7 +15,7 @@ import {
 } from '@/features/budget/hooks'
 import { signedAmountClass } from '@/lib/money'
 import { useMoney } from '@/hooks/use-money'
-import { cn, formatNumber, getLocale, capitalizeFirst } from '@/lib/utils'
+import { cn, formatNumber, formatPercent, getLocale, capitalizeFirst } from '@/lib/utils'
 import { formatBankLabel } from '@/lib/bank-label'
 import { SubscriptionCard } from './SubscriptionCard'
 import { RecurringForm } from './RecurringForm'
@@ -191,6 +192,13 @@ export function RecurringTab() {
                           : ''
                       const fullLabel = `${occ.label}${rewardSuffix}`
                       const visibleTitle = `${title}${rewardSuffix}`
+                      const occIsShared =
+                        occ.sharePercent != null && occ.sharePercent < 100 && occ.rawAmount != null
+                      const occShareLabel = occIsShared
+                        ? formatPercent(occ.sharePercent!, {
+                            fractionDigits: Number.isInteger(occ.sharePercent!) ? 0 : 1,
+                          })
+                        : null
                       return (
                         <div
                           key={`${occ.seriesId}-${occ.dueDate}`}
@@ -200,25 +208,41 @@ export function RecurringTab() {
                             {new Date(`${occ.dueDate}T00:00:00`).getDate()}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <p
-                              className="truncate font-medium text-foreground"
-                              title={fullLabel}
-                              aria-label={fullLabel}
-                            >
-                              {visibleTitle}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p
+                                className="truncate font-medium text-foreground"
+                                title={fullLabel}
+                                aria-label={fullLabel}
+                              >
+                                {visibleTitle}
+                              </p>
+                              {occShareLabel != null && (
+                                <Badge variant="secondary" className="tabular-nums">
+                                  {occShareLabel}
+                                </Badge>
+                              )}
+                            </div>
                             {detail && (
                               <p className="truncate text-xs text-muted-foreground">{detail}</p>
                             )}
                           </div>
-                          <span
-                            className={cn(
-                              'shrink-0 font-semibold tabular-nums text-foreground',
-                              signedAmountClass(occ.expectedAmount, { negative: 'neutral' }),
+                          <div className="shrink-0 text-right">
+                            <span
+                              className={cn(
+                                'block font-semibold tabular-nums text-foreground',
+                                signedAmountClass(occ.expectedAmount, { negative: 'neutral' }),
+                              )}
+                            >
+                              <CurrencyDisplay value={occ.expectedAmount} showSign />
+                            </span>
+                            {occIsShared && (
+                              <span className="block text-xs text-muted-foreground tabular-nums">
+                                {t('budget.recurring.ofRawAmount', {
+                                  amount: money.amount(Math.abs(occ.rawAmount!)),
+                                })}
+                              </span>
                             )}
-                          >
-                            <CurrencyDisplay value={occ.expectedAmount} showSign />
-                          </span>
+                          </div>
                         </div>
                       )
                     })}

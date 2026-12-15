@@ -322,7 +322,7 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     let from = today
         .checked_sub_days(Days::new(LOOKBACK_DAYS))
         .unwrap_or(NaiveDate::MIN);
-    let mut transactions = repo::member_between(&state.db, member_id, from, today).await?;
+    let mut transactions = repo::detectable_between(&state.db, member_id, from, today).await?;
     repo::amounts_in_eur(&*state.ledger.prices, today, &mut transactions).await;
     // The grouping and the analysis are CPU only: done before the write transaction, so
     // SQLite's writer is held for the writes alone.

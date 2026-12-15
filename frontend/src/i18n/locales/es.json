@@ -3942,6 +3942,7 @@
       "variable": "Variable amount",
       "autoConfirmedConfident": "Confirmado automáticamente · {{percent}} de confianza",
       "priceFromTo": "{{from}} → {{to}}",
+      "ofRawAmount": "de {{amount}}",
       "undo": "Undo",
       "status": {
         "suggested": "Suggested",

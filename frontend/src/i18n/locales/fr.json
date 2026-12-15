@@ -1251,6 +1251,7 @@
       "variable": "Montant variable",
       "autoConfirmedConfident": "Confirmé automatiquement ({{percent}} de confiance)",
       "priceFromTo": "De {{from}} à {{to}}",
+      "ofRawAmount": "sur {{amount}}",
       "undo": "Annuler",
       "status": {
         "suggested": "Suggéré",

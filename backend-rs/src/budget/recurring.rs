@@ -12,13 +12,14 @@ use serde::{Deserialize, Serialize};
 
 use super::categories::require;
 use super::params::Params;
-use super::repo::column_scale;
+use super::repo::{self, column_scale};
 use super::{detection, jdec};
 use crate::AppState;
 use crate::auth::Auth;
-use crate::db::{DbExec, DbFromRow};
+use crate::db::{Db, DbExec, DbFromRow};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
+use crate::ledger::access;
 use crate::ledger::accounts;
 use crate::ledger::model::{AccountType, Category, RecurringCadence};
 use crate::ledger::sync_values::java_trim;
@@ -314,10 +315,24 @@ pub struct RecurringSeriesResponse {
     pub price_changed_at: Option<NaiveDate>,
     pub auto_confirmed: bool,
     pub runtime_status: RuntimeStatus,
+    #[serde(with = "jdec::option")]
+    pub share_percent: Option<Decimal>,
+    #[serde(with = "jdec::option")]
+    pub raw_amount: Option<Decimal>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ShareMeta {
+    share_percent: Decimal,
+    raw_amount: Decimal,
 }
 
 /// RecurringSeriesResponse.from: without a reference date the urgency is SCHEDULED.
-fn response(s: &Series, today: Option<NaiveDate>) -> RecurringSeriesResponse {
+fn response(
+    s: &Series,
+    today: Option<NaiveDate>,
+    share: Option<ShareMeta>,
+) -> RecurringSeriesResponse {
     RecurringSeriesResponse {
         id: s.id,
         label: s.label.clone(),
@@ -339,7 +354,85 @@ fn response(s: &Series, today: Option<NaiveDate>) -> RecurringSeriesResponse {
         price_changed_at: s.price_changed_at,
         auto_confirmed: s.auto_confirmed,
         runtime_status: runtime_status(s.next_due_date, today, s.cadence),
+        share_percent: share.map(|m| m.share_percent),
+        raw_amount: share.map(|m| m.raw_amount),
     }
+}
+
+/// Ownership share for each series that is backed by linked transactions, derived from the
+/// account of the latest linked transaction. Manual series (no linked transactions) are absent
+/// and keep 100%.
+async fn series_shares(
+    db: &Db,
+    member_id: i64,
+    series_ids: &[i64],
+) -> sqlx::Result<HashMap<i64, Decimal>> {
+    if series_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let links: Vec<(i64, i64)> = crate::db::query_as(
+        "SELECT t.recurring_series_id, t.account_id \
+         FROM \"transaction\" t JOIN account a ON a.id = t.account_id AND a.deleted_at IS NULL \
+         WHERE t.recurring_series_id = ANY($1) ORDER BY t.date DESC, t.id DESC",
+    )
+    .bind(series_ids)
+    .fetch_all(db)
+    .await?;
+    if links.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut account_by_series: HashMap<i64, i64> = HashMap::new();
+    for (series_id, account_id) in links {
+        account_by_series.entry(series_id).or_insert(account_id);
+    }
+    let mut account_ids: Vec<i64> = account_by_series.values().copied().collect();
+    account_ids.sort_unstable();
+    account_ids.dedup();
+    let linked_accounts = accounts::find_by_ids(db, &account_ids).await?;
+    let account_shares = access::shares_for(db, &linked_accounts, member_id).await?;
+    Ok(account_by_series
+        .into_iter()
+        .map(|(series_id, account_id)| {
+            let share = account_shares
+                .get(&account_id)
+                .copied()
+                .unwrap_or(Decimal::ONE_HUNDRED);
+            (series_id, share)
+        })
+        .collect())
+}
+
+fn weigh_series(s: &mut Series, share: Decimal) -> Option<ShareMeta> {
+    if share >= Decimal::ONE_HUNDRED {
+        return None;
+    }
+    let raw_amount = s.expected_amount;
+    s.expected_amount = repo::weigh_eur(s.expected_amount, share);
+    s.amount_min = s.amount_min.map(|v| repo::weigh_eur(v, share));
+    s.amount_max = s.amount_max.map(|v| repo::weigh_eur(v, share));
+    s.previous_amount = s.previous_amount.map(|v| repo::weigh_eur(v, share));
+    Some(ShareMeta {
+        share_percent: share.normalize(),
+        raw_amount,
+    })
+}
+
+async fn apply_series_shares(
+    db: &Db,
+    member_id: i64,
+    series: &mut [Series],
+) -> sqlx::Result<HashMap<i64, ShareMeta>> {
+    let ids: Vec<i64> = series.iter().map(|s| s.id).collect();
+    let shares = series_shares(db, member_id, &ids).await?;
+    let mut meta = HashMap::new();
+    for s in series {
+        if let Some(share) = shares.get(&s.id).copied()
+            && let Some(m) = weigh_series(s, share)
+        {
+            meta.insert(s.id, m);
+        }
+    }
+    Ok(meta)
 }
 
 pub async fn list_for(
@@ -348,8 +441,12 @@ pub async fn list_for(
     status: Option<RecurringStatus>,
 ) -> AppResult<Vec<RecurringSeriesResponse>> {
     let today = state.clock.today();
-    let series = series_of_member(&state.db, member_id, status).await?;
-    Ok(series.iter().map(|s| response(s, Some(today))).collect())
+    let mut series = series_of_member(&state.db, member_id, status).await?;
+    let share_meta = apply_series_shares(&state.db, member_id, &mut series).await?;
+    Ok(series
+        .iter()
+        .map(|s| response(s, Some(today), share_meta.get(&s.id).copied()))
+        .collect())
 }
 
 async fn find_all(
@@ -428,12 +525,12 @@ pub async fn activity(
     let since = today
         .checked_sub_days(Days::new(ACTIVITY_LOOKBACK_DAYS))
         .unwrap_or(NaiveDate::MIN);
-    let mut feed: Vec<RecurringActivityResponse> =
-        series_of_member(&state.db, auth.member_id, None)
-            .await?
-            .iter()
-            .filter_map(|s| activity_entry(s, since))
-            .collect();
+    let mut series = series_of_member(&state.db, auth.member_id, None).await?;
+    let _ = apply_series_shares(&state.db, auth.member_id, &mut series).await?;
+    let mut feed: Vec<RecurringActivityResponse> = series
+        .iter()
+        .filter_map(|s| activity_entry(s, since))
+        .collect();
     // Newest first; Comparator.nullsLast(naturalOrder()).reversed() puts nulls first.
     feed.sort_by(|a, b| match (a.occurred_on, b.occurred_on) {
         (None, None) => std::cmp::Ordering::Equal,
@@ -460,6 +557,10 @@ pub struct RecurringOccurrenceResponse {
     pub category_icon: Option<String>,
     pub reward_points: Option<i64>,
     pub credit_card_payment: bool,
+    #[serde(with = "jdec::option")]
+    pub share_percent: Option<Decimal>,
+    #[serde(with = "jdec::option")]
+    pub raw_amount: Option<Decimal>,
 }
 
 /// Projects confirmed, non-stale series from today through today + horizon, plus credit-card
@@ -481,7 +582,10 @@ pub async fn upcoming(
         NaiveDate::MIN
     });
     let mut occurrences = Vec::new();
-    for s in series_of_member(&state.db, member_id, Some(RecurringStatus::Confirmed)).await? {
+    let mut confirmed =
+        series_of_member(&state.db, member_id, Some(RecurringStatus::Confirmed)).await?;
+    let share_meta = apply_series_shares(&state.db, member_id, &mut confirmed).await?;
+    for s in confirmed {
         let Some(mut due) = s.next_due_date else {
             continue;
         };
@@ -491,6 +595,7 @@ pub async fn upcoming(
         while due < today {
             due = next(s.cadence, due);
         }
+        let meta = share_meta.get(&s.id).copied();
         let mut guard = 0;
         while due <= end && guard < 400 {
             occurrences.push(RecurringOccurrenceResponse {
@@ -505,6 +610,8 @@ pub async fn upcoming(
                 category_icon: s.category_icon.clone(),
                 reward_points: None,
                 credit_card_payment: false,
+                share_percent: meta.map(|m| m.share_percent),
+                raw_amount: meta.map(|m| m.raw_amount),
             });
             if due == NaiveDate::MAX {
                 break;
@@ -513,21 +620,32 @@ pub async fn upcoming(
             guard += 1;
         }
     }
-    for account in accounts::find_all_by_member(&state.db, member_id).await? {
+    let mut conn = state.db.pool_handle();
+    let mut readable = access::readable_accounts(&mut conn, member_id).await?;
+    readable.retain(|a| !a.hidden);
+    let shares = access::shares_for(&mut conn, &readable, member_id).await?;
+    for account in readable {
         let (Some(due), Some(amount)) = (account.payment_due_date, account.payment_due_amount)
         else {
             continue;
         };
+        let share = shares.get(&account.id).copied().unwrap_or_default();
+        let weighted = repo::weigh_eur(amount, share);
         if account.account_type == AccountType::CreditCard
             && due >= today
             && due <= end
-            && amount > Decimal::ZERO
+            && weighted > Decimal::ZERO
         {
+            let (share_percent, raw_amount) = if share < Decimal::ONE_HUNDRED {
+                (Some(share.normalize()), Some(jdec::negate(amount)))
+            } else {
+                (None, None)
+            };
             occurrences.push(RecurringOccurrenceResponse {
                 series_id: -account.id,
                 label: account.name.clone(),
                 counterparty: Some(account.name.clone()),
-                expected_amount: jdec::negate(amount),
+                expected_amount: jdec::negate(weighted),
                 due_date: due,
                 category_id: None,
                 category_name: None,
@@ -535,6 +653,8 @@ pub async fn upcoming(
                 category_icon: None,
                 reward_points: account.reward_points,
                 credit_card_payment: true,
+                share_percent,
+                raw_amount,
             });
         }
     }
@@ -622,7 +742,7 @@ pub async fn create(
     };
     req.apply(&state, auth.member_id, &mut s).await?;
     s.id = save(&state.db, auth.member_id, &s, state.clock.now()).await?;
-    Ok((StatusCode::CREATED, axum::Json(response(&s, None))))
+    Ok((StatusCode::CREATED, axum::Json(response(&s, None, None))))
 }
 
 pub async fn update(
@@ -634,7 +754,7 @@ pub async fn update(
     let mut s = require_series(&state, id, auth.member_id).await?;
     req.apply(&state, auth.member_id, &mut s).await?;
     save(&state.db, auth.member_id, &s, state.clock.now()).await?;
-    Ok(axum::Json(response(&s, None)))
+    Ok(axum::Json(response(&s, None, None)))
 }
 
 async fn set_status(
@@ -646,7 +766,9 @@ async fn set_status(
     let mut s = require_series(state, id, member_id).await?;
     s.status = status;
     save(&state.db, member_id, &s, state.clock.now()).await?;
-    Ok(response(&s, None))
+    let share_meta =
+        apply_series_shares(&state.db, member_id, std::slice::from_mut(&mut s)).await?;
+    Ok(response(&s, None, share_meta.get(&s.id).copied()))
 }
 
 pub async fn confirm(
@@ -685,7 +807,13 @@ pub async fn undo(
         s.auto_confirmed = false;
     }
     save(&state.db, auth.member_id, &s, state.clock.now()).await?;
-    Ok(axum::Json(response(&s, Some(state.clock.today()))))
+    let share_meta =
+        apply_series_shares(&state.db, auth.member_id, std::slice::from_mut(&mut s)).await?;
+    Ok(axum::Json(response(
+        &s,
+        Some(state.clock.today()),
+        share_meta.get(&s.id).copied(),
+    )))
 }
 
 pub async fn delete(
@@ -710,4 +838,67 @@ async fn detect(State(state): State<AppState>, auth: Auth) -> AppResult<axum::Js
     Ok(axum::Json(Detected {
         detected: detection::detect(&state, auth.member_id, state.clock.today()).await?,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_series(amount: &str) -> Series {
+        Series {
+            id: 7,
+            label: "Mortgage".to_owned(),
+            counterparty: Some("Bank".to_owned()),
+            expected_amount: amount.parse().unwrap(),
+            cadence: RecurringCadence::Monthly,
+            status: RecurringStatus::Confirmed,
+            next_due_date: Some(NaiveDate::from_ymd_opt(2026, 2, 5).unwrap()),
+            last_seen_date: Some(NaiveDate::from_ymd_opt(2026, 1, 5).unwrap()),
+            category_id: None,
+            category_name: None,
+            category_color: None,
+            category_icon: None,
+            confidence: None,
+            amount_min: Some(amount.parse().unwrap()),
+            amount_max: Some(amount.parse().unwrap()),
+            is_variable: false,
+            previous_amount: None,
+            price_changed_at: None,
+            auto_confirmed: false,
+        }
+    }
+
+    #[test]
+    fn full_ownership_omits_share_percent_and_raw_amount() {
+        let mut s = sample_series("-1932.58");
+        let meta = weigh_series(&mut s, "100.00".parse().unwrap());
+        assert!(meta.is_none());
+        let dto = response(&s, None, meta);
+        assert!(dto.share_percent.is_none());
+        assert!(dto.raw_amount.is_none());
+        let json = serde_json::to_value(&dto).unwrap();
+        assert_eq!(json["expectedAmount"].to_string(), "-1932.58");
+        assert!(json.get("sharePercent").is_none());
+        assert!(json.get("rawAmount").is_none());
+    }
+
+    #[test]
+    fn partial_ownership_weights_amount_and_serializes_share_percent_and_raw_amount() {
+        let mut s = sample_series("-1932.58");
+        let meta = weigh_series(&mut s, "50.000".parse().unwrap());
+        let dto = response(&s, None, meta);
+        assert_eq!(dto.expected_amount.to_string(), "-966.29");
+        assert_eq!(
+            dto.share_percent.map(|d| d.to_string()),
+            Some("50".to_owned())
+        );
+        assert_eq!(
+            dto.raw_amount.map(|d| d.to_string()),
+            Some("-1932.58".to_owned())
+        );
+        let json = serde_json::to_value(&dto).unwrap();
+        assert_eq!(json["expectedAmount"].to_string(), "-966.29");
+        assert_eq!(json["sharePercent"].to_string(), "50");
+        assert_eq!(json["rawAmount"].to_string(), "-1932.58");
+    }
 }

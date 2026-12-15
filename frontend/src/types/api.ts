@@ -2317,6 +2317,8 @@ export interface RecurringSeries {
   priceChangedAt: string | null      // ISO date the expected amount last moved
   autoConfirmed: boolean             // confirmed silently by the detector, not the user
   runtimeStatus: RecurringRuntimeStatus
+  sharePercent?: number              // ownership share (< 100) when backed by a co-owned account
+  rawAmount?: number                 // unweighted 100% expected amount (signed)
 }
 
 export interface RecurringSeriesRequest {
@@ -2340,6 +2342,8 @@ export interface RecurringOccurrence {
   categoryIcon: string | null
   rewardPoints?: number
   creditCardPayment?: boolean
+  sharePercent?: number
+  rawAmount?: number
 }
 
 /**

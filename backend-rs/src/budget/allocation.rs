@@ -16,7 +16,7 @@ use super::{jdec, settings};
 use crate::AppState;
 use crate::auth::Auth;
 use crate::error::AppResult;
-use crate::ledger::accounts;
+use crate::ledger::access;
 use crate::ledger::decimal::{HALF_UP, divide};
 use crate::ledger::model::{Account, AssetClass};
 use crate::ledger::valuation;
@@ -68,6 +68,7 @@ pub struct AllocationResponse {
 struct Values<'a> {
     state: &'a AppState,
     batch: valuation::ValuationBatch,
+    shares: &'a HashMap<i64, Decimal>,
     today: NaiveDate,
     by_id: HashMap<i64, Decimal>,
 }
@@ -77,7 +78,7 @@ impl Values<'_> {
         if let Some(value) = self.by_id.get(&account.id) {
             return *value;
         }
-        let value = valuation::valuation_from_batch(
+        let raw = valuation::valuation_from_batch(
             &*self.state.ledger.prices,
             account,
             &self.batch,
@@ -85,6 +86,8 @@ impl Values<'_> {
         )
         .await
         .live_eur;
+        let share = self.shares.get(&account.id).copied().unwrap_or_default();
+        let value = access::weigh(raw, share);
         self.by_id.insert(account.id, value);
         value
     }
@@ -117,13 +120,17 @@ fn percent_of(amount: Decimal, total: Decimal) -> Decimal {
 }
 
 async fn stock(state: &AppState, member_id: i64) -> AppResult<Vec<AllocationStock>> {
-    let mut accounts = accounts::find_visible_by_member(&state.db, member_id).await?;
-    accounts.retain(|a| AssetClass::of(a.account_type) != AssetClass::Other);
+    let mut conn = state.db.pool_handle();
+    let mut accounts = access::readable_accounts(&mut conn, member_id).await?;
+    accounts.retain(|a| !a.hidden && AssetClass::of(a.account_type) != AssetClass::Other);
+    let shares = access::shares_for(&mut conn, &accounts, member_id).await?;
+    accounts.retain(|a| shares.get(&a.id).copied().unwrap_or_default() > Decimal::ZERO);
     let by_id: HashMap<i64, &Account> = accounts.iter().map(|a| (a.id, a)).collect();
     // Load the positions together, but price only the accounts the pocket rules include.
     let mut values = Values {
         state,
-        batch: valuation::ValuationBatch::load(&mut state.db.pool_handle(), &accounts).await?,
+        batch: valuation::ValuationBatch::load(&mut conn, &accounts).await?,
+        shares: &shares,
         today: state.clock.today(),
         by_id: HashMap::new(),
     };

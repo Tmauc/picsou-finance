@@ -42,7 +42,8 @@ export function RecurringForm({ open, onOpenChange, editing = null }: {
 
   const [label, setLabel] = useState(editing?.label ?? '')
   const [counterparty, setCounterparty] = useState(editing?.counterparty ?? '')
-  const [amount, setAmount] = useState(editing ? String(editing.expectedAmount) : '')
+  // expectedAmount is the member's share of a joint account; the PUT stores the full amount.
+  const [amount, setAmount] = useState(editing ? String(editing.rawAmount ?? editing.expectedAmount) : '')
   // Only the input sees the mask. Editing a label must preserve the amount in the PUT.
   const [revealed, setRevealed] = useState(false)
   const privateAmount = editing != null && money.hidden

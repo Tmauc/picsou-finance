@@ -59,6 +59,13 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
   const statusVariant = series.status === 'SUGGESTED' ? 'secondary' : 'outline'
   const runtime = series.runtimeStatus !== 'SCHEDULED' ? RUNTIME_STATUS_META[series.runtimeStatus] : null
   const showPriceChange = series.priceChangedAt != null && series.previousAmount != null
+  const isShared =
+    series.sharePercent != null && series.sharePercent < 100 && series.rawAmount != null
+  const shareLabel = isShared
+    ? formatPercent(series.sharePercent!, {
+        fractionDigits: Number.isInteger(series.sharePercent!) ? 0 : 1,
+      })
+    : null
   const confidencePct = series.confidence != null
     ? formatPercent(series.confidence * 100, { fractionDigits: 0 })
     : null
@@ -99,6 +106,11 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
           {series.variable && (
             <Badge variant="outline">{t('budget.recurring.variable')}</Badge>
           )}
+          {shareLabel != null && (
+            <Badge variant="secondary" className="tabular-nums">
+              {shareLabel}
+            </Badge>
+          )}
         </div>
 
         <p className="mt-0.5 truncate text-sm text-muted-foreground">
@@ -127,14 +139,23 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-3">
-        <span
-          className={cn(
-            'text-sm font-semibold tabular-nums text-foreground',
-            signedAmountClass(series.expectedAmount, { negative: 'neutral' }),
+        <div className="text-right">
+          <span
+            className={cn(
+              'block text-sm font-semibold tabular-nums text-foreground',
+              signedAmountClass(series.expectedAmount, { negative: 'neutral' }),
+            )}
+          >
+            <CurrencyDisplay value={series.expectedAmount} showSign />
+          </span>
+          {isShared && (
+            <span className="block text-xs text-muted-foreground tabular-nums">
+              {t('budget.recurring.ofRawAmount', {
+                amount: money.amount(Math.abs(series.rawAmount!)),
+              })}
+            </span>
           )}
-        >
-          <CurrencyDisplay value={series.expectedAmount} showSign />
-        </span>
+        </div>
 
         <div className="flex items-center justify-end gap-0.5">
           {series.status === 'SUGGESTED' && (

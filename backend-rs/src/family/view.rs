@@ -285,11 +285,81 @@ pub async fn dashboard(
             shared_goals(&mut conn, &owners).await?,
         ),
     };
-    let shares = access::shares_by(&mut conn, &accounts, |a| a.member_id).await?;
-    let balances = signed_live_balances(&mut conn, prices, &accounts, today).await?;
+
+    // Viewer's own visible accounts co-owned with another family member (share_percent > 0):
+    // list each partner's slice under that partner so joint assets held under one member still
+    // appear on the family dashboard. Strictly personal accounts (no co-owner row) stay private.
+    let mut co_owned_entries: Vec<(i64, Account, Decimal)> = Vec::new();
+    if !owners.is_empty() {
+        let own_visible = accounts::find_visible_by_member(&mut conn, auth.member_id).await?;
+        if !own_visible.is_empty() {
+            let own_ids: Vec<i64> = own_visible.iter().map(|a| a.id).collect();
+            let own_by_id: HashMap<i64, Account> =
+                own_visible.into_iter().map(|a| (a.id, a)).collect();
+            let mut by_account: HashMap<i64, Vec<(i64, Decimal)>> = HashMap::new();
+            for row in access::ownerships_of_accounts(&mut conn, &own_ids).await? {
+                if row.member_id != auth.member_id && row.share_percent > Decimal::ZERO {
+                    by_account
+                        .entry(row.account_id)
+                        .or_default()
+                        .push((row.member_id, row.share_percent));
+                }
+            }
+            for account_id in own_ids {
+                let Some(co_owners) = by_account.remove(&account_id) else {
+                    continue;
+                };
+                if let Some(account) = own_by_id.get(&account_id) {
+                    for (other_member_id, share_percent) in co_owners {
+                        co_owned_entries.push((other_member_id, account.clone(), share_percent));
+                    }
+                }
+            }
+        }
+    }
+
+    let owner_shares = access::shares_by(&mut conn, &accounts, |a| a.member_id).await?;
+    let mut shares_by_pair: HashMap<(i64, i64), Decimal> = HashMap::new();
+    for account in &accounts {
+        shares_by_pair.insert(
+            (account.member_id, account.id),
+            owner_shares.get(&account.id).copied().unwrap_or_default(),
+        );
+    }
+    for (other_member_id, account, share_percent) in &co_owned_entries {
+        shares_by_pair
+            .entry((*other_member_id, account.id))
+            .or_insert(*share_percent);
+    }
+
+    let mut all_accounts_to_value: Vec<Account> = accounts.clone();
+    let mut valued_ids: BTreeSet<i64> = accounts.iter().map(|a| a.id).collect();
+    for (_, account, _) in &co_owned_entries {
+        if valued_ids.insert(account.id) {
+            all_accounts_to_value.push(account.clone());
+        }
+    }
+    let balances = signed_live_balances(&mut conn, prices, &all_accounts_to_value, today).await?;
+
     let mut by_owner: HashMap<i64, Vec<Account>> = HashMap::new();
+    let mut seen_per_owner: HashMap<i64, BTreeSet<i64>> = HashMap::new();
     for account in accounts {
-        by_owner.entry(account.member_id).or_default().push(account);
+        if seen_per_owner
+            .entry(account.member_id)
+            .or_default()
+            .insert(account.id)
+        {
+            by_owner.entry(account.member_id).or_default().push(account);
+        }
+    }
+    for (other_member_id, account, _) in co_owned_entries {
+        if seen_per_owner
+            .entry(other_member_id)
+            .or_default()
+            .insert(account.id)
+        {
+            by_owner.entry(other_member_id).or_default().push(account);
+        }
     }
     let mut goals_by_owner: HashMap<i64, Vec<GoalRow>> = HashMap::new();
     for goal in goals {
@@ -302,8 +372,13 @@ pub async fn dashboard(
         let listed: BTreeSet<i64> = accounts.iter().map(|a| a.id).collect();
         for account in &accounts {
             let signed = balances.get(&account.id).copied().unwrap_or_default();
-            let balance_eur =
-                access::weigh(signed, shares.get(&account.id).copied().unwrap_or_default());
+            let balance_eur = access::weigh(
+                signed,
+                shares_by_pair
+                    .get(&(member.id, account.id))
+                    .copied()
+                    .unwrap_or_default(),
+            );
             // A pocket is inside its parent wallet's balance; it counts only when the parent
             // is not listed to carry it.
             if account

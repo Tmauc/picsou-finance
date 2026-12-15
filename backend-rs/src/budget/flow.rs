@@ -655,7 +655,9 @@ pub async fn category_detail(
     let children = repo::children(&state.db, member_id, category_id).await?;
     let mut ids = vec![category_id];
     ids.extend(children.iter().map(|c| c.id));
-    let mut rows = repo::member_in_categories_between(&state.db, member_id, &ids, from, to).await?;
+    let (account_ids, shares) = repo::visible_account_shares(&state.db, member_id).await?;
+    let mut rows =
+        repo::accounts_in_categories_between(&state.db, &account_ids, &ids, from, to).await?;
     repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
     let refs = Refs::load(&state.db, &rows).await?;
     let mut total = Decimal::ZERO;
@@ -665,11 +667,13 @@ pub async fn category_detail(
         let Some(resp) = refs.response(tx) else {
             continue;
         };
-        total += tx.amount;
+        let share = shares.get(&tx.account_id).copied().unwrap_or_default();
+        let weighted = repo::weigh_eur(tx.amount, share);
+        total += weighted;
         transactions.push(resp);
         if let Some(id) = tx.category_id {
             let entry = per_child.entry(id).or_insert((Decimal::ZERO, 0));
-            entry.0 += tx.amount;
+            entry.0 += weighted;
             entry.1 += 1;
         }
     }

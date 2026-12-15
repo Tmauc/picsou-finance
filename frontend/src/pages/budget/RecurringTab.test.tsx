@@ -18,10 +18,27 @@ beforeAll(() => {
 
 const recurringMocks = vi.hoisted(() => ({
   createState: { mutate: vi.fn(), isPending: false, error: null as unknown },
+  calendarData: [{
+    seriesId: 1,
+    dueDate: '2026-10-01',
+    label: 'American Express',
+    expectedAmount: 75,
+    categoryColor: null,
+    creditCardPayment: true,
+    rewardPoints: 1365,
+  }] as Array<Record<string, unknown>>,
 }))
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => (key === 'accounts.amex.miles' ? 'Miles gagnés ce cycle' : key), i18n: { resolvedLanguage: 'fr' } }),
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) =>
+      key === 'accounts.amex.miles'
+        ? 'Miles gagnés ce cycle'
+        : opts && 'amount' in opts
+          ? `${key}:${String(opts.amount)}`
+          : key,
+    i18n: { resolvedLanguage: 'fr' },
+  }),
 }))
 vi.mock('@/features/budget/hooks', () => ({
   useCategories: () => ({ data: [] }),
@@ -30,8 +47,7 @@ vi.mock('@/features/budget/hooks', () => ({
   useDetectRecurring: () => ({ mutate: vi.fn(), isPending: false }),
   useRecurring: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
   useRecurringCalendar: () => ({
-    data: [{ seriesId: 1, dueDate: '2026-10-01', label: 'American Express',
-      expectedAmount: 75, categoryColor: null, creditCardPayment: true, rewardPoints: 1365 }],
+    data: recurringMocks.calendarData,
     isLoading: false, isError: false, refetch: vi.fn(),
   }),
 }))
@@ -44,6 +60,15 @@ afterEach(() => {
   document.documentElement.lang = ''
   useAppStore.getState().setHideAmounts(false)
   recurringMocks.createState = { mutate: vi.fn(), isPending: false, error: null }
+  recurringMocks.calendarData = [{
+    seriesId: 1,
+    dueDate: '2026-10-01',
+    label: 'American Express',
+    expectedAmount: 75,
+    categoryColor: null,
+    creditCardPayment: true,
+    rewardPoints: 1365,
+  }]
 })
 
 it('exposes the complete AMEX reward label despite visual truncation', () => {
@@ -104,4 +129,29 @@ it('lets the next-due and category cells shrink so the two-column row does not o
   // the dialog, so without min-w-0 the Next due cell pushes into the Category cell.
   expect(document.getElementById('rec-due')?.parentElement).toHaveClass('min-w-0')
   expect(document.getElementById('rec-cat')?.parentElement).toHaveClass('min-w-0')
+})
+
+it('shows share badge and raw amount on weighted upcoming occurrences only', () => {
+  document.documentElement.lang = 'fr'
+  recurringMocks.calendarData = [
+    {
+      seriesId: 10,
+      dueDate: '2026-10-05',
+      label: 'Joint Mortgage',
+      expectedAmount: -966.29,
+      sharePercent: 50,
+      rawAmount: -1932.58,
+      categoryColor: null,
+    },
+    {
+      seriesId: 11,
+      dueDate: '2026-10-06',
+      label: 'Personal Sub',
+      expectedAmount: -15,
+      categoryColor: null,
+    },
+  ]
+  render(<RecurringTab />)
+  expect(screen.getByText(/50\s?%/)).toBeInTheDocument()
+  expect(screen.getAllByText(/^budget\.recurring\.ofRawAmount:/)).toHaveLength(1)
 })

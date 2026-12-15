@@ -1986,3 +1986,326 @@ async fn trade_republic_trades_flow_as_investments_and_stay_out_of_spending() {
     let unspent_after = flow_after["links"].as_array().unwrap().last().unwrap();
     assert_eq!(d(&num(&unspent_after["value"])), d("1450"));
 }
+
+#[tokio::test]
+async fn joint_account_ownership_share_weights_cashflow_flow_envelopes_allocation_and_recurring() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+
+    let personal = c.account("Personal", AccountType::Checking).await;
+    let mut joint_draft = NewAccount::new(c.member, "Joint", AccountType::Checking);
+    joint_draft.current_balance = d("2000");
+    let joint = accounts::insert(&c.app.state.db, &joint_draft, epoch())
+        .await
+        .unwrap();
+
+    // 50/50 split on the joint checking account; personal has no ownership rows (defaults to 100%).
+    for member_id in [c.member, bob_id] {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4)",
+        )
+        .bind(joint.id)
+        .bind(member_id)
+        .bind(d("50"))
+        .bind(epoch())
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    let groceries = c.category("Groceries", "EXPENSE", None).await;
+    let salary = c.category("Salary", "INCOME", None).await;
+    let rent = c.category("Rent", "EXPENSE", None).await;
+
+    // Envelope on groceries so we verify weighted spend.
+    let env_res = c
+        .client
+        .post("/api/budgets")
+        .json(&json!({ "categoryId": groceries, "monthlyLimit": 500 }))
+        .send()
+        .await;
+    assert_eq!(env_res.status, 201, "{}", env_res.text());
+
+    // Current cycle is 2026-01-01..2026-01-31 (TestApp clock starts on 2026-01-15).
+    c.tx(
+        &personal,
+        "2026-01-02",
+        "2000.00",
+        "ACME Payroll",
+        Some(salary),
+    )
+    .await;
+    c.tx(
+        &personal,
+        "2026-01-04",
+        "-100.00",
+        "Market",
+        Some(groceries),
+    )
+    .await;
+    c.tx(
+        &joint,
+        "2026-01-03",
+        "400.00",
+        "Shared Refund",
+        Some(salary),
+    )
+    .await;
+    c.tx(
+        &joint,
+        "2026-01-06",
+        "-300.00",
+        "Supermarket",
+        Some(groceries),
+    )
+    .await;
+
+    // Regular monthly series on personal (-20) and joint (-1000), across 3 months.
+    for date in ["2025-11-05", "2025-12-05", "2026-01-05"] {
+        c.tx(&personal, date, "-20.00", "Personal Sub", None).await;
+        c.tx(&joint, date, "-1000.00", "Joint Rent", Some(rent))
+            .await;
+    }
+
+    // Manual recurring series (no linked transactions -> stays 100%).
+    let manual = c
+        .client
+        .post("/api/recurring")
+        .json(&json!({
+            "label": "Manual Gym",
+            "expectedAmount": -50,
+            "cadence": "MONTHLY",
+            "nextDueDate": "2026-01-25"
+        }))
+        .send()
+        .await;
+    assert_eq!(manual.status, 201, "{}", manual.text());
+
+    // Cashflow for Alice: income = 2000 + 50%*400 = 2200; expense = 100 + 20 + 50%*300 + 50%*1000 = 770.
+    let cf = c.get("/api/cashflow").await;
+    assert_eq!(d(&num(&cf["income"])), d("2200"));
+    assert_eq!(d(&num(&cf["expense"])), d("770"));
+    assert_eq!(d(&num(&cf["net"])), d("1430"));
+
+    // Sankey flow matches weighted cashflow.
+    let flow = c.get("/api/cashflow/flow").await;
+    assert_eq!(d(&num(&flow["income"])), d("2200"));
+    assert_eq!(d(&num(&flow["expense"])), d("770"));
+    assert_eq!(d(&num(&flow["net"])), d("1430"));
+
+    // Spending by category + category drill-down totals are weighted (100 + 50%*300 = 250),
+    // while individual transactions in the drill-down keep raw amounts (-300).
+    let by_cat = c.get("/api/spending/by-category").await;
+    assert_eq!(d(&num(&by_cat["totalExpense"])), d("770"));
+    let groceries_spend = by_cat["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["categoryId"] == groceries)
+        .expect("groceries category spend");
+    assert_eq!(d(&num(&groceries_spend["amount"])), d("250"));
+
+    let detail = c.get(&format!("/api/spending/category/{groceries}")).await;
+    assert_eq!(d(&num(&detail["total"])), d("-250"));
+    let raw_joint_tx = detail["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["accountId"] == joint.id)
+        .expect("joint transaction in drill");
+    assert_eq!(d(&num(&raw_joint_tx["amount"])), d("-300"));
+
+    // Raw transaction list keeps raw amounts untouched.
+    let raw_list = c
+        .get("/api/transactions?from=2026-01-01&to=2026-01-31")
+        .await;
+    let raw_tx = raw_list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["accountId"] == joint.id && t["description"] == "Supermarket")
+        .expect("raw supermarket transaction");
+    assert_eq!(d(&num(&raw_tx["amount"])), d("-300"));
+
+    // Budget envelope spent is weighted (250).
+    let budgets = c.get("/api/budgets").await;
+    let groceries_budget = budgets
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["categoryId"] == groceries)
+        .expect("groceries budget");
+    assert_eq!(d(&num(&groceries_budget["spent"])), d("250"));
+    assert_eq!(d(&num(&groceries_budget["remaining"])), d("250"));
+
+    // Allocation stock is weighted: 1000 (personal 100%) + 1000 (joint 50% of 2000) = 2000.
+    let alloc = c.get("/api/allocation").await;
+    assert_eq!(d(&num(&alloc["totalStock"])), d("2000"));
+
+    // Recurring detection + read APIs weigh joint-account series at 50%, personal & manual at 100%.
+    let detected = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(detected["detected"], 2);
+
+    let recurring = c.get("/api/recurring").await;
+    let series = recurring.as_array().unwrap();
+    let joint_series = series
+        .iter()
+        .find(|s| s["label"] == "Joint Rent")
+        .expect("joint recurring series");
+    assert_eq!(d(&num(&joint_series["expectedAmount"])), d("-500"));
+    assert_eq!(d(&num(&joint_series["amountMin"])), d("-500"));
+    assert_eq!(d(&num(&joint_series["amountMax"])), d("-500"));
+    assert_eq!(num(&joint_series["sharePercent"]), "50");
+    assert_eq!(d(&num(&joint_series["rawAmount"])), d("-1000"));
+
+    let personal_series = series
+        .iter()
+        .find(|s| s["label"] == "Personal Sub")
+        .expect("personal recurring series");
+    assert_eq!(d(&num(&personal_series["expectedAmount"])), d("-20"));
+    assert!(personal_series.get("sharePercent").is_none());
+    assert!(personal_series.get("rawAmount").is_none());
+
+    let manual_series = series
+        .iter()
+        .find(|s| s["label"] == "Manual Gym")
+        .expect("manual recurring series");
+    assert_eq!(d(&num(&manual_series["expectedAmount"])), d("-50"));
+    assert!(manual_series.get("sharePercent").is_none());
+    assert!(manual_series.get("rawAmount").is_none());
+
+    let calendar = c.get("/api/recurring/calendar?horizonDays=40").await;
+    let cal_joint = calendar
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["label"] == "Joint Rent")
+        .expect("joint rent occurrence in calendar");
+    assert_eq!(d(&num(&cal_joint["expectedAmount"])), d("-500"));
+    assert_eq!(num(&cal_joint["sharePercent"]), "50");
+    assert_eq!(d(&num(&cal_joint["rawAmount"])), d("-1000"));
+
+    let cal_personal = calendar
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["label"] == "Personal Sub")
+        .expect("personal sub occurrence in calendar");
+    assert!(cal_personal.get("sharePercent").is_none());
+    assert!(cal_personal.get("rawAmount").is_none());
+
+    // Co-owner Bob sees only his 50% share of the joint account and nothing from Alice's personal account.
+    let bob_cf = bob.get("/api/cashflow").send().await.json();
+    assert_eq!(d(&num(&bob_cf["income"])), d("200"));
+    assert_eq!(d(&num(&bob_cf["expense"])), d("650"));
+    assert_eq!(d(&num(&bob_cf["net"])), d("-450"));
+
+    let bob_alloc = bob.get("/api/allocation").send().await.json();
+    assert_eq!(d(&num(&bob_alloc["totalStock"])), d("1000"));
+}
+
+#[tokio::test]
+async fn recurring_detection_ignores_transfer_categorized_transactions() {
+    let c = ctx().await;
+    let checking = c.account("Checking", AccountType::Checking).await;
+    let transfer_cat = c.category("Internal Transfer", "TRANSFER", None).await;
+    let expense_cat = c.category("Subscriptions", "EXPENSE", None).await;
+
+    for date in ["2025-10-05", "2025-11-05", "2025-12-05", "2026-01-05"] {
+        c.tx(
+            &checking,
+            date,
+            "-800.00",
+            "Virement Compte Joint",
+            Some(transfer_cat),
+        )
+        .await;
+        c.tx(
+            &checking,
+            date,
+            "-15.99",
+            "Streaming Service",
+            Some(expense_cat),
+        )
+        .await;
+        c.tx(&checking, date, "-9.99", "Cloud Storage", None).await;
+    }
+
+    let detected = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(detected["detected"], 2);
+
+    let list = c.get("/api/recurring").await;
+    let labels: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["label"].as_str().unwrap())
+        .collect();
+    assert!(labels.contains(&"Streaming Service"));
+    assert!(labels.contains(&"Cloud Storage"));
+    assert!(
+        !labels.contains(&"Virement Compte Joint"),
+        "TRANSFER transactions must not be detected as recurring: {labels:?}"
+    );
+
+    let linked_transfers: i64 = picsou::db::query_scalar(
+        "SELECT COUNT(*) FROM \"transaction\" WHERE category_id = $1 AND recurring_series_id IS NOT NULL",
+    )
+    .bind(transfer_cat)
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(linked_transfers, 0);
+}
+
+#[tokio::test]
+async fn recurring_series_exposes_share_percent_and_raw_amount_only_when_weighted() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+
+    let personal = c.account("Personal", AccountType::Checking).await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    for member_id in [c.member, bob_id] {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4)",
+        )
+        .bind(joint.id)
+        .bind(member_id)
+        .bind(d("50"))
+        .bind(epoch())
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    for date in ["2025-11-05", "2025-12-05", "2026-01-05"] {
+        c.tx(&joint, date, "-1932.58", "Shared Loan Payment", None)
+            .await;
+        c.tx(&personal, date, "-19.99", "Full Owner Plan", None)
+            .await;
+    }
+
+    let detected = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(detected["detected"], 2);
+
+    let list = c.get("/api/recurring").await;
+    let rows = list.as_array().unwrap();
+    let shared = rows
+        .iter()
+        .find(|s| s["label"] == "Shared Loan Payment")
+        .expect("shared loan series");
+    assert_eq!(num(&shared["expectedAmount"]), "-966.29");
+    assert_eq!(num(&shared["sharePercent"]), "50");
+    assert_eq!(num(&shared["rawAmount"]), "-1932.58");
+
+    let owned = rows
+        .iter()
+        .find(|s| s["label"] == "Full Owner Plan")
+        .expect("full-owner series");
+    assert_eq!(num(&owned["expectedAmount"]), "-19.99");
+    assert!(owned.get("sharePercent").is_none());
+    assert!(owned.get("rawAmount").is_none());
+}

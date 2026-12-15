@@ -268,3 +268,65 @@ async fn contributions_follow_the_owners_sharing() {
         .await;
     assert_eq!(unshared.status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn viewer_co_owned_accounts_appear_under_co_owner_with_their_share_while_personal_accounts_stay_private()
+ {
+    let app = TestApp::with_admin().await;
+    let admin_id = admin_member(&app).await;
+    let admin = app.login_admin().await;
+
+    // Create a managed profile (no login, no personal accounts of its own).
+    let created = admin
+        .post("/api/family/members")
+        .json(&json!({"displayName": "Partner", "avatarColor": "#10b981"}))
+        .send()
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let partner_id = created.json()["id"].as_i64().unwrap();
+
+    let joint = account(&app, admin_id, "Joint Checking", "CHECKING", "1000").await;
+    let house = account(&app, admin_id, "Family Home", "REAL_ESTATE", "500000").await;
+    let loan = account(&app, admin_id, "Mortgage", "LOAN", "400000").await;
+    let _personal = account(&app, admin_id, "Personal Checking", "CHECKING", "9999").await;
+    let hidden_joint = account(&app, admin_id, "Hidden Joint", "CHECKING", "200").await;
+    exec(
+        &app,
+        &format!("UPDATE account SET hidden = true WHERE id = {hidden_joint}"),
+    )
+    .await;
+
+    for acct_id in [joint, house, loan, hidden_joint] {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ($1, $2, 50, now(), now()), ($1, $3, 50, now(), now())",
+        )
+        .bind(acct_id)
+        .bind(admin_id)
+        .bind(partner_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+
+    let body = admin.get("/api/family/dashboard").send().await.json();
+    assert_eq!(ids(&body["sharedAccounts"]), [joint, house, loan]);
+    let shared = body["sharedAccounts"].as_array().unwrap();
+    for item in shared {
+        assert_eq!(item["ownerName"], "Partner");
+    }
+    assert_eq!(num(&shared[0]["balanceEur"]), "500.00000000");
+    assert_eq!(num(&shared[1]["balanceEur"]), "250000.00000000");
+    assert_eq!(num(&shared[2]["balanceEur"]), "-200000.00000000");
+    assert_eq!(num(&body["totalSharedNetWorth"]), "50500.00000000");
+
+    // Adding an account directly owned by Partner (shared ALL) combines cleanly with no duplicates.
+    let partner_savings = account(&app, partner_id, "Partner Savings", "SAVINGS", "2000").await;
+    share_level(&app, partner_id, "ACCOUNT", "ALL").await;
+    let after = admin.get("/api/family/dashboard").send().await.json();
+    assert_eq!(
+        ids(&after["sharedAccounts"]),
+        [partner_savings, joint, house, loan]
+    );
+    assert_eq!(num(&after["totalSharedNetWorth"]), "52500.00000000");
+}

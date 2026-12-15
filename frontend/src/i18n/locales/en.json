@@ -1251,6 +1251,7 @@
       "variable": "Variable amount",
       "autoConfirmedConfident": "Auto-confirmed · {{percent}} confidence",
       "priceFromTo": "{{from}} → {{to}}",
+      "ofRawAmount": "of {{amount}}",
       "undo": "Undo",
       "status": {
         "suggested": "Suggested",
