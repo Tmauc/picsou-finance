@@ -2203,6 +2203,7 @@
     },
     "amundi": {
       "title": "Amundi",
+      "portal": "Portail",
       "login": "Identifiant",
       "password": "Mot de passe",
       "otpCode": "Code de sécurité à 6 chiffres",

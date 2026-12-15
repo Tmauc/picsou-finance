@@ -59,6 +59,7 @@ pub fn register(routes: &mut Routes) {
 struct InitiateRequest {
     login: Option<String>,
     password: Option<String>,
+    portal: Option<String>,
 }
 
 impl Validate for InitiateRequest {
@@ -67,6 +68,12 @@ impl Validate for InitiateRequest {
         e.not_blank("login", login).size("login", login, 0, 100);
         e.not_blank("password", password)
             .size("password", password, 0, 100);
+        if let Some(portal) = self.portal.as_deref()
+            && !matches!(portal, "ee" | "tc")
+        {
+            let message = e.default_message("must be ee or tc", "doit être ee ou tc");
+            e.add("portal", message);
+        }
     }
 }
 
@@ -110,7 +117,10 @@ async fn initiate(
     Json(req): Json<InitiateRequest>,
 ) -> AppResult<AxumJson<AuthInitResponse>> {
     consume(&state, &policies::AMUNDI_AUTH, &ip, AUTH_RATE_LIMITED)?;
-    let body = json!({ "login": req.login, "password": req.password });
+    let mut body = json!({ "login": req.login, "password": req.password });
+    if let Some(portal) = req.portal {
+        body["portal"] = json!(portal);
+    }
     let response = flow::initiate(
         &state,
         &client(&state),

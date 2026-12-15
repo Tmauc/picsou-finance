@@ -54,6 +54,7 @@ import type {
   DegiroAuthInitResponse,
   AmundiSessionStatus,
   AmundiAuthInitResponse,
+  AmundiPortal,
   CmesSessionStatus,
   CmesAuthInitResponse,
   NatixisSessionStatus,
@@ -513,7 +514,16 @@ export const bourseDirectApi = sidecarApi<BourseDirectSessionStatus, BourseDirec
 
 // --- Amundi Épargne Salariale (`code` is omitted for an app push: the user approves on their phone) ---
 
-export const amundiApi = sidecarApi<AmundiSessionStatus, AmundiAuthInitResponse>('/amundi')
+export const amundiApi = {
+  ...sidecarApi<AmundiSessionStatus, AmundiAuthInitResponse>('/amundi'),
+  initiateAuth: (login: string, password: string, portal?: AmundiPortal) =>
+    api
+      .post<AmundiAuthInitResponse>(
+        '/amundi/auth/initiate',
+        portal === 'tc' ? { login, password, portal } : { login, password },
+      )
+      .then(r => r.data),
+}
 
 // --- Crédit Mutuel Épargne Salariale (CIC savers too) ---
 

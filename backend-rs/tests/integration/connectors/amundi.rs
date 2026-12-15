@@ -358,3 +358,40 @@ async fn savings_import_makes_one_scheduled_read_without_explicit_retry_support(
     assert!(after.get("lastSuccessfulSyncAt").is_none());
     assert_eq!(count(&app, "SELECT count(*) FROM account").await, 0);
 }
+
+#[tokio::test]
+async fn initiate_forwards_amundi_tc_portal_and_rejects_unknown_portals() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/initiate"))
+        .and(body_json(
+            json!({ "login": "a", "password": "b", "portal": "tc" }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "processId": "p-tc",
+            "mfaRequired": true,
+            "mfaType": "APP_PUSH",
+            "sessionState": null
+        })))
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+
+    let ok = client
+        .post("/api/amundi/auth/initiate")
+        .json(&json!({ "login": "a", "password": "b", "portal": "tc" }))
+        .send()
+        .await;
+    assert_eq!(ok.status, 200, "{}", ok.text());
+    assert_eq!(ok.json()["processId"], "p-tc");
+
+    let bad = client
+        .post("/api/amundi/auth/initiate")
+        .json(&json!({ "login": "a", "password": "b", "portal": "invalid" }))
+        .send()
+        .await;
+    assert_eq!(bad.status, 422);
+    assert!(bad.json()["errors"]["portal"].is_string());
+}

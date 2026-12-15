@@ -190,6 +190,8 @@ export const sidecarProviders = {
     queryKey: syncKeys.amundi(),
     refreshOnSuccess: PORTFOLIO_VIEWS,
     ...loginFlow(amundiApi),
+    initiate: ({ login, password, portal }: Credentials) =>
+      amundiApi.initiateAuth(login, password, portal === 'tc' ? 'tc' : undefined),
   },
 
   cmes: {

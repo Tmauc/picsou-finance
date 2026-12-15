@@ -10,6 +10,7 @@ never logged.
 
 import asyncio
 import json
+import os
 import time
 import uuid
 from decimal import Decimal
@@ -31,10 +32,39 @@ from positions_parser import PositionsFormatError, parse_plans
 
 log = configure_logging("amundi-auth")
 
-BASE_URL = "https://epargnant.amundi-ee.com"
+DEFAULT_BASE_URL = "https://epargnant.amundi-ee.com"
+PORTAL_BASE_URLS: dict[str, str] = {
+    "ee": "https://epargnant.amundi-ee.com",
+    "tc": "https://epargnant.amundi-tc.com",
+}
+ALLOWED_BASE_URLS = frozenset(PORTAL_BASE_URLS.values())
+
+
+def _default_base_url() -> str:
+    raw = os.environ.get("AMUNDI_BASE_URL", DEFAULT_BASE_URL).strip().rstrip("/")
+    if not raw:
+        return DEFAULT_BASE_URL
+    if raw not in ALLOWED_BASE_URLS:
+        raise ValueError(
+            f"Unsupported AMUNDI_BASE_URL: {raw!r}; expected one of {sorted(ALLOWED_BASE_URLS)}"
+        )
+    return raw
+
+
+def _resolve_base_url(portal: str | None = None) -> str:
+    if portal is not None:
+        resolved = PORTAL_BASE_URLS.get(portal)
+        if resolved is None:
+            raise HTTPException(status_code=400, detail="INVALID_DATA")
+        return resolved
+    return _default_base_url()
+
+
+BASE_URL = _default_base_url()
 # Angular SPA with hash routing; "/" redirects here anyway, but going straight
 # to the route avoids a redirect race on a cold load.
-LOGIN_URL = f"{BASE_URL}/#/connexion"
+LOGIN_PATH = "/#/connexion"
+LOGIN_URL = f"{BASE_URL}{LOGIN_PATH}"
 # dispositifsMulti is the espace-épargnant (EE) endpoint. `positionsFonds`,
 # which woob uses, is the employee-shareholding portal and 404s here.
 POSITIONS_PATH = "/api/individu/dispositifsMulti?flagUrlFicheFonds=true&codeLangueIso2=fr"
@@ -93,6 +123,7 @@ class InitiateRequest(BaseModel):
 
     login: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=100)
+    portal: Literal["ee", "tc"] | None = None
 
 
 class CompleteRequest(BaseModel):
@@ -349,14 +380,20 @@ async def _app_validation_visible(page: Page) -> bool:
     return prompt is not None
 
 
-def _encode_session(storage_state: dict[str, Any], token: str) -> str:
-    return json.dumps(
-        {"storageState": storage_state, "token": token},
-        separators=(",", ":"),
-    )
+def _encode_session(
+    storage_state: dict[str, Any],
+    token: str,
+    base_url: str | None = None,
+) -> str:
+    payload: dict[str, Any] = {"storageState": storage_state, "token": token}
+    if base_url is not None:
+        if base_url not in ALLOWED_BASE_URLS:
+            raise HTTPException(status_code=400, detail="INVALID_DATA")
+        payload["baseUrl"] = base_url
+    return json.dumps(payload, separators=(",", ":"))
 
 
-def _decode_session(raw: str) -> tuple[dict[str, Any], str]:
+def _decode_session_state(raw: str) -> tuple[dict[str, Any], str, str]:
     try:
         decoded = json.loads(raw)
     except (TypeError, json.JSONDecodeError) as exc:
@@ -367,6 +404,18 @@ def _decode_session(raw: str) -> tuple[dict[str, Any], str]:
     token = decoded.get("token")
     if not isinstance(storage_state, dict) or not isinstance(token, str) or not token:
         raise HTTPException(status_code=400, detail="INVALID_DATA")
+    raw_base_url = decoded.get("baseUrl")
+    if raw_base_url is None:
+        base_url = _default_base_url()
+    elif isinstance(raw_base_url, str) and raw_base_url in ALLOWED_BASE_URLS:
+        base_url = raw_base_url
+    else:
+        raise HTTPException(status_code=400, detail="INVALID_DATA")
+    return storage_state, token, base_url
+
+
+def _decode_session(raw: str) -> tuple[dict[str, Any], str]:
+    storage_state, token, _ = _decode_session_state(raw)
     return storage_state, token
 
 
@@ -374,12 +423,13 @@ async def _capture_session(
     context: BrowserContext,
     collector: TokenCollector,
     timeout_seconds: int,
+    base_url: str | None = None,
 ) -> str:
     token = await collector.wait(timeout_seconds)
     if token is None:
         return ""
     storage_state = await context.storage_state()
-    return _encode_session(storage_state, token)
+    return _encode_session(storage_state, token, base_url=base_url)
 
 
 # Amundi's anti-robot check is FriendlyCaptcha, a proof-of-work widget that
@@ -431,10 +481,11 @@ async def initiate(req: InitiateRequest) -> dict:
     browser: Browser | None = None
     context: BrowserContext | None = None
     try:
+        base_url = _resolve_base_url(req.portal)
         pw = await async_playwright().start()
         browser, context, collector = await _new_browser(pw)
         page = await context.new_page()
-        await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+        await page.goto(f"{base_url}{LOGIN_PATH}", wait_until="domcontentloaded", timeout=30_000)
 
         # Angular paints the form a beat after domcontentloaded, and the consent
         # overlay lands after that; both have to settle before anything is typed.
@@ -496,6 +547,7 @@ async def initiate(req: InitiateRequest) -> dict:
             await _pending.put_or_raise(process_id, {
                 "playwright": pw, "browser": browser, "context": context,
                 "page": page, "collector": collector, "mfaType": mfa_type,
+                "baseUrl": base_url,
                 "created_at": time.time(),
             })
             return {
@@ -507,7 +559,9 @@ async def initiate(req: InitiateRequest) -> dict:
 
         # No second factor asked for: either this device is already trusted, or
         # the credentials were rejected and we are still sitting on the form.
-        session_state = await _capture_session(context, collector, TOKEN_CAPTURE_TIMEOUT_SECONDS)
+        session_state = await _capture_session(
+            context, collector, TOKEN_CAPTURE_TIMEOUT_SECONDS, base_url=base_url
+        )
         await _close_resources(context, browser, pw)
         context = browser = pw = None
         if not session_state:
@@ -575,7 +629,10 @@ async def complete(req: CompleteRequest) -> dict:
             # own while the user approves in the Mon Épargne app.
             timeout = APP_VALIDATION_TIMEOUT_SECONDS
 
-        session_state = await _capture_session(state["context"], collector, timeout)
+        base_url = state.get("baseUrl") or _default_base_url()
+        session_state = await _capture_session(
+            state["context"], collector, timeout, base_url=base_url
+        )
         if not session_state:
             if mfa_type == "SMS":
                 raise HTTPException(status_code=401, detail="INVALID_OTP")
@@ -595,7 +652,7 @@ async def complete(req: CompleteRequest) -> dict:
 
 @app.post("/positions", response_model=list[PlanPayload])
 async def positions(req: PositionsRequest) -> list[PlanPayload]:
-    storage_state, token = _decode_session(req.sessionState)
+    storage_state, token, base_url = _decode_session_state(req.sessionState)
 
     pw: Playwright | None = None
     browser: Browser | None = None
@@ -604,7 +661,7 @@ async def positions(req: PositionsRequest) -> list[PlanPayload]:
         pw = await async_playwright().start()
         browser, context, _ = await _new_browser(pw, storage_state=storage_state)
         response = await context.request.get(
-            f"{BASE_URL}{POSITIONS_PATH}",
+            f"{base_url}{POSITIONS_PATH}",
             headers={
                 "X-noee-authorization": token,
                 "Accept": "application/json",

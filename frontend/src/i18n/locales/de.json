@@ -1835,6 +1835,7 @@
     },
     "amundi": {
       "title": "Amundi",
+      "portal": "Portal",
       "login": "Benutzername",
       "password": "Passwort",
       "otpCode": "6-stelliger Sicherheitscode",

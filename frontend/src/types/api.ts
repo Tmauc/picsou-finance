@@ -1677,6 +1677,8 @@ export type CicAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'SMS'>
 /** The site a login of the CIC connector is for: both banks run the same platform. */
 export type CicBank = 'CIC' | 'CREDIT_MUTUEL'
 
+export type AmundiPortal = 'ee' | 'tc'
+
 /** `mfaType` is `APP_PUSH` when the user must approve in the Mon Épargne app, `SMS` otherwise. */
 export type AmundiAuthInitResponse = SidecarAuthInitResponse<'APP_PUSH' | 'SMS'>
 

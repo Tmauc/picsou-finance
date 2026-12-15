@@ -8,7 +8,9 @@ from fastapi.testclient import TestClient
 
 from positions_parser import parse_plans
 from main import (
+    DEFAULT_BASE_URL,
     MAX_CONCURRENT_BROWSERS,
+    PORTAL_BASE_URLS,
     PlanPayload,
     _acquire_browser_slot,
     _release_browser_slot,
@@ -16,9 +18,12 @@ from main import (
     TokenCollector,
     _close_resources,
     _decode_session,
+    _decode_session_state,
+    _default_base_url,
     _encode_session,
     _new_browser,
     _pending,
+    _resolve_base_url,
     app,
 )
 
@@ -57,6 +62,25 @@ class SessionEncodingTest(unittest.TestCase):
         self.assertEqual(storage_state, {"cookies": []})
         self.assertEqual(token, "noeprd token")
 
+    def test_round_trips_portal_base_url_and_defaults_legacy_sessions(self):
+        tc_url = PORTAL_BASE_URLS["tc"]
+        raw_tc = _encode_session({"cookies": []}, "noeprd token", base_url=tc_url)
+        storage_state, token, base_url = _decode_session_state(raw_tc)
+        self.assertEqual(storage_state, {"cookies": []})
+        self.assertEqual(token, "noeprd token")
+        self.assertEqual(base_url, tc_url)
+
+        raw_legacy = _encode_session({"cookies": []}, "noeprd token")
+        with patch.dict(os.environ, {"AMUNDI_BASE_URL": tc_url}):
+            _, _, resolved = _decode_session_state(raw_legacy)
+        self.assertEqual(resolved, tc_url)
+
+    def test_rejects_disallowed_base_url_in_session_state(self):
+        tampered = '{"storageState": {}, "token": "t", "baseUrl": "https://evil.example.com"}'
+        with self.assertRaises(HTTPException) as raised:
+            _decode_session_state(tampered)
+        self.assertEqual(raised.exception.detail, "INVALID_DATA")
+
     def test_a_session_without_a_bearer_is_unusable(self):
         for broken in ("not-json", "[]", '{"storageState": {}}', '{"token": "t"}'):
             with self.assertRaises(HTTPException) as raised:
@@ -64,14 +88,39 @@ class SessionEncodingTest(unittest.TestCase):
             self.assertEqual(raised.exception.detail, "INVALID_DATA")
 
 
+class PortalSelectionTest(unittest.TestCase):
+    def test_defaults_to_amundi_ee_when_env_is_unset(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AMUNDI_BASE_URL", None)
+            self.assertEqual(_default_base_url(), DEFAULT_BASE_URL)
+            self.assertEqual(_resolve_base_url(None), DEFAULT_BASE_URL)
+
+    def test_accepts_amundi_tc_via_env_var_or_portal_selector(self):
+        tc_url = "https://epargnant.amundi-tc.com"
+        with patch.dict(os.environ, {"AMUNDI_BASE_URL": f"{tc_url}/"}):
+            self.assertEqual(_default_base_url(), tc_url)
+            self.assertEqual(_resolve_base_url(None), tc_url)
+            self.assertEqual(_resolve_base_url("ee"), "https://epargnant.amundi-ee.com")
+        self.assertEqual(_resolve_base_url("tc"), tc_url)
+
+    def test_rejects_unallowlisted_env_url_and_unknown_portal(self):
+        with patch.dict(os.environ, {"AMUNDI_BASE_URL": "https://evil.example.com"}):
+            with self.assertRaises(ValueError):
+                _default_base_url()
+        with self.assertRaises(HTTPException) as raised:
+            _resolve_base_url("other")
+        self.assertEqual(raised.exception.detail, "INVALID_DATA")
+
+
 class TokenCollectorTest(unittest.TestCase):
     def test_captures_the_bearer_off_an_authenticated_call(self):
-        collector = TokenCollector()
-        collector._on_request(FakeRequest(
-            "https://epargnant.amundi-ee.com/api/individu/dispositifsMulti",
-            {"x-noee-authorization": "noeprd token"},
-        ))
-        self.assertEqual(collector.token, "noeprd token")
+        for host in ("epargnant.amundi-ee.com", "epargnant.amundi-tc.com"):
+            collector = TokenCollector()
+            collector._on_request(FakeRequest(
+                f"https://{host}/api/individu/dispositifsMulti",
+                {"x-noee-authorization": "noeprd token"},
+            ))
+            self.assertEqual(collector.token, "noeprd token")
 
     def test_ignores_unauthenticated_and_headerless_traffic(self):
         collector = TokenCollector()
@@ -268,6 +317,13 @@ class ContractTest(unittest.TestCase):
     def test_unexpected_fields_are_refused(self):
         response = self.client.post(
             "/initiate", json={"login": "a", "password": "b", "website": "tc"}
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "INVALID_DATA")
+
+    def test_unknown_portal_is_refused(self):
+        response = self.client.post(
+            "/initiate", json={"login": "a", "password": "b", "portal": "evil"}
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["detail"], "INVALID_DATA")

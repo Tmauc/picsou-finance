@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
+import { chooseSelectOption } from '@/test/radix-select'
 
 const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -69,6 +70,24 @@ describe('AmundiTab', () => {
       expect(apiPost).toHaveBeenCalledWith('/amundi/auth/initiate', {
         login: 'user-1',
         password: 'secret',
+      }),
+    )
+  })
+
+  it('forwards portal=tc when the user picks Amundi Tenue de Comptes', async () => {
+    apiPost.mockResolvedValueOnce({
+      data: { processId: 'p-tc', mfaRequired: true, mfaType: 'SMS' },
+    })
+
+    renderTab()
+    chooseSelectOption(await screen.findByLabelText('sync.amundi.portal'), 'tc')
+    await signIn()
+
+    await vi.waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith('/amundi/auth/initiate', {
+        login: 'user-1',
+        password: 'secret',
+        portal: 'tc',
       }),
     )
   })
