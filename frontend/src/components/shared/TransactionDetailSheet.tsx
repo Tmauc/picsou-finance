@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { NativeSelect } from '@/components/shared/NativeSelect'
+import { CategorySelect } from '@/components/budget/CategorySelect'
 import { useLocation, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { ArrowDownLeft, Coins, PencilSimple, Trash } from '@phosphor-icons/react'
@@ -304,18 +304,13 @@ export function TransactionDetailSheet({
       {canCategorize ? (
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">{t('accounts.changeCategory')}</p>
-          <NativeSelect
+          <CategorySelect
+            aria-label={t('accounts.changeCategory')}
+            emptyLabel={t('budget.categorize.selectCategory')}
             value={pendingCategoryId}
-            onChange={(e) => setPendingCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
-          >
-            <option value="">{t('budget.categorize.selectCategory')}</option>
-            {(categories ?? [])
-              .filter(c => !c.archived)
-              .map(c => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-          </NativeSelect>
+            onChange={setPendingCategoryId}
+            categories={(categories ?? []).filter(c => !c.archived)}
+          />
           <div className="flex justify-end gap-2">
             <Button variant="outline" size="sm" onClick={onClose}>
               {t('common.cancel')}

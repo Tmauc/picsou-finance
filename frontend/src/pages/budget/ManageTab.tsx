@@ -29,6 +29,7 @@ import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { buildBackState } from '@/lib/back-navigation'
 import { formatApiError } from '@/lib/errors'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { CategorySelect } from '@/components/budget/CategorySelect'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -525,16 +526,13 @@ function RuleForm({ open, onOpenChange, editing }: {
           </div>
           <div className="space-y-2">
             <Label htmlFor="rule-cat">{t('budget.rule.category')}</Label>
-            <NativeSelect
+            <CategorySelect
               id="rule-cat"
+              emptyLabel={t('budget.categorize.selectCategory')}
               value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-            >
-              <option value="">{t('budget.categorize.selectCategory')}</option>
-              {(categories ?? []).filter((c) => !c.archived || c.id === editing?.categoryId).map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </NativeSelect>
+              onChange={setCategoryId}
+              categories={(categories ?? []).filter((c) => !c.archived || c.id === editing?.categoryId)}
+            />
           </div>
         </div>
         <DialogFooter>

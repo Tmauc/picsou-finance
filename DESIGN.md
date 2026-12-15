@@ -151,7 +151,7 @@ Shape, sizing and variants are defined in `frontend/src/components/ui/{button,ba
 
 ### Modals, Popovers & Controls
 - **Modals (`DialogContent`):** single-column grid (`grid-cols-1 *:min-w-0`), viewport-bounded (`max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-3rem)]`), scrolling vertically inside (`overflow-y-auto overflow-x-hidden overscroll-contain`).
-- **Selects & Disclosures:** always Radix `Select` / `NativeSelect` and custom Phosphor `CaretDown` disclosure buttons — never OS-native `<select>` or `<details>` elements.
+- **Selects & Disclosures:** always Radix `Select` / `NativeSelect` and custom Phosphor `CaretDown` disclosure buttons — never OS-native `<select>` or `<details>` elements. A budget category is always picked with `CategorySelect` (`frontend/src/components/budget/`), which adds the search field.
 - **Empty states:** framed inside a `Card` with compact `py-8` padding and no duplicate primary CTA when the page header already provides one.
 - **Progress bars:** unified `h-2 w-full rounded-full bg-muted` pill track (`Progress` default) across goals, envelopes, loans, liabilities, budget breakdown, and analysis panels. Only fixed viewport top-edge setup bars use `h-1 rounded-none`.
 - **Z-index tiers & popover containers:** `MobileBottomNav` (`z-40`) < `Dialog`/`Sheet` (`z-50`) < `DropdownMenu`/`Select` (`z-[60]`, `rounded-xl`, `collisionPadding={16}`) < `Tooltip` (`z-[70]`).

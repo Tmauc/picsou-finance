@@ -23,7 +23,7 @@ vi.mock('@/features/budget/api', () => ({
   budgetApi: {
     searchTransactions: vi.fn(),
     getCategoryDetail: vi.fn(),
-    listCategories: async () => [{ id: 2, name: 'Groceries' }],
+    listCategories: async () => [{ id: 2, name: 'Groceries', kind: 'EXPENSE', parentId: null }],
     getSettings: async () => ({ cycleStartDay: 1 }),
     categorize: vi.fn().mockResolvedValue(undefined),
   },

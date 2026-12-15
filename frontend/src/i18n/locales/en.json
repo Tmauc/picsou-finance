@@ -1374,6 +1374,8 @@
       "outgoing": "Outgoing",
       "incomeGroup": "Income",
       "expenseGroup": "Expenses",
+      "transferGroup": "Transfers",
+      "searchCategory": "Search a category",
       "automate": "Automate"
     },
     "category": {

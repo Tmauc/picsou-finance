@@ -21,6 +21,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { DateInput } from '@/components/shared/DateInput'
+import { CategorySelect } from '@/components/budget/CategorySelect'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { CASH_ACCOUNT_TYPES } from '@/lib/constants'
 import type { Transaction } from '@/types/api'
@@ -86,17 +87,14 @@ export function BudgetTransactionsPage() {
             <option key={a.id} value={a.id}>{a.name}</option>
           ))}
         </NativeSelect>
-        <NativeSelect
+        <CategorySelect
           aria-label={t('common.category')}
+          emptyLabel={t('transactions.allCategories')}
           value={categoryId ?? ''}
-          onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : undefined)}
+          onChange={(next) => setCategoryId(next === '' ? undefined : next)}
+          categories={(categories ?? []).filter(c => !c.archived)}
           className="w-auto"
-        >
-          <option value="">{t('transactions.allCategories')}</option>
-          {(categories ?? []).filter(c => !c.archived).map(c => (
-            <option key={c.id} value={c.id}>{c.name}</option>
-          ))}
-        </NativeSelect>
+        />
       </div>
 
       {isError && <ErrorState message={t('transactions.error')} onRetry={() => refetch()} />}

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useLocation } from 'react-router'
-import { NativeSelect } from '@/components/shared/NativeSelect'
+import { CategorySelect } from '@/components/budget/CategorySelect'
 import { useTranslation } from 'react-i18next'
 import { DotsThree, PencilSimple, Plus, Trash, Wallet } from '@phosphor-icons/react'
 import { Card, CardContent } from '@/components/ui/card'
@@ -91,18 +91,14 @@ function EnvelopeForm({
         <div className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="env-cat">{t('budget.envelope.category')}</Label>
-            <NativeSelect
+            <CategorySelect
               id="env-cat"
+              emptyLabel={t('budget.envelope.selectCategory')}
               value={categoryId}
               disabled={editing != null}
-              onChange={(e) => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm disabled:opacity-60"
-            >
-              <option value="">{t('budget.envelope.selectCategory')}</option>
-              {options.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </NativeSelect>
+              onChange={setCategoryId}
+              categories={options}
+            />
           </div>
           <div className="space-y-2">
             <Label htmlFor="env-limit">{t('budget.envelope.monthlyLimit')}</Label>

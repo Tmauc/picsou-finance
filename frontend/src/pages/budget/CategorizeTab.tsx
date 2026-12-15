@@ -25,15 +25,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -50,6 +41,7 @@ import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
 import { Skeleton } from '@/components/ui/skeleton'
+import { CategorySelect } from '@/components/budget/CategorySelect'
 import { RuleWordPicker } from '@/components/budget/RuleWordPicker'
 import {
   useBudgetSettings,
@@ -75,8 +67,6 @@ type RulePayload = {
   matchType: RuleMatchType
   applyToIds: number[]
 }
-
-const EMPTY_CATEGORY = '__EMPTY__'
 
 /**
  * Turn raw bank/broker descriptions (which often carry UUIDs, full IBANs, or English Trade Republic
@@ -152,8 +142,6 @@ interface InboxRowProps {
   dateLocale: string
   logoUrl: string | null
   activeCategories: Category[]
-  incomeCategories: Category[]
-  expenseCategories: Category[]
   rulePayload: RulePayload | undefined
   onOpenRulePicker: (txId: number, rawLabel: string) => void
   onClearRulePayload: (txId: number) => void
@@ -165,8 +153,6 @@ const InboxRow = memo(function InboxRow({
   dateLocale,
   logoUrl,
   activeCategories,
-  incomeCategories,
-  expenseCategories,
   rulePayload,
   onOpenRulePicker,
   onClearRulePayload,
@@ -174,7 +160,7 @@ const InboxRow = memo(function InboxRow({
   const { t } = useTranslation()
   const categorize = useCategorize()
 
-  const [categoryId, setCategoryId] = useState<string>('')
+  const [categoryId, setCategoryId] = useState<number | ''>('')
 
   const rawLabel = tx.merchantLabel || tx.counterparty || tx.description
   const { title, detail } = useMemo(() => formatTransactionDisplay(rawLabel, lang), [rawLabel, lang])
@@ -185,7 +171,7 @@ const InboxRow = memo(function InboxRow({
       {
         id: tx.id,
         data: {
-          categoryId: Number(categoryId),
+          categoryId,
           createRule: rulePayload != null,
           rulePattern: rulePayload?.pattern,
           ruleMatchType: rulePayload?.matchType,
@@ -199,21 +185,6 @@ const InboxRow = memo(function InboxRow({
       }
     )
   }
-
-  const renderCategoryItem = (c: Category) => (
-    <SelectItem key={c.id} value={String(c.id)}>
-      <span className="inline-flex items-center gap-2">
-        {c.color && (
-          <span
-            className="size-2 shrink-0 rounded-full"
-            style={{ backgroundColor: c.color }}
-            aria-hidden="true"
-          />
-        )}
-        <span>{c.name}</span>
-      </span>
-    </SelectItem>
-  )
 
   return (
     // One line from 54rem of list width, the room the four controls and a readable title need.
@@ -282,37 +253,14 @@ const InboxRow = memo(function InboxRow({
         </span>
 
         <div className="min-w-48 flex-1 sm:w-52 sm:flex-none">
-          <Select
-            value={categoryId === '' ? EMPTY_CATEGORY : categoryId}
-            onValueChange={(next) => setCategoryId(next === EMPTY_CATEGORY ? '' : next)}
-          >
-            <SelectTrigger
-              aria-label={t('budget.categorize.selectCategory')}
-              data-value={categoryId}
-              className="h-9"
-            >
-              <SelectValue placeholder={t('budget.categorize.selectCategory')} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={EMPTY_CATEGORY}>
-                <span className="text-muted-foreground">{t('budget.categorize.selectCategory')}</span>
-              </SelectItem>
-              {incomeCategories.length > 0 && expenseCategories.length > 0 ? (
-                <>
-                  <SelectGroup>
-                    <SelectLabel>{t('budget.categorize.incomeGroup')}</SelectLabel>
-                    {incomeCategories.map(renderCategoryItem)}
-                  </SelectGroup>
-                  <SelectGroup>
-                    <SelectLabel>{t('budget.categorize.expenseGroup')}</SelectLabel>
-                    {expenseCategories.map(renderCategoryItem)}
-                  </SelectGroup>
-                </>
-              ) : (
-                activeCategories.map(renderCategoryItem)
-              )}
-            </SelectContent>
-          </Select>
+          <CategorySelect
+            aria-label={t('budget.categorize.selectCategory')}
+            emptyLabel={t('budget.categorize.selectCategory')}
+            value={categoryId}
+            onChange={setCategoryId}
+            categories={activeCategories}
+            className="h-9"
+          />
         </div>
 
         <Button
@@ -374,14 +322,6 @@ export function CategorizeTab() {
   const activeCategories = useMemo(
     () => (categories ?? []).filter((c) => !c.archived),
     [categories],
-  )
-  const incomeCategories = useMemo(
-    () => activeCategories.filter((c) => c.kind === 'INCOME'),
-    [activeCategories],
-  )
-  const expenseCategories = useMemo(
-    () => activeCategories.filter((c) => c.kind !== 'INCOME'),
-    [activeCategories],
   )
 
   const handleOpenRulePicker = useCallback((txId: number, rawLabel: string) => {
@@ -602,8 +542,6 @@ export function CategorizeTab() {
                   dateLocale={dateLocale}
                   logoUrl={logoUrlFor(tx.merchantBrandId)}
                   activeCategories={activeCategories}
-                  incomeCategories={incomeCategories}
-                  expenseCategories={expenseCategories}
                   rulePayload={rulePayloads[tx.id]}
                   onOpenRulePicker={handleOpenRulePicker}
                   onClearRulePayload={handleClearRulePayload}

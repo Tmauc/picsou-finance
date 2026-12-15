@@ -1374,6 +1374,8 @@
       "outgoing": "Sortie",
       "incomeGroup": "Revenus",
       "expenseGroup": "Dépenses",
+      "transferGroup": "Virements",
+      "searchCategory": "Rechercher une catégorie",
       "automate": "Automatiser"
     },
     "category": {

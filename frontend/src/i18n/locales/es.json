@@ -4213,6 +4213,8 @@
       "outgoing": "Salida",
       "incomeGroup": "Ingresos",
       "expenseGroup": "Gastos",
+      "transferGroup": "Transferencias",
+      "searchCategory": "Buscar una categoría",
       "automate": "Automatizar"
     },
     "category": {

@@ -210,6 +210,13 @@ the Tricount co-payer accounts: what the partner paid there left no joint accoun
 An account becomes joint from its own page, with "Share the account"
 ([ownership shares](account-ownership-shares.md)).
 
+### Picking a category
+
+`components/budget/CategorySelect.tsx` is the only category picker, on the budget screens and in
+the transaction dialogs. It groups categories by kind with each sub-category under its parent
+(`category-options.ts`), and a search field keeps those whose name, or parent's name, holds every
+word typed, whatever the case and accents. Arrow keys, `Enter` and `Escape` work from the field.
+
 ### Zero-config categorization
 
 The elegant lever already existed: `CategorizationService.apply()` **never overrides** an existing

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Eye, EyeSlash } from '@phosphor-icons/react'
+import { CategorySelect } from '@/components/budget/CategorySelect'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -138,14 +139,13 @@ export function RecurringForm({ open, onOpenChange, editing = null }: {
             </div>
             <div className="min-w-0 space-y-2">
               <Label htmlFor="rec-cat">{t('budget.recurring.category')}</Label>
-              <NativeSelect id="rec-cat" value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm">
-                <option value="">{t('budget.recurring.noCategory')}</option>
-                {categoryOptions.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </NativeSelect>
+              <CategorySelect
+                id="rec-cat"
+                emptyLabel={t('budget.recurring.noCategory')}
+                value={categoryId}
+                onChange={setCategoryId}
+                categories={categoryOptions}
+              />
             </div>
           </div>
           {mutation.error && (

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CategorySelect } from '@/components/budget/CategorySelect'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
@@ -297,16 +298,13 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
               {t('budget.recurring.category')}{' '}
               <span className="text-muted-foreground text-xs">({t('common.optional')})</span>
             </Label>
-            <NativeSelect
+            <CategorySelect
+              aria-label={t('budget.recurring.category')}
+              emptyLabel={t('budget.recurring.noCategory')}
               value={categoryId}
-              onChange={e => setCategoryId(e.target.value === '' ? '' : Number(e.target.value))}
-              className={SELECT_CLS}
-            >
-              <option value="">{t('budget.recurring.noCategory')}</option>
-              {(categories ?? []).filter(c => !c.archived).map(c => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </NativeSelect>
+              onChange={setCategoryId}
+              categories={(categories ?? []).filter(c => !c.archived)}
+            />
           </div>
         </>
       )}

@@ -4213,6 +4213,8 @@
       "outgoing": "Ausgang",
       "incomeGroup": "Einnahmen",
       "expenseGroup": "Ausgaben",
+      "transferGroup": "Überweisungen",
+      "searchCategory": "Kategorie suchen",
       "automate": "Automatisieren"
     },
     "category": {
