@@ -45,6 +45,28 @@ pub fn cycle_for(date: NaiveDate, cycle_start_day: u32) -> CycleRange {
     CycleRange { start, end }
 }
 
+/// The last `months` cycles complete before `today`, newest first, none older than the one
+/// holding `first`: what precedes the first movement is no month without spending.
+pub fn complete_since(
+    first: Option<NaiveDate>,
+    today: NaiveDate,
+    cycle_start_day: u32,
+    months: usize,
+) -> Vec<CycleRange> {
+    let mut cycles: Vec<CycleRange> = Vec::with_capacity(months);
+    let mut start = cycle_for(today, cycle_start_day).start;
+    while cycles.len() < months {
+        let Some(end) = start.pred_opt() else { break };
+        if first.is_none_or(|first| end < first) {
+            break;
+        }
+        let cycle = cycle_for(end, cycle_start_day);
+        start = cycle.start;
+        cycles.push(cycle);
+    }
+    cycles
+}
+
 /// Every cycle overlapping [from, to], oldest first.
 pub fn cycles_between(from: NaiveDate, to: NaiveDate, cycle_start_day: u32) -> Vec<CycleRange> {
     let mut cycles = Vec::new();

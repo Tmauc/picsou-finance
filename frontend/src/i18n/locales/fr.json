@@ -1524,6 +1524,7 @@
       "toReview_one": "{{count}} à valider",
       "toReview_other": "{{count}} à valider",
       "syncedOn": "Synchronisé le {{date}}",
+      "tricountSpending": "Dépenses par mois, quel que soit le payeur",
       "categories": "Dépenses communes par mois",
       "noSpending": "Aucune dépense commune sur cette période.",
       "funding": "Alimentation et dépenses",
@@ -1537,7 +1538,12 @@
       "window": "Période de moyenne",
       "noJointAccount": "Aucun compte joint pour le moment. Ouvrez un compte courant, puis choisissez « Partager le compte » dans le menu Actions.",
       "openAccounts": "Voir les comptes",
-      "error": "Impossible de charger l’équilibre du couple."
+      "error": "Impossible de charger l’équilibre du couple.",
+      "source": {
+        "all": "Tout le couple",
+        "joint": "Compte joint",
+        "tricount": "Tricount"
+      }
     },
     "insights": {
       "safeToSpend": "Reste à vivre",

@@ -702,7 +702,17 @@ const COUPLE_FUNDING = 1950
 
 function coupleWindow(months: number, burnRate: number, everydayRate: number): CoupleWindow {
   const monthlyNeed = everydayRate + COUPLE_PROVISION
-  const share = [[3, 0.55], [2, 0.3], [4, 0.1], [5, 0.05]] as const
+  const bars = (amounts: [number, number][]) =>
+    amounts
+      .map(([id, monthlyAmount]) => {
+        const category = mockCategories.find((c) => c.id === id)
+        return { categoryId: id, name: category?.name, color: category?.color, monthlyAmount }
+      })
+      .sort((a, b) => b.monthlyAmount - a.monthlyAmount)
+  const joint = [[3, 0.55], [2, 0.3], [4, 0.1], [5, 0.05]].map(
+    ([id, part]): [number, number] => [id, Math.round(burnRate * part)],
+  )
+  const tricount: [number, number][] = [[2, 96], [5, 64], [4, 38]]
   return {
     months,
     monthsCovered: months,
@@ -713,10 +723,13 @@ function coupleWindow(months: number, burnRate: number, everydayRate: number): C
     monthlyFunding: COUPLE_FUNDING,
     monthlyDelta: COUPLE_FUNDING - monthlyNeed,
     runwayMonths: Math.round((COUPLE_JOINT_BALANCE / burnRate) * 10) / 10,
-    categories: share.map(([id, part]) => {
-      const category = mockCategories.find((c) => c.id === id)
-      return { categoryId: id, name: category?.name, color: category?.color, monthlyAmount: Math.round(burnRate * part) }
-    }),
+    categories: bars(joint),
+    tricountMonthsCovered: months,
+    tricountMonthlyAvg: tricount.reduce((sum, [, amount]) => sum + amount, 0),
+    tricountCategories: bars(tricount),
+    combinedCategories: bars(
+      joint.map(([id, amount]) => [id, amount + (tricount.find(([other]) => other === id)?.[1] ?? 0)]),
+    ),
   }
 }
 

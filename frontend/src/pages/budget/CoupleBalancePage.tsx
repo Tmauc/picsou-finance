@@ -16,8 +16,8 @@ import { BudgetLensContext, type BudgetLens } from '@/features/budget/lens'
 import { useStoredAmount } from '@/features/budget/stored-amount'
 import { useMoney } from '@/hooks/use-money'
 import { formatDate, formatNumber, formatPercent, parseAmount } from '@/lib/utils'
-import type { CoupleBalance, CoupleTricount, CoupleWindow } from '@/types/api'
-import { FALLBACK_COLOR } from './budget-meta'
+import type { CoupleBalance, CoupleCategory, CoupleTricount, CoupleWindow } from '@/types/api'
+import { COMPACT_TAB, FALLBACK_COLOR } from './budget-meta'
 import { CashflowForecastCard } from './CashflowForecastCard'
 import { ColorDot } from './budget-utils'
 import { splitNeed, type SplitMode, type SplitPart } from './couple-split'
@@ -216,7 +216,54 @@ function TricountRow({ tricount }: { tricount: CoupleTricount }) {
   )
 }
 
-function TricountCard({ tricounts }: { tricounts: CoupleTricount[] }) {
+function CategoryBars({ categories }: { categories: CoupleCategory[] }) {
+  const { t } = useTranslation()
+  const largest = categories[0]?.monthlyAmount ?? 0
+  if (categories.length === 0) {
+    return <p className="text-sm text-muted-foreground">{t('budget.couple.noSpending')}</p>
+  }
+  return (
+    <ul className="space-y-3">
+      {categories.map((category) => (
+        <li key={category.categoryId ?? 'none'} className="space-y-1">
+          <div className="flex items-center gap-2 text-sm">
+            <ColorDot color={category.color} />
+            <span className="truncate">{category.name ?? t('budget.flow.node.uncategorized')}</span>
+            <CurrencyDisplay value={category.monthlyAmount} className="ml-auto shrink-0 font-medium" />
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${Math.max((category.monthlyAmount / largest) * 100, 2)}%`,
+                backgroundColor: category.color || FALLBACK_COLOR,
+              }}
+            />
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** What the Tricounts cost at 100%, whoever paid. */
+function TricountSpending({ current }: { current: CoupleWindow }) {
+  const { t } = useTranslation()
+  return (
+    <div className="mt-4 space-y-3 border-t border-border/60 pt-4">
+      <div>
+        <p className="text-sm text-muted-foreground">{t('budget.couple.tricountSpending')}</p>
+        <CurrencyDisplay value={current.tricountMonthlyAvg} className="text-xl font-bold" />
+        <p className="text-sm text-muted-foreground">
+          {t('budget.couple.averagedOver', { count: current.tricountMonthsCovered })}
+        </p>
+      </div>
+      <CategoryBars categories={current.tricountCategories} />
+    </div>
+  )
+}
+
+function TricountCard({ tricounts, current }: { tricounts: CoupleTricount[]; current: CoupleWindow }) {
   const { t } = useTranslation()
   return (
     <Card>
@@ -234,44 +281,37 @@ function TricountCard({ tricounts }: { tricounts: CoupleTricount[] }) {
             {tricounts.map((tricount) => <TricountRow key={tricount.connectionId} tricount={tricount} />)}
           </ul>
         )}
+        {tricounts.length > 0 && current.tricountMonthsCovered > 0 && <TricountSpending current={current} />}
       </CardContent>
     </Card>
   )
 }
 
-function SharedSpending({ current }: { current: CoupleWindow }) {
+const SOURCES = { all: 'combinedCategories', joint: 'categories', tricount: 'tricountCategories' } as const
+type Source = keyof typeof SOURCES
+
+function SharedSpending({ current, withTricount }: { current: CoupleWindow; withTricount: boolean }) {
   const { t } = useTranslation()
-  const largest = current.categories[0]?.monthlyAmount ?? 0
+  const [picked, setPicked] = useState<Source>('all')
+  const source = withTricount ? picked : 'joint'
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle className="text-base">{t('budget.couple.categories')}</CardTitle>
+        {withTricount && (
+          <Tabs value={source} onValueChange={(value) => setPicked(value as Source)}>
+            <TabsList aria-label={t('budget.couple.categories')}>
+              {(Object.keys(SOURCES) as Source[]).map((key) => (
+                <TabsTrigger key={key} value={key} className={COMPACT_TAB}>
+                  {t(`budget.couple.source.${key}`)}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        )}
       </CardHeader>
       <CardContent>
-        {current.categories.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t('budget.couple.noSpending')}</p>
-        ) : (
-          <ul className="space-y-3">
-            {current.categories.map((category) => (
-              <li key={category.categoryId ?? 'none'} className="space-y-1">
-                <div className="flex items-center gap-2 text-sm">
-                  <ColorDot color={category.color} />
-                  <span className="truncate">{category.name ?? t('budget.flow.node.uncategorized')}</span>
-                  <CurrencyDisplay value={category.monthlyAmount} className="ml-auto shrink-0 font-medium" />
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${Math.max((category.monthlyAmount / largest) * 100, 2)}%`,
-                      backgroundColor: category.color || FALLBACK_COLOR,
-                    }}
-                  />
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+        <CategoryBars categories={current[SOURCES[source]]} />
       </CardContent>
     </Card>
   )
@@ -286,10 +326,25 @@ export function CoupleBalancePage() {
   if (isError) return <ErrorState message={t('budget.couple.error')} onRetry={() => void refetch()} />
   if (isLoading || !data) return <Skeleton className="h-64 w-full rounded-xl" />
   const current = data.windows.find((w) => w.months === months) ?? data.windows[0]
+  const hasJoint = data.jointAccounts.length > 0
+  const hasTricount = data.tricounts.length > 0
 
   return (
     <div className="@container space-y-4">
-      {data.jointAccounts.length === 0 ? (
+      {(hasJoint || hasTricount) && (
+        <div className="flex justify-end">
+          <Tabs value={String(months)} onValueChange={(value) => setMonths(Number(value))}>
+            <TabsList aria-label={t('budget.couple.window')}>
+              {data.windows.map((w) => (
+                <TabsTrigger key={w.months} value={String(w.months)} className="flex-none px-3">
+                  {t('budget.couple.months', { count: w.months, value: w.months })}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </div>
+      )}
+      {!hasJoint ? (
         <AlertBanner variant="neutral">
           {t('budget.couple.noJointAccount')}{' '}
           <Link to="/accounts" className="font-medium text-foreground underline underline-offset-4">
@@ -298,17 +353,6 @@ export function CoupleBalancePage() {
         </AlertBanner>
       ) : (
         <>
-          <div className="flex justify-end">
-            <Tabs value={String(months)} onValueChange={(value) => setMonths(Number(value))}>
-              <TabsList aria-label={t('budget.couple.window')}>
-                {data.windows.map((w) => (
-                  <TabsTrigger key={w.months} value={String(w.months)} className="flex-none px-3">
-                    {t('budget.couple.months', { count: w.months, value: w.months })}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-          </div>
           <JointKpis data={data} current={current} />
           <FundingCard current={current} />
           <ContributionSimulator data={data} current={current} />
@@ -317,8 +361,8 @@ export function CoupleBalancePage() {
           </BudgetLensContext.Provider>
         </>
       )}
-      <TricountCard tricounts={data.tricounts} />
-      {data.jointAccounts.length > 0 && <SharedSpending current={current} />}
+      <TricountCard tricounts={data.tricounts} current={current} />
+      {hasJoint && <SharedSpending current={current} withTricount={hasTricount} />}
     </div>
   )
 }

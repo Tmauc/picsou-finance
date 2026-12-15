@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBudgetLens } from '@/features/budget/lens'
@@ -29,8 +29,8 @@ const balance: CoupleBalance = {
   jointAccounts: [{ id: 1, name: 'Joint', balance: 1000, sharePercent: 50 }],
   jointBalance: 1000,
   windows: [
-    { months: 3, monthsCovered: 3, burnRate: 800, everydayRate: 400, monthlyNeed: 500, equalContribution: 250, monthlyFunding: 414.99, monthlyDelta: -85.01, runwayMonths: 1.3, categories: [{ categoryId: 2, name: 'Food', color: '#22c55e', monthlyAmount: 640 }, { monthlyAmount: 160 }] },
-    { months: 6, monthsCovered: 4, burnRate: 700, everydayRate: 420, monthlyNeed: 520, equalContribution: 260, monthlyFunding: 640, monthlyDelta: 120, categories: [] },
+    { months: 3, monthsCovered: 3, burnRate: 800, everydayRate: 400, monthlyNeed: 500, equalContribution: 250, monthlyFunding: 414.99, monthlyDelta: -85.01, runwayMonths: 1.3, categories: [{ categoryId: 2, name: 'Food', color: '#22c55e', monthlyAmount: 640 }, { monthlyAmount: 160 }], tricountMonthsCovered: 2, tricountMonthlyAvg: 95, tricountCategories: [{ categoryId: 3, name: 'Trips', color: '#0ea5e9', monthlyAmount: 91 }], combinedCategories: [{ categoryId: 2, name: 'Food', color: '#22c55e', monthlyAmount: 655 }] },
+    { months: 6, monthsCovered: 4, burnRate: 700, everydayRate: 420, monthlyNeed: 520, equalContribution: 260, monthlyFunding: 640, monthlyDelta: 120, categories: [], tricountMonthsCovered: 2, tricountMonthlyAvg: 47.5, tricountCategories: [], combinedCategories: [] },
   ],
   monthlyProvision: 100,
   provisions: [{ seriesId: 5, label: 'Tax', cadence: 'YEARLY', amount: 1200, monthlyAmount: 100 }],
@@ -79,6 +79,7 @@ describe('CoupleBalancePage', () => {
     renderPage()
     expect(screen.getByText('800.00')).toBeInTheDocument()
     expect(screen.getByText('budget.couple.months:1.3')).toBeInTheDocument()
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'budget.couple.source.joint' }))
     expect(screen.getByText('budget.flow.node.uncategorized')).toBeInTheDocument()
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'budget.couple.months:6' }))
     expect(screen.getByText('700.00')).toBeInTheDocument()
@@ -136,6 +137,36 @@ describe('CoupleBalancePage', () => {
     expect(screen.getByText('budget.couple.toReview:2')).toBeInTheDocument()
     expect(screen.getByText('budget.couple.settled')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'budget.couple.openTricount' })).toHaveAttribute('href', '/sync?tab=tricount')
+  })
+
+  it('switches the shared spending between the couple, the joint account and the Tricounts', () => {
+    const page = renderPage()
+    const card = within(screen.getByText('budget.couple.categories').closest<HTMLElement>('[data-slot=card]')!)
+    expect(card.getByRole('tab', { name: 'budget.couple.source.all' })).toHaveAttribute('aria-selected', 'true')
+    expect(card.getByText('655.00')).toBeInTheDocument()
+    fireEvent.mouseDown(card.getByRole('tab', { name: 'budget.couple.source.joint' }))
+    expect(card.getByText('640.00')).toBeInTheDocument()
+    fireEvent.mouseDown(card.getByRole('tab', { name: 'budget.couple.source.tricount' }))
+    expect(card.getByText('91.00')).toBeInTheDocument()
+    // The contributions still follow the joint account alone.
+    expect(screen.getAllByText('250.00')).toHaveLength(2)
+    page.unmount()
+
+    state.data = { ...balance, tricounts: [] }
+    renderPage()
+    expect(screen.queryByRole('tab', { name: 'budget.couple.source.all' })).not.toBeInTheDocument()
+    expect(screen.getByText('640.00')).toBeInTheDocument()
+    expect(screen.queryByText('95.00')).not.toBeInTheDocument()
+  })
+
+  it('averages the Tricounts over the chosen window, without a joint account too', () => {
+    state.data = { ...balance, jointAccounts: [] }
+    renderPage()
+    expect(screen.getByText('95.00')).toBeInTheDocument()
+    expect(screen.getByText('budget.couple.averagedOver:2')).toBeInTheDocument()
+    expect(screen.getByText('Trips')).toBeInTheDocument()
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'budget.couple.months:6' }))
+    expect(screen.getByText('47.50')).toBeInTheDocument()
   })
 
   it('explains the empty page without a joint account, and offers a retry on error', () => {

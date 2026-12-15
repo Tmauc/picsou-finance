@@ -2503,7 +2503,21 @@ export interface CoupleWindow {
   monthlyDelta: number
   /** Absent when nothing is spent. */
   runwayMonths?: number | null
-  categories: { categoryId?: number | null; name?: string | null; color?: string | null; monthlyAmount: number }[]
+  categories: CoupleCategory[]
+  /** The complete cycles the Tricount averages cover. */
+  tricountMonthsCovered: number
+  /** Every Tricount expense at 100%, whoever paid, per month. */
+  tricountMonthlyAvg: number
+  tricountCategories: CoupleCategory[]
+  /** Joint accounts and Tricounts together; an expense on both counts once. */
+  combinedCategories: CoupleCategory[]
+}
+
+export interface CoupleCategory {
+  categoryId?: number | null
+  name?: string | null
+  color?: string | null
+  monthlyAmount: number
 }
 
 export interface CoupleProvision {

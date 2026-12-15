@@ -1524,6 +1524,7 @@
       "toReview_one": "{{count}} to review",
       "toReview_other": "{{count}} to review",
       "syncedOn": "Synced on {{date}}",
+      "tricountSpending": "Spending per month, whoever paid",
       "categories": "Shared spending per month",
       "noSpending": "No shared spending over this period.",
       "funding": "Money in and spending",
@@ -1537,7 +1538,12 @@
       "window": "Averaging period",
       "noJointAccount": "No joint account yet. Open a current account, then choose “Share the account” in the Actions menu.",
       "openAccounts": "See accounts",
-      "error": "Could not load the couple balance."
+      "error": "Could not load the couple balance.",
+      "source": {
+        "all": "Whole couple",
+        "joint": "Joint account",
+        "tricount": "Tricount"
+      }
     },
     "insights": {
       "safeToSpend": "Safe to spend",

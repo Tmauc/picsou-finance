@@ -31,17 +31,7 @@ impl History {
     ) -> AppResult<Self> {
         let day = settings::cycle_start_day(&state.db, member_id).await?;
         let earliest = repo::earliest_transaction_date(&state.db, member_id, lens).await?;
-        let mut cycles: Vec<CycleRange> = Vec::with_capacity(months);
-        let mut start = cycle::cycle_for(state.clock.today(), day).start;
-        while cycles.len() < months {
-            let Some(end) = start.pred_opt() else { break };
-            if earliest.is_none_or(|first| end < first) {
-                break;
-            }
-            let cycle = cycle::cycle_for(end, day);
-            start = cycle.start;
-            cycles.push(cycle);
-        }
+        let cycles = cycle::complete_since(earliest, state.clock.today(), day, months);
         let (rows, refs) = match (cycles.last(), cycles.first()) {
             (Some(oldest), Some(newest)) => {
                 let (from, to) = (oldest.start, newest.end);
@@ -99,13 +89,20 @@ impl History {
             .sum()
     }
 
+    /// The income and spending rows of the last `months` cycles that `keep` takes.
+    pub fn settled(
+        &self,
+        months: usize,
+        keep: impl Fn(&Movement) -> bool,
+    ) -> impl Iterator<Item = &Movement> {
+        self.rows_of(months)
+            .filter(move |tx| !tx.is_transfer(&self.refs) && keep(tx))
+    }
+
     /// Income and spending of the last `months` cycles, over the rows `keep` takes.
     pub fn over(&self, months: usize, keep: impl Fn(&Movement) -> bool) -> Monthly {
         let mut sides = Sides::default();
-        for tx in self
-            .rows_of(months)
-            .filter(|tx| !tx.is_transfer(&self.refs) && keep(tx))
-        {
+        for tx in self.settled(months, keep) {
             sides.add(tx, &self.refs);
         }
         Monthly {
@@ -119,6 +116,14 @@ impl History {
     }
 }
 
+/// A total over `months` cycles, per month.
+pub(super) fn per_month(total: Decimal, months: usize) -> Decimal {
+    if months == 0 {
+        return Decimal::ZERO;
+    }
+    divide(total, Decimal::from(months), 2, HALF_UP)
+}
+
 /// Totals over `months` cycles, read per month.
 pub(super) struct Monthly {
     pub months: usize,
@@ -127,10 +132,7 @@ pub(super) struct Monthly {
 
 impl Monthly {
     pub fn average(&self, total: Decimal) -> Decimal {
-        if self.months == 0 {
-            return Decimal::ZERO;
-        }
-        divide(total, Decimal::from(self.months), 2, HALF_UP)
+        per_month(total, self.months)
     }
 
     pub fn income(&self) -> Decimal {

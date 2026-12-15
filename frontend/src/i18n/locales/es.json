@@ -4375,6 +4375,7 @@
       "toReview_one": "{{count}} por revisar",
       "toReview_other": "{{count}} por revisar",
       "syncedOn": "Sincronizado el {{date}}",
+      "tricountSpending": "Gastos al mes, pague quien pague",
       "categories": "Gastos comunes al mes",
       "noSpending": "Sin gastos comunes en este período.",
       "funding": "Aportaciones y gastos",
@@ -4388,7 +4389,12 @@
       "window": "Período de la media",
       "noJointAccount": "Aún no hay ninguna cuenta conjunta. Abre una cuenta corriente y elige «Compartir la cuenta» en el menú de acciones.",
       "openAccounts": "Ver las cuentas",
-      "error": "No se pudo cargar el equilibrio de la pareja."
+      "error": "No se pudo cargar el equilibrio de la pareja.",
+      "source": {
+        "all": "Toda la pareja",
+        "joint": "Cuenta conjunta",
+        "tricount": "Tricount"
+      }
     },
     "insights": {
       "safeToSpend": "Disponible para gastar",

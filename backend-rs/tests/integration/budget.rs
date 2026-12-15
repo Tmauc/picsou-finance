@@ -3232,6 +3232,182 @@ async fn the_couple_cockpit_averages_the_joint_pot_and_spreads_its_yearly_charge
     assert_eq!(amount(&three["monthlyDelta"]), d("130"));
 }
 
+/// Date, type, amount, status, label, then the transactions linked to it.
+type TricountEntry<'a> = (
+    &'a str,
+    &'a str,
+    &'a str,
+    &'a str,
+    &'a str,
+    [Option<i64>; 2],
+);
+
+async fn tricount(c: &Ctx, entries: &[TricountEntry<'_>]) {
+    let db = &c.app.state.db;
+    let connection: i64 = picsou::db::query_scalar(
+        "INSERT INTO tricount_connection (member_id, public_key, title, self_alias) \
+         VALUES ($1, 'synthetic', 'Home', 'Alice') RETURNING id",
+    )
+    .bind(c.member)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    for (date, kind, total, status, label, linked) in entries {
+        picsou::db::query(
+            "INSERT INTO tricount_entry (connection_id, external_uuid, entry_date, entry_type, \
+             description, payer_name, total_amount, self_share, other_share, match_status, \
+             matched_transaction_id, split_transaction_id) \
+             VALUES ($1, $2, $3, $4, $2, 'Bob', $5, 0, 0, $6, $7, $8)",
+        )
+        .bind(connection)
+        .bind(*label)
+        .bind(day(date))
+        .bind(*kind)
+        .bind(d(total))
+        .bind(*status)
+        .bind(linked[0])
+        .bind(linked[1])
+        .execute(db)
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn the_couple_cockpit_breaks_the_tricount_down_and_never_counts_a_joint_expense_twice() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+    let own = c.account("Own", AccountType::Checking).await;
+    let food = c.category("Meals", "EXPENSE", None).await;
+    let trips = c.category("Trips", "EXPENSE", None).await;
+    let meal = c.tx(&own, "2025-11-10", "-90", "Bistro", Some(food)).await;
+    let voucher = c.tx(&own, "2025-11-11", "-10", "Voucher", None).await;
+    let card = c.tx(&own, "2025-11-11", "-20", "Card", Some(food)).await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    let train = c
+        .tx(&joint, "2025-12-03", "-60", "Train", Some(trips))
+        .await;
+    tricount(
+        &c,
+        &[
+            (
+                "2025-11-10",
+                "NORMAL",
+                "90",
+                "MATCHED_EXACT",
+                "meal",
+                [Some(meal), None],
+            ),
+            // Paid in two: the first payment has no category, the second one does.
+            (
+                "2025-11-11",
+                "NORMAL",
+                "30",
+                "MATCHED_FUZZY",
+                "split",
+                [Some(voucher), Some(card)],
+            ),
+            (
+                "2025-12-03",
+                "NORMAL",
+                "60",
+                "MATCHED_EXACT",
+                "train",
+                [Some(train), None],
+            ),
+            (
+                "2025-12-04",
+                "NORMAL",
+                "10",
+                "NEEDS_REVIEW",
+                "loose",
+                [None, None],
+            ),
+            (
+                "2025-12-05",
+                "NORMAL",
+                "500",
+                "IGNORED",
+                "ignored",
+                [None, None],
+            ),
+            (
+                "2025-12-06",
+                "BALANCE",
+                "500",
+                "SETTLEMENT",
+                "settled",
+                [None, None],
+            ),
+            (
+                "2025-12-07",
+                "INCOME",
+                "500",
+                "NEEDS_REVIEW",
+                "refund",
+                [None, None],
+            ),
+            // The cycle under way.
+            (
+                "2026-01-05",
+                "NORMAL",
+                "500",
+                "NEEDS_REVIEW",
+                "today",
+                [None, None],
+            ),
+        ],
+    )
+    .await;
+    let bars = |list: &Value| -> Vec<(Value, Decimal)> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["name"].clone(), amount(&c["monthlyAmount"])))
+            .collect()
+    };
+
+    // No joint account yet: the Tricount has its own two complete cycles.
+    let alone = c.get("/api/budget/couple-balance").await;
+    let three = &alone["windows"][0];
+    assert_eq!(three["tricountMonthsCovered"], 2, "{three}");
+    assert_eq!(amount(&three["tricountMonthlyAvg"]), d("95"));
+    let tricount = vec![
+        (json!("Meals"), d("60")),
+        (json!("Trips"), d("30")),
+        (Value::Null, d("5")),
+    ];
+    assert_eq!(bars(&three["tricountCategories"]), tricount);
+    assert_eq!(three["tricountCategories"][0]["categoryId"], food);
+    assert_eq!(bars(&three["combinedCategories"]), tricount);
+
+    // Shared, the account brings the train with it: 60 over its single complete cycle, once.
+    share_with(&c, &joint, bob_id).await;
+    c.tx(&joint, "2025-12-08", "-40", "Market", Some(food))
+        .await;
+    let both = c.get("/api/budget/couple-balance").await;
+    let three = &both["windows"][0];
+    assert_eq!(three["monthsCovered"], 1, "{three}");
+    assert_eq!(bars(&three["tricountCategories"]), tricount);
+    assert_eq!(
+        bars(&three["combinedCategories"]),
+        vec![
+            (json!("Meals"), d("100")),
+            (json!("Trips"), d("60")),
+            (Value::Null, d("5")),
+        ]
+    );
+
+    // Her Tricount is none of Bob's.
+    let his = bob.get("/api/budget/couple-balance").send().await.json();
+    assert_eq!(his["windows"][0]["tricountCategories"], json!([]), "{his}");
+    assert_eq!(
+        amount(&his["windows"][0]["tricountMonthlyAvg"]),
+        Decimal::ZERO
+    );
+}
+
 #[tokio::test]
 async fn insights_give_the_safe_to_spend_both_savings_rates_and_the_top_merchants() {
     let c = ctx().await;

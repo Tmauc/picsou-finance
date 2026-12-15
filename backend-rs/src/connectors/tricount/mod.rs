@@ -590,6 +590,58 @@ pub async fn bridges(state: &AppState, member_id: i64) -> AppResult<Vec<Bridge>>
     Ok(out)
 }
 
+/// An expense of a Tricount at 100%, and the bank transactions that paid it.
+pub struct SharedExpense {
+    pub date: NaiveDate,
+    /// In euros.
+    pub amount: Decimal,
+    pub category_id: Option<i64>,
+    pub transaction_ids: [Option<i64>; 2],
+}
+
+#[derive(DbFromRow)]
+struct SharedExpenseRow {
+    entry_date: NaiveDate,
+    total_amount: Decimal,
+    currency: String,
+    matched_transaction_id: Option<i64>,
+    split_transaction_id: Option<i64>,
+    category_id: Option<i64>,
+}
+
+/// What the member's Tricounts spent, whoever paid: no reimbursement, income or ignored entry.
+/// The category is the one of the linked transaction, the co-payer's included.
+pub async fn shared_expenses(state: &AppState, member_id: i64) -> AppResult<Vec<SharedExpense>> {
+    let rows: Vec<SharedExpenseRow> = db::query_as(
+        "SELECT e.entry_date, e.total_amount, e.currency, e.matched_transaction_id, \
+         e.split_transaction_id, COALESCE(m.category_id, s.category_id) AS category_id \
+         FROM tricount_entry e JOIN tricount_connection c ON c.id = e.connection_id \
+         LEFT JOIN \"transaction\" m ON m.id = e.matched_transaction_id \
+         LEFT JOIN \"transaction\" s ON s.id = e.split_transaction_id \
+         WHERE c.member_id = $1 AND e.entry_type = 'NORMAL' \
+         AND e.match_status NOT IN ('SETTLEMENT', 'IGNORED')",
+    )
+    .bind(member_id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        out.push(SharedExpense {
+            date: row.entry_date,
+            amount: to_eur(
+                &*state.ledger.prices,
+                state.clock.today(),
+                row.total_amount,
+                &row.currency,
+            )
+            .await,
+            category_id: row.category_id,
+            transaction_ids: [row.matched_transaction_id, row.split_transaction_id],
+        });
+    }
+    Ok(out)
+}
+
 async fn preview(
     State(state): State<AppState>,
     _auth: Auth,

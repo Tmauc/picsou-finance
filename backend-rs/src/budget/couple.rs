@@ -1,25 +1,26 @@
 //! The couple cockpit: what the joint accounts hold and cost, what each partner should pay in,
 //! and where the shared Tricounts stand.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::State;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Serialize;
 
-use super::history::{History, Monthly};
+use super::cycle::{self, CycleRange};
+use super::history::{self, History, Monthly};
 use super::lens::{self, Lens, Perimeter, Scope};
 use super::recurring::{self, Series};
-use super::repo::Movement;
-use super::{allocation, jdec};
+use super::repo::{self, Movement};
+use super::{allocation, jdec, settings};
 use crate::AppState;
 use crate::auth::Auth;
-use crate::connectors::tricount;
+use crate::connectors::tricount::{self, SharedExpense};
 use crate::error::AppResult;
 use crate::ledger::access;
 use crate::ledger::decimal::{HALF_UP, divide};
-use crate::ledger::model::{Account, AssetClass, CategoryKind, RecurringCadence};
+use crate::ledger::model::{Account, AssetClass, Category, CategoryKind, RecurringCadence};
 use crate::routes::Routes;
 
 /// The averages on offer, in complete pay cycles.
@@ -45,7 +46,7 @@ pub struct JointAccount {
 }
 
 #[serde_with::skip_serializing_none]
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JointCategory {
     pub category_id: Option<i64>,
@@ -83,6 +84,14 @@ pub struct JointWindow {
     #[serde(with = "jdec::option")]
     pub runway_months: Option<Decimal>,
     pub categories: Vec<JointCategory>,
+    /// The complete cycles the Tricount averages cover, from its first expense on.
+    pub tricount_months_covered: usize,
+    /// Every Tricount expense at 100%, whoever paid, per month.
+    #[serde(with = "jdec")]
+    pub tricount_monthly_avg: Decimal,
+    pub tricount_categories: Vec<JointCategory>,
+    /// The joint accounts and the Tricounts together: an expense on both counts once.
+    pub combined_categories: Vec<JointCategory>,
 }
 
 #[serde_with::skip_serializing_none]
@@ -136,6 +145,109 @@ fn provisions(series: &[Series]) -> Vec<Provision> {
         .collect()
 }
 
+impl JointCategory {
+    fn new(category: Option<&Category>, monthly_amount: Decimal) -> Self {
+        Self {
+            category_id: category.map(|c| c.id),
+            name: category.map(|c| c.name.clone()),
+            color: category.map(|c| c.color.clone()),
+            monthly_amount,
+        }
+    }
+}
+
+/// The expenses of the member's Tricounts, and the complete cycles since the first one.
+struct TricountSpending {
+    cycles: Vec<CycleRange>,
+    expenses: Vec<SharedExpense>,
+    categories: HashMap<i64, Category>,
+}
+
+struct TricountWindow {
+    months_covered: usize,
+    monthly_avg: Decimal,
+    categories: Vec<JointCategory>,
+    /// The same without the expenses the joint accounts paid.
+    beside_joint: Vec<JointCategory>,
+}
+
+impl TricountSpending {
+    async fn load(state: &AppState, member_id: i64) -> AppResult<Self> {
+        let expenses = tricount::shared_expenses(state, member_id).await?;
+        let ids: Vec<i64> = expenses.iter().filter_map(|e| e.category_id).collect();
+        let day = settings::cycle_start_day(&state.db, member_id).await?;
+        let first = expenses.iter().map(|e| e.date).min();
+        Ok(Self {
+            cycles: cycle::complete_since(first, state.clock.today(), day, 12),
+            categories: repo::categories_by_ids(&state.db, &ids).await?,
+            expenses,
+        })
+    }
+
+    /// What the expenses `keep` takes cost per month over the last `months` cycles, in all and
+    /// per category, the largest first.
+    fn over(
+        &self,
+        months: usize,
+        keep: impl Fn(&SharedExpense) -> bool,
+    ) -> (Decimal, Vec<JointCategory>) {
+        let cycles = self.cycles.get(..months).unwrap_or(&self.cycles);
+        let mut totals: HashMap<Option<i64>, Decimal> = HashMap::new();
+        for expense in &self.expenses {
+            if cycles.iter().any(|c| c.contains(expense.date)) && keep(expense) {
+                *totals.entry(expense.category_id).or_default() += expense.amount;
+            }
+        }
+        let per_month = |total| history::per_month(total, cycles.len());
+        let total = per_month(totals.values().sum());
+        let mut categories: Vec<_> = totals
+            .into_iter()
+            .map(|(id, total)| {
+                let category = id.and_then(|id| self.categories.get(&id));
+                JointCategory::new(category, per_month(total))
+            })
+            .collect();
+        rank(&mut categories);
+        (total, categories)
+    }
+
+    fn window(&self, months: usize, on_joint: &HashSet<i64>) -> TricountWindow {
+        let (monthly_avg, categories) = self.over(months, |_| true);
+        let paid_by_joint = |e: &SharedExpense| {
+            e.transaction_ids
+                .iter()
+                .flatten()
+                .any(|id| on_joint.contains(id))
+        };
+        TricountWindow {
+            months_covered: months.min(self.cycles.len()),
+            monthly_avg,
+            categories,
+            beside_joint: self.over(months, |e| !paid_by_joint(e)).1,
+        }
+    }
+}
+
+fn rank(categories: &mut [JointCategory]) {
+    categories.sort_by_key(|c| (std::cmp::Reverse(c.monthly_amount), c.category_id));
+}
+
+/// Both lists as one, a category they share added up.
+fn combined(mut joint: Vec<JointCategory>, tricount: Vec<JointCategory>) -> Vec<JointCategory> {
+    for extra in tricount {
+        match joint
+            .iter_mut()
+            .find(|c| c.category_id == extra.category_id)
+        {
+            Some(known) => known.monthly_amount += extra.monthly_amount,
+            None => joint.push(extra),
+        }
+    }
+    rank(&mut joint);
+    joint.truncate(TOP_CATEGORIES);
+    joint
+}
+
 fn window(
     months: usize,
     all: Monthly,
@@ -143,23 +255,21 @@ fn window(
     monthly_funding: Decimal,
     provision: Decimal,
     balance: Decimal,
+    mut tricount: TricountWindow,
 ) -> JointWindow {
     let burn_rate = all.expense();
     let everyday_rate = everyday.expense();
     let monthly_need = everyday_rate + provision;
     let months_covered = all.months;
-    let categories = all
+    let mut categories: Vec<_> = all
         .totals
         .ranked_expenses()
         .into_iter()
-        .take(TOP_CATEGORIES)
-        .map(|(category, total)| JointCategory {
-            category_id: category.as_ref().map(|c| c.id),
-            name: category.as_ref().map(|c| c.name.clone()),
-            color: category.map(|c| c.color),
-            monthly_amount: everyday.average(total),
-        })
+        .map(|(category, total)| JointCategory::new(category.as_ref(), everyday.average(total)))
         .collect();
+    let combined_categories = combined(categories.clone(), tricount.beside_joint);
+    categories.truncate(TOP_CATEGORIES);
+    tricount.categories.truncate(TOP_CATEGORIES);
     JointWindow {
         months,
         months_covered,
@@ -172,6 +282,10 @@ fn window(
         runway_months: (burn_rate > Decimal::ZERO)
             .then(|| divide(balance.max(Decimal::ZERO), burn_rate, 1, HALF_UP)),
         categories,
+        tricount_months_covered: tricount.months_covered,
+        tricount_monthly_avg: tricount.monthly_avg,
+        tricount_categories: tricount.categories,
+        combined_categories,
     }
 }
 
@@ -222,6 +336,7 @@ pub async fn compute(state: &AppState, member_id: i64) -> AppResult<CoupleBalanc
     // The Tricount has its own balance: what the partner paid there left no joint account.
     let co_payer = lens::co_payer_accounts(&state.db, member_id).await?;
     let history = History::load(state, member_id, JOINT, 12).await?;
+    let tricount = TricountSpending::load(state, member_id).await?;
     let provisioned = |id: i64| {
         active
             .paid_by
@@ -237,6 +352,7 @@ pub async fn compute(state: &AppState, member_id: i64) -> AppResult<CoupleBalanc
             let everyday = history.over(months, |tx| pot(tx) && !provisioned(tx.id));
             let earned = history.over(months, |tx| current(tx.account_id));
             let transferred = history.funded(months, pot, current);
+            let on_joint = history.settled(months, pot).map(|tx| tx.id).collect();
             let funding = earned.average(earned.totals.total_income + transferred);
             window(
                 months,
@@ -245,6 +361,7 @@ pub async fn compute(state: &AppState, member_id: i64) -> AppResult<CoupleBalanc
                 funding,
                 monthly_provision,
                 joint_balance,
+                tricount.window(months, &on_joint),
             )
         })
         .collect();

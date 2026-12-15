@@ -4375,6 +4375,7 @@
       "toReview_one": "{{count}} zu prüfen",
       "toReview_other": "{{count}} zu prüfen",
       "syncedOn": "Synchronisiert am {{date}}",
+      "tricountSpending": "Ausgaben pro Monat, egal wer bezahlt hat",
       "categories": "Gemeinsame Ausgaben pro Monat",
       "noSpending": "Keine gemeinsamen Ausgaben in diesem Zeitraum.",
       "funding": "Einzahlungen und Ausgaben",
@@ -4388,7 +4389,12 @@
       "window": "Zeitraum des Durchschnitts",
       "noJointAccount": "Noch kein Gemeinschaftskonto. Öffnen Sie ein Girokonto und wählen Sie im Aktionsmenü „Konto teilen“.",
       "openAccounts": "Konten ansehen",
-      "error": "Die Paarbilanz konnte nicht geladen werden."
+      "error": "Die Paarbilanz konnte nicht geladen werden.",
+      "source": {
+        "all": "Ganzes Paar",
+        "joint": "Gemeinschaftskonto",
+        "tricount": "Tricount"
+      }
     },
     "insights": {
       "safeToSpend": "Frei verfügbar",

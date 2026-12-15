@@ -104,7 +104,7 @@ A single `BudgetLayout` (segmented sub-nav on desktop, bottom bar on mobile — 
 | `/budget/spending/:categoryId` | `CategoryDetailPage` | Per-category drill: transactions with `MerchantAvatar` |
 | `/budget/subscriptions` | `SubscriptionsPage` | KPI strip (monthly recurring expenses / income, net of the next 30 days), recurring series **v2** with Detect / Add in the list header: auto-confirm note + runtime/price badges (`SubscriptionCard`), upcoming agenda, then the "recent changes" feed + undo (`ActivityFeed`) |
 | `/budget/envelopes` | `EnvelopesPage` | Envelopes + allocation; a parent envelope rolls up its whole subtree (M4) |
-| `/budget/couple` | `CoupleBalancePage` | Joint accounts: balance, spending, provisions, runway; contribution simulator; Tricount balances; shared spending by category |
+| `/budget/couple` | `CoupleBalancePage` | Joint accounts: balance, spending, provisions, runway; contribution simulator; Tricount balances and spending; shared spending by category, for the couple, the joint account or the Tricounts |
 | `/budget/review` | `ReviewPage` | Uncategorized inbox — **contextual, not a permanent destination** |
 | `/budget/settings` | `BudgetSettingsPage` | Category management, pay cycle, logo opt-in |
 
@@ -212,6 +212,13 @@ the Tricount co-payer accounts: what the partner paid there left no joint accoun
 - **Income** is the member's own `INCOME` rows over 6 cycles. It prefills the simulator; the
   partner's income is typed, stays in `localStorage` and is cleared at sign-out.
 - **Tricount**: paid less owed over every entry of the connection, reimbursements included.
+- **Tricount spending** (`tricountMonthlyAvg`, `tricountCategories`) is the total of each expense at
+  100%, whoever paid, per month over the same windows; `tricountMonthsCovered` starts at its first
+  expense. Reimbursements, income and ignored entries stay out. The category is the one of the linked
+  bank transaction, of the second payment when the first has none, or of the imported co-payer row.
+- **`combinedCategories`** adds the two. An expense whose bank transaction already counts in the
+  joint averages is left out of the Tricount side. The page offers couple, joint account or Tricount;
+  the contribution simulator always follows the joint accounts.
 
 An account becomes joint from its own page, with "Share the account"
 ([ownership shares](account-ownership-shares.md)).
