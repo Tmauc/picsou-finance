@@ -1,4 +1,4 @@
-//! 3-pass bank transaction matching for self-paid Tricount entries.
+//! 4-pass bank transaction matching for self-paid Tricount entries.
 //!
 //! - Embedded card dates (`PAIEMENT CB 0212`, `PAIEMENT PSC 2510`, `DU 050621`) are parsed from
 //!   `description` and compared alongside the posted date (`min(|posted - entry|, |cb - entry|)`).
@@ -9,6 +9,10 @@
 //!   rejecting subscription/loan candidates and requiring a compatible domain bucket or a common
 //!   normalized token of at least 4 characters, plus an unambiguous score margin (>= 10 pts).
 //! - Pass 3 (Needs review): no silent guessing — queued for 1-click manual linking or ignoring.
+//! - Pass 4 (Split payment, [`match_split_payment`]): an expense above the 25 EUR daily
+//!   meal-voucher cap that no single transaction explains, paid by a voucher plus a bank card. It
+//!   runs once passes 1-3 have seen every entry, so a pair never takes a transaction that matches
+//!   another entry on its own.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -19,6 +23,15 @@ use rust_decimal::Decimal;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::ledger::decimal::{HALF_UP, set_scale};
+
+/// The part a transaction can play in a split payment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitLeg {
+    /// On a budget-only account (meal vouchers).
+    Voucher,
+    /// On a current or card account that counts in the net worth.
+    Bank,
+}
 
 #[derive(Debug, Clone)]
 pub struct BankCandidate {
@@ -35,6 +48,15 @@ pub struct BankCandidate {
     pub counterparty: Option<String>,
     pub category_slug: Option<String>,
     pub personal_share_manual: bool,
+    /// None when the transaction can be no part of a split payment (savings account, transfer).
+    pub split_leg: Option<SplitLeg>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitMatch {
+    pub voucher_tx_id: i64,
+    pub bank_tx_id: i64,
+    pub score: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +70,29 @@ pub enum MatchOutcome {
 pub struct ScoredCandidate {
     pub tx_id: i64,
     pub score: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct SettlementCandidate {
+    pub tx_id: i64,
+    pub date: NaiveDate,
+    /// Signed EUR amount (> 0 for incoming credits, < 0 for outgoing debits).
+    pub signed_amount_eur: Decimal,
+    pub description: String,
+    pub merchant_label: Option<String>,
+    pub counterparty: Option<String>,
+    pub category_id: Option<i64>,
+    pub personal_share_percent: Option<Decimal>,
+    pub personal_share_manual: bool,
+    pub budget_neutral: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettlementDirection {
+    /// Co-payer reimbursed self -> expect incoming credit (`signed_amount_eur > 0`).
+    Incoming,
+    /// Self reimbursed co-payer -> expect outgoing debit (`signed_amount_eur < 0`).
+    Outgoing,
 }
 
 /// French bank statement `PAIEMENT CB 0212` / `PAIEMENT PSC 2510` / `CARTE 0212` (`DDMM`).
@@ -497,7 +542,7 @@ fn has_compatible_bucket(
     entry_buckets.iter().any(|b| cand_buckets.contains(b))
 }
 
-/// Runs the 3-pass matching algorithm for a single self-paid Tricount entry against the eligible
+/// Runs passes 1 to 3 for a single self-paid Tricount entry against the eligible
 /// unlinked bank candidates.
 pub fn match_entry(
     entry_date: NaiveDate,
@@ -623,6 +668,129 @@ pub fn match_entry(
     MatchOutcome::NeedsReview
 }
 
+/// Words of a bank label that announce a transfer or a direct debit, never a card purchase.
+const NOT_A_PURCHASE: &[&str] = &["vir", "virement", "prlv", "prelevement"];
+
+/// What a text or a transaction says about the purchase, to tell whether two of them agree.
+struct Evidence {
+    tokens: HashSet<String>,
+    buckets: Vec<DomainBucket>,
+}
+
+impl Evidence {
+    fn of_entry(description: &str) -> Self {
+        Self {
+            tokens: significant_tokens(description),
+            buckets: buckets_for_text(&normalize_text(description)),
+        }
+    }
+
+    /// None when the transaction is no purchase that can be shared (subscription, utility, rent,
+    /// tax, transfer, direct debit).
+    fn of_purchase(cand: &BankCandidate) -> Option<Self> {
+        let raw = candidate_text(cand);
+        let norm = normalize_text(&raw);
+        if is_forbidden_for_fuzzy(cand, &norm)
+            || norm
+                .split_whitespace()
+                .any(|word| NOT_A_PURCHASE.contains(&word))
+        {
+            return None;
+        }
+        let mut buckets = buckets_for_text(&norm);
+        buckets.extend(
+            cand.category_slug
+                .as_deref()
+                .and_then(bucket_for_category_slug),
+        );
+        Some(Self {
+            tokens: significant_tokens(&raw),
+            buckets,
+        })
+    }
+
+    /// 15 for the same merchant word, 5 for the same kind of shop, 0 when nothing agrees.
+    fn agreement(&self, other: &Self) -> i32 {
+        if shares_common_token(&self.tokens, &other.tokens) {
+            15
+        } else if self.buckets.iter().any(|b| other.buckets.contains(b)) {
+            5
+        } else {
+            0
+        }
+    }
+}
+
+/// Pass 4: the voucher and bank transactions that together paid a self-paid entry. The voucher is
+/// within the daily cap and ±2 days, the bank part within ±4 days, their sum within 1.50 EUR of
+/// the total. Among the entry and the two labels, at least two of the three pairs must agree on
+/// the merchant or the kind of shop. None when the best pair does not stand out.
+pub fn match_split_payment(
+    entry_date: NaiveDate,
+    entry_description: &str,
+    total_eur: Decimal,
+    candidates: &[BankCandidate],
+) -> Option<SplitMatch> {
+    if total_eur <= Decimal::from(25) {
+        return None;
+    }
+    let voucher_cap = Decimal::new(2505, 2); // 25.05
+    let tolerance = Decimal::new(150, 2); // 1.50
+    let cent_tolerance = Decimal::new(5, 2); // 0.05
+
+    let legs = |leg: SplitLeg, max_days: i64| -> Vec<(&BankCandidate, i64, Evidence)> {
+        candidates
+            .iter()
+            .filter(|c| c.split_leg == Some(leg) && c.abs_amount_eur > Decimal::ZERO)
+            .filter_map(|c| {
+                let days = effective_day_diff(c, entry_date);
+                (days <= max_days).then(|| Evidence::of_purchase(c).map(|e| (c, days, e)))?
+            })
+            .collect()
+    };
+    let vouchers = legs(SplitLeg::Voucher, 2);
+    let banks = legs(SplitLeg::Bank, 4);
+    let entry = Evidence::of_entry(entry_description);
+
+    let mut pairs: Vec<SplitMatch> = Vec::new();
+    for (voucher, voucher_days, voucher_says) in &vouchers {
+        if voucher.abs_amount_eur > voucher_cap {
+            continue;
+        }
+        for (bank, bank_days, bank_says) in &banks {
+            let gap = (voucher.abs_amount_eur + bank.abs_amount_eur - total_eur).abs();
+            if gap > tolerance {
+                continue;
+            }
+            let agreements = [
+                entry.agreement(voucher_says),
+                entry.agreement(bank_says),
+                voucher_says.agreement(bank_says),
+            ];
+            if agreements.iter().filter(|a| **a > 0).count() < 2 {
+                continue;
+            }
+            let mut score = 60 + agreements.iter().sum::<i32>();
+            if gap <= cent_tolerance {
+                score += 20;
+            }
+            // A day apart on the voucher side is enough to tell two vouchers of the cap amount.
+            score -= (*voucher_days as i32) * 10 + (*bank_days as i32) * 5;
+            pairs.push(SplitMatch {
+                voucher_tx_id: voucher.tx_id,
+                bank_tx_id: bank.tx_id,
+                score,
+            });
+        }
+    }
+    pairs.sort_by_key(|p| std::cmp::Reverse(p.score));
+    let best = pairs.first()?;
+    let stands_out = pairs
+        .get(1)
+        .is_none_or(|second| best.score - second.score >= 10);
+    stands_out.then(|| best.clone())
+}
+
 /// Scores and returns up to `limit` nearby bank candidates (±5 days) for the 1-click review panel.
 pub fn rank_review_candidates(
     entry_date: NaiveDate,
@@ -685,6 +853,108 @@ pub fn rank_review_candidates(
     scored
 }
 
+/// Matches a Tricount `SETTLEMENT` (`BALANCE`) entry against free member bank transactions within
+/// `±5 days` and `±0.05 EUR` in the expected direction:
+/// - `Incoming` (`payer_name != self_alias`): expects `signed_amount_eur > 0`
+/// - `Outgoing` (`payer_name == self_alias`): expects `signed_amount_eur < 0`
+///
+/// Gives score bonuses for settlement labels (`tricount`, `rbt`, `remboursement`, `vir`, or a
+/// co-payer name token). Entries `<= 0.05 EUR` are ignored so rounding dust never matches.
+pub fn match_settlement(
+    entry_date: NaiveDate,
+    total_eur: Decimal,
+    direction: SettlementDirection,
+    copayer_names: &[String],
+    candidates: &[SettlementCandidate],
+) -> Option<ScoredCandidate> {
+    let tolerance = Decimal::new(5, 2); // 0.05 EUR
+    if total_eur <= tolerance || candidates.is_empty() {
+        return None;
+    }
+
+    let copayer_tokens: HashSet<String> = copayer_names
+        .iter()
+        .flat_map(|name| {
+            normalize_text(name)
+                .split_whitespace()
+                .filter(|t| t.len() >= 3)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    let mut scored: Vec<ScoredCandidate> = Vec::new();
+    for cand in candidates {
+        let cand_abs = match direction {
+            SettlementDirection::Incoming => {
+                if cand.signed_amount_eur <= Decimal::ZERO {
+                    continue;
+                }
+                cand.signed_amount_eur
+            }
+            SettlementDirection::Outgoing => {
+                if cand.signed_amount_eur >= Decimal::ZERO {
+                    continue;
+                }
+                -cand.signed_amount_eur
+            }
+        };
+
+        let amt_diff = (cand_abs - total_eur).abs();
+        if amt_diff > tolerance {
+            continue;
+        }
+        let day_diff = (cand.date - entry_date).num_days().abs();
+        if day_diff > 5 {
+            continue;
+        }
+
+        let cents_diff = (amt_diff * Decimal::ONE_HUNDRED)
+            .trunc()
+            .to_string()
+            .parse::<i32>()
+            .unwrap_or(5);
+        let mut score = 100 - (day_diff as i32) * 5 - cents_diff;
+
+        let mut parts = vec![cand.description.as_str()];
+        if let Some(m) = cand.merchant_label.as_deref() {
+            parts.push(m);
+        }
+        if let Some(c) = cand.counterparty.as_deref() {
+            parts.push(c);
+        }
+        let norm = normalize_text(&parts.join(" "));
+        let tokens: HashSet<&str> = norm.split_whitespace().collect();
+
+        if norm.contains("tricount") {
+            score += 25;
+        }
+        if norm.contains("remboursement") || tokens.contains("rbt") || tokens.contains("remb") {
+            score += 15;
+        }
+        if copayer_tokens
+            .iter()
+            .any(|ct| tokens.contains(ct.as_str()) || norm.contains(ct.as_str()))
+        {
+            score += 15;
+        }
+        if tokens.contains("vir") || norm.contains("virement") {
+            score += 10;
+        }
+        if !cand.budget_neutral {
+            score += 2;
+        }
+
+        scored.push(ScoredCandidate {
+            tx_id: cand.tx_id,
+            score,
+        });
+    }
+
+    scored.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.tx_id.cmp(&b.tx_id)));
+    scored.into_iter().next()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,7 +988,90 @@ mod tests {
             counterparty: None,
             category_slug: category_slug.map(str::to_owned),
             personal_share_manual: false,
+            split_leg: None,
         }
+    }
+
+    fn leg(
+        tx_id: i64,
+        leg: SplitLeg,
+        date: &str,
+        amount: &str,
+        description: &str,
+    ) -> BankCandidate {
+        BankCandidate {
+            split_leg: Some(leg),
+            ..cand(tx_id, date, amount, description, None)
+        }
+    }
+
+    fn split(description: &str, total: &str, candidates: &[BankCandidate]) -> Option<(i64, i64)> {
+        match_split_payment(day("2026-01-10"), description, d(total), candidates)
+            .map(|m| (m.voucher_tx_id, m.bank_tx_id))
+    }
+
+    #[test]
+    fn pass4_pairs_the_voucher_of_the_day_with_the_bank_complement() {
+        use SplitLeg::{Bank, Voucher};
+        let candidates = [
+            leg(1, Voucher, "2026-01-10", "25.00", "Deliveroo"),
+            // The same amount the day before, at another restaurant.
+            leg(2, Voucher, "2026-01-09", "25.00", "Sushi Shop"),
+            // Posted six days later, the card date inside the label is the day of the purchase.
+            leg(3, Bank, "2026-01-16", "13.96", "PAIEMENT CB 1001 DELIVEROO"),
+            leg(4, Bank, "2026-01-10", "13.96", "PRLV SEPA DELIVEROO PLUS"),
+            leg(5, Bank, "2026-01-10", "13.96", "VIR DELIVEROO"),
+            leg(6, Bank, "2026-01-10", "13.96", "EDF DELIVEROO"),
+        ];
+        assert_eq!(split("Deliveroo", "38.96", &candidates), Some((1, 3)));
+        // Rounded on Tricount, within 1.50.
+        assert_eq!(split("Deliveroo", "40.00", &candidates), Some((1, 3)));
+        assert_eq!(split("Deliveroo", "40.50", &candidates), None);
+        // Two vouchers no score tells apart.
+        let mut twins = candidates.to_vec();
+        twins.push(leg(7, Voucher, "2026-01-10", "25.00", "Deliveroo"));
+        assert_eq!(split("Deliveroo", "38.96", &twins), None);
+    }
+
+    #[test]
+    fn pass4_needs_labels_that_agree_and_stays_within_its_windows() {
+        use SplitLeg::{Bank, Voucher};
+        let voucher = leg(1, Voucher, "2026-01-10", "25.00", "AUCHAN");
+        let pair = |bank: BankCandidate| [voucher.clone(), bank];
+        let bank = |date: &str, label: &str| leg(2, Bank, date, "84.82", label);
+        let total = "109.82";
+        assert_eq!(
+            split("Auchan", total, &pair(bank("2026-01-14", "CB AUCHAN"))),
+            Some((1, 2))
+        );
+        // Out of the window, or a label that agrees with nothing.
+        assert_eq!(
+            split("Auchan", total, &pair(bank("2026-01-15", "CB AUCHAN"))),
+            None
+        );
+        assert_eq!(
+            split("Auchan", total, &pair(bank("2026-01-10", "CB ZORGLUB"))),
+            None
+        );
+        // Both legs agree with each other, but not with the entry.
+        assert_eq!(
+            split("Cadeau", total, &pair(bank("2026-01-10", "CB AUCHAN"))),
+            None
+        );
+        // A voucher above the daily cap, and one three days away.
+        for voucher in [
+            leg(1, Voucher, "2026-01-10", "25.06", "AUCHAN"),
+            leg(1, Voucher, "2026-01-07", "25.00", "AUCHAN"),
+        ] {
+            let candidates = [voucher, bank("2026-01-10", "CB AUCHAN")];
+            assert_eq!(split("Auchan", total, &candidates), None);
+        }
+        // At or under the cap, a voucher pays alone.
+        let small = [
+            leg(1, Voucher, "2026-01-10", "15.00", "AUCHAN"),
+            leg(2, Bank, "2026-01-10", "10.00", "CB AUCHAN"),
+        ];
+        assert_eq!(split("Auchan", "25.00", &small), None);
     }
 
     #[test]
@@ -902,5 +1255,107 @@ mod tests {
         let too_late = cand(62, "2026-03-12", "38.90", "ZOOPLUS", Some("shopping"));
         let res_late = match_entry(day("2026-03-01"), "Zooplus", d("38.90"), &[too_late]);
         assert_eq!(res_late, MatchOutcome::NeedsReview);
+    }
+
+    fn settlement_cand(
+        tx_id: i64,
+        date: &str,
+        signed_amount: &str,
+        description: &str,
+    ) -> SettlementCandidate {
+        SettlementCandidate {
+            tx_id,
+            date: day(date),
+            signed_amount_eur: d(signed_amount),
+            description: description.to_owned(),
+            merchant_label: None,
+            counterparty: None,
+            category_id: None,
+            personal_share_percent: None,
+            personal_share_manual: false,
+            budget_neutral: false,
+        }
+    }
+
+    #[test]
+    fn match_settlement_respects_direction_and_prefers_transfer_keywords() {
+        let cands = vec![
+            // Wrong sign (outgoing) for an incoming settlement
+            settlement_cand(1, "2026-12-04", "-344.28", "VIR SEPA ROBIN TRICOUNT"),
+            // Generic incoming credit
+            settlement_cand(2, "2026-12-04", "344.28", "CREDIT DIVERS"),
+            // Real incoming settlement from Robin with Tricount keyword
+            settlement_cand(3, "2026-12-05", "344.28", "VIR SEPA ROBIN RBT TRICOUNT"),
+        ];
+        let matched = match_settlement(
+            day("2026-12-04"),
+            d("344.28"),
+            SettlementDirection::Incoming,
+            &["Robin".to_owned()],
+            &cands,
+        )
+        .expect("should match incoming wire");
+        assert_eq!(matched.tx_id, 3);
+        assert!(matched.score > 140);
+
+        // Outgoing settlement (Alice -> Robin) matches tx 1 and ignores positive credits
+        let outgoing = match_settlement(
+            day("2026-12-04"),
+            d("344.28"),
+            SettlementDirection::Outgoing,
+            &["Robin".to_owned()],
+            &cands,
+        )
+        .expect("should match outgoing wire");
+        assert_eq!(outgoing.tx_id, 1);
+    }
+
+    #[test]
+    fn match_settlement_rejects_tiny_amounts_out_of_window_and_amount_drift() {
+        let tiny = vec![settlement_cand(10, "2026-12-04", "0.04", "VIR TRICOUNT")];
+        assert!(
+            match_settlement(
+                day("2026-12-04"),
+                d("0.04"),
+                SettlementDirection::Incoming,
+                &["Robin".to_owned()],
+                &tiny,
+            )
+            .is_none()
+        );
+
+        let too_far = vec![settlement_cand(
+            11,
+            "2026-12-10",
+            "120.00",
+            "VIR ROBIN TRICOUNT",
+        )];
+        assert!(
+            match_settlement(
+                day("2026-12-04"),
+                d("120.00"),
+                SettlementDirection::Incoming,
+                &["Robin".to_owned()],
+                &too_far,
+            )
+            .is_none()
+        );
+
+        let wrong_amt = vec![settlement_cand(
+            12,
+            "2026-12-04",
+            "120.08",
+            "VIR ROBIN TRICOUNT",
+        )];
+        assert!(
+            match_settlement(
+                day("2026-12-04"),
+                d("120.00"),
+                SettlementDirection::Incoming,
+                &["Robin".to_owned()],
+                &wrong_amt,
+            )
+            .is_none()
+        );
     }
 }

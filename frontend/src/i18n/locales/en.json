@@ -1926,7 +1926,9 @@
         "coPayerImported_one": "{{count}} co-payer share imported",
         "coPayerImported_other": "{{count}} co-payer shares imported",
         "needsReview_one": "{{count}} to review",
-        "needsReview_other": "{{count}} to review"
+        "needsReview_other": "{{count}} to review",
+        "settlements_one": "{{count}} settlement",
+        "settlements_other": "{{count}} settlements"
       },
       "review": {
         "toggle_one": "To review ({{count}})",
@@ -1970,6 +1972,28 @@
           "fuzzy": "Fuzzy",
           "manual": "Manual"
         }
+      },
+      "breakdown": {
+        "viewAction": "View breakdown",
+        "title": "Settlement breakdown",
+        "periodRange": "From {{start}} to {{end}}",
+        "periodUntil": "Up to {{end}}",
+        "linkedTransfer": "Linked bank transfer",
+        "noLinkedTransfer": "No bank transfer linked to this settlement.",
+        "neutralizedBadge": "Neutralized (0%)",
+        "creditedToYou": "Your advances reimbursed",
+        "paidByCopayer": "Offset by co-payer",
+        "periodNet": "Period net",
+        "carryoverDelta": "Prior carryover",
+        "itemsTitle_one": "{{count}} expense in this period",
+        "itemsTitle_other": "{{count}} expenses in this period",
+        "emptyItems": "No itemized expenses in this period.",
+        "totalAmount": "Total",
+        "badgeReimbursed": "{{percent}} reimbursed",
+        "badgeCopayerPaid": "{{percent}} your share (paid by {{payer}})",
+        "badgeIncomeCredited": "{{percent}} income received by {{payer}}",
+        "badgeIncomeDeducted": "{{percent}} income owed back",
+        "error": "Could not load the settlement breakdown."
       }
     },
     "swile": {

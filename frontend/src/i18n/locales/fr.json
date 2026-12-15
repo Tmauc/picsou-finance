@@ -1926,7 +1926,9 @@
         "coPayerImported_one": "{{count}} part conjoint importée",
         "coPayerImported_other": "{{count}} parts conjoint importées",
         "needsReview_one": "{{count}} à rapprocher",
-        "needsReview_other": "{{count}} à rapprocher"
+        "needsReview_other": "{{count}} à rapprocher",
+        "settlements_one": "{{count}} remboursement",
+        "settlements_other": "{{count}} remboursements"
       },
       "review": {
         "toggle_one": "À rapprocher ({{count}})",
@@ -1970,6 +1972,28 @@
           "fuzzy": "Approché",
           "manual": "Manuel"
         }
+      },
+      "breakdown": {
+        "viewAction": "Voir la répartition",
+        "title": "Répartition du remboursement",
+        "periodRange": "Du {{start}} au {{end}}",
+        "periodUntil": "Jusqu'au {{end}}",
+        "linkedTransfer": "Virement bancaire associé",
+        "noLinkedTransfer": "Aucun virement bancaire associé à ce remboursement.",
+        "neutralizedBadge": "Neutralisé (0 %)",
+        "creditedToYou": "Vos avances remboursées",
+        "paidByCopayer": "Compensé par co-payeur",
+        "periodNet": "Net période",
+        "carryoverDelta": "Report antérieur",
+        "itemsTitle_one": "{{count}} dépense sur la période",
+        "itemsTitle_other": "{{count}} dépenses sur la période",
+        "emptyItems": "Aucune dépense détaillée sur cette période.",
+        "totalAmount": "Total",
+        "badgeReimbursed": "{{percent}} remboursé",
+        "badgeCopayerPaid": "{{percent}} à votre charge (payé par {{payer}})",
+        "badgeIncomeCredited": "{{percent}} de revenu reçu par {{payer}}",
+        "badgeIncomeDeducted": "{{percent}} de revenu à reverser",
+        "error": "Impossible de charger la répartition de ce remboursement."
       }
     },
     "swile": {

@@ -335,14 +335,24 @@ async fn tricount_full_lifecycle_3pass_matching_copayer_idempotence_and_settleme
         "Canal+ subscription must never be auto-matched"
     );
 
-    // Verify settlement bank transfer was neutralized.
-    let settle_neutral: bool =
-        db::query_scalar("SELECT budget_neutral FROM \"transaction\" WHERE id = $1")
+    // Verify settlement bank transfer was linked & neutralized (personal_share_percent = 0).
+    let settle_share: Option<Decimal> =
+        db::query_scalar("SELECT personal_share_percent FROM \"transaction\" WHERE id = $1")
             .bind(tx_settle.id)
             .fetch_one(&app.state.db)
             .await
             .unwrap();
-    assert!(settle_neutral);
+    assert_eq!(settle_share.unwrap().normalize(), Decimal::ZERO);
+
+    let settle_linked: Option<i64> = db::query_scalar(
+        "SELECT matched_transaction_id FROM tricount_entry \
+         WHERE connection_id = $1 AND external_uuid = 'entry-balance-1'",
+    )
+    .bind(conn_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(settle_linked, Some(tx_settle.id));
 
     // Verify co-payer transaction (-18.00) was imported into the budget-only account.
     let co_payer_txs = transactions::find_by_account_newest_first(&app.state.db, budget_account_id)
@@ -888,4 +898,691 @@ async fn tricount_entries_listing_unlink_remap_and_restore_work_end_to_end() {
             .status,
         404
     );
+}
+
+#[tokio::test]
+async fn tricount_settlement_auto_neutralization_and_breakdown_end_to_end() {
+    let server = MockServer::start().await;
+    // Mirror real Tricount bunq API order: newest-first (`all_registry_entry`).
+    let registry_body = json!({
+        "Response": [{
+            "Registry": {
+                "title": "Shared flat",
+                "currency": "EUR",
+                "memberships": [
+                    { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } },
+                    { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } }
+                ],
+                "all_registry_entry": [
+                    // 3rd settlement on 2026-12-10 with a bank tx manually locked (`personal_share_manual = true`)
+                    {
+                        "RegistryEntry": {
+                            "uuid": "settle-locked",
+                            "date": "2026-12-10 00:00:00.000000",
+                            "type_transaction": "BALANCE",
+                            "description": "Remboursement verrouille",
+                            "amount": { "value": "-70.00", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } }, "amount": { "value": "-70.00", "currency": "EUR" } }
+                            ]
+                        }
+                    },
+                    // 2nd settlement (INCOMING Robin -> Alice, +344.28 EUR on 2026-12-04)
+                    {
+                        "RegistryEntry": {
+                            "uuid": "settle-incoming-2",
+                            "date": "2026-12-04 00:00:00.000000",
+                            "type_transaction": "BALANCE",
+                            "description": "Remboursement decembre",
+                            "amount": { "value": "-344.28", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } }, "amount": { "value": "-344.28", "currency": "EUR" } }
+                            ]
+                        }
+                    },
+                    // Same-day expense BEFORE settle-incoming-2 (appears after it in newest-first API)
+                    {
+                        "RegistryEntry": {
+                            "uuid": "p2-picnic",
+                            "date": "2026-12-04 00:00:00.000000",
+                            "type_transaction": "NORMAL",
+                            "description": "Picnic",
+                            "amount": { "value": "-151.00", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } }, "amount": { "value": "-75.50", "currency": "EUR" } },
+                                { "membership": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } }, "amount": { "value": "-75.50", "currency": "EUR" } }
+                            ]
+                        }
+                    },
+                    // 100% reimbursed (Alice paid 100 EUR entirely for Robin -> +100.00, 100%)
+                    {
+                        "RegistryEntry": {
+                            "uuid": "p2-wedding-gift",
+                            "date": "2026-12-02 00:00:00.000000",
+                            "type_transaction": "NORMAL",
+                            "description": "Wedding gift",
+                            "amount": { "value": "-100.00", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } }, "amount": { "value": "0.00", "currency": "EUR" } },
+                                { "membership": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } }, "amount": { "value": "-100.00", "currency": "EUR" } }
+                            ]
+                        }
+                    },
+                    // Custom split (Alice paid 30 EUR, Robin owes 10 EUR -> +10.00, 33.33%)
+                    {
+                        "RegistryEntry": {
+                            "uuid": "p2-custom-split",
+                            "date": "2026-11-30 00:00:00.000000",
+                            "type_transaction": "NORMAL",
+                            "description": "Pharmacie custom",
+                            "amount": { "value": "-30.00", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } }, "amount": { "value": "-20.00", "currency": "EUR" } },
+                                { "membership": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } }, "amount": { "value": "-10.00", "currency": "EUR" } }
+                            ]
+                        }
+                    },
+                    // Paid by Robin (264 EUR at 50% -> -132.00)
+                    {
+                        "RegistryEntry": {
+                            "uuid": "p2-train-tickets",
+                            "date": "2026-11-28 00:00:00.000000",
+                            "type_transaction": "NORMAL",
+                            "description": "Train tickets",
+                            "amount": { "value": "-264.00", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } }, "amount": { "value": "-132.00", "currency": "EUR" } },
+                                { "membership": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } }, "amount": { "value": "-132.00", "currency": "EUR" } }
+                            ]
+                        }
+                    },
+                    // INCOME received by Alice (40 EUR at 50% -> Alice owes Robin -20.00)
+                    {
+                        "RegistryEntry": {
+                            "uuid": "p2-income-self",
+                            "date": "2026-11-25 00:00:00.000000",
+                            "type_transaction": "INCOME",
+                            "description": "Caution rendue",
+                            "amount": { "value": "40.00", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } }, "amount": { "value": "20.00", "currency": "EUR" } },
+                                { "membership": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } }, "amount": { "value": "20.00", "currency": "EUR" } }
+                            ]
+                        }
+                    },
+                    // INCOME received by Robin (20 EUR at 50% -> Robin owes Alice +10.00)
+                    {
+                        "RegistryEntry": {
+                            "uuid": "p2-income-copayer",
+                            "date": "2026-11-22 00:00:00.000000",
+                            "type_transaction": "INCOME",
+                            "description": "Avoir SNCF",
+                            "amount": { "value": "20.00", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } }, "amount": { "value": "10.00", "currency": "EUR" } },
+                                { "membership": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } }, "amount": { "value": "10.00", "currency": "EUR" } }
+                            ]
+                        }
+                    },
+                    // Dust settlement <= 0.05 EUR (must NOT split the period or match bank txs)
+                    {
+                        "RegistryEntry": {
+                            "uuid": "settle-dust",
+                            "date": "2026-11-20 00:00:00.000000",
+                            "type_transaction": "BALANCE",
+                            "description": "Arrondi",
+                            "amount": { "value": "-0.02", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } }, "amount": { "value": "-0.02", "currency": "EUR" } }
+                            ]
+                        }
+                    },
+                    // 1st settlement (OUTGOING Alice -> Robin, -90.00 EUR on 2026-11-15)
+                    {
+                        "RegistryEntry": {
+                            "uuid": "settle-outgoing-1",
+                            "date": "2026-11-15 00:00:00.000000",
+                            "type_transaction": "BALANCE",
+                            "description": "Virement novembre",
+                            "amount": { "value": "-90.00", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } }, "amount": { "value": "-90.00", "currency": "EUR" } }
+                            ]
+                        }
+                    },
+                    // Period 1 expenses (before settle-outgoing-1)
+                    {
+                        "RegistryEntry": {
+                            "uuid": "p1-hotel",
+                            "date": "2026-11-12 00:00:00.000000",
+                            "type_transaction": "NORMAL",
+                            "description": "Hotel Weekend",
+                            "amount": { "value": "-200.00", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } }, "amount": { "value": "-100.00", "currency": "EUR" } },
+                                { "membership": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } }, "amount": { "value": "-100.00", "currency": "EUR" } }
+                            ]
+                        }
+                    },
+                    {
+                        "RegistryEntry": {
+                            "uuid": "p1-cafe",
+                            "date": "2026-11-10 00:00:00.000000",
+                            "type_transaction": "NORMAL",
+                            "description": "Cafe",
+                            "amount": { "value": "-20.00", "currency": "EUR" },
+                            "membership_owned": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } },
+                            "allocations": [
+                                { "membership": { "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } }, "amount": { "value": "-10.00", "currency": "EUR" } },
+                                { "membership": { "RegistryMembershipUser": { "alias": { "display_name": "Robin" } } }, "amount": { "value": "-10.00", "currency": "EUR" } }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }]
+    });
+    mount_tricount_mocks(&server, registry_body).await;
+
+    let app = TestApp::builder()
+        .env("TRICOUNT_API_URL", server.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    app.clock.set(epoch());
+
+    let (_, alice_id) = app.create_member("alice", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+    let (_, _other_id) = app.create_member("other", "password-1234").await;
+    let other = app.login("other", "password-1234").await;
+
+    let mut bank_draft = NewAccount::new(alice_id, "BoursoBank", AccountType::Checking);
+    bank_draft.current_balance = d("3000");
+    let bank = accounts::insert(&app.state.db, &bank_draft, epoch())
+        .await
+        .unwrap();
+
+    // Seed an EXPENSE category ("Shared with Robin") and a TRANSFER category ("Virement interne").
+    let partage_cat_id: i64 = db::query_scalar(
+        "INSERT INTO category (member_id, name, slug, kind, color, icon, sort_order, is_default, archived, created_at, updated_at) \
+         VALUES ($1, 'Shared with Robin', 'shared-with-robin', 'EXPENSE', '#10b981', 'users', 1, false, false, $2, $2) RETURNING id",
+    )
+    .bind(alice_id)
+    .bind(epoch())
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    let transfer_cat_id: i64 = db::query_scalar(
+        "INSERT INTO category (member_id, name, slug, kind, color, icon, sort_order, is_default, archived, created_at, updated_at) \
+         VALUES ($1, 'Virement interne', 'virement-interne', 'TRANSFER', '#64748b', 'arrows-left-right', 2, true, false, $2, $2) RETURNING id",
+    )
+    .bind(alice_id)
+    .bind(epoch())
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+
+    // Bank tx for Picnic (-151.00 on 2026-12-04)
+    let tx_picnic = transactions::insert(
+        &app.state.db,
+        &NewTransaction::new(
+            bank.id,
+            day("2026-12-04"),
+            "PAIEMENT CB 0412 PARIS PICNIC",
+            d("-151.00"),
+        ),
+        epoch(),
+    )
+    .await
+    .unwrap();
+
+    // Outgoing settlement wire (-90.00 on 2026-11-16), currently mis-categorized in EXPENSE
+    let mut tx_out = NewTransaction::new(
+        bank.id,
+        day("2026-11-16"),
+        "VIR SEPA ROBIN TRICOUNT",
+        d("-90.00"),
+    );
+    tx_out.category_id = Some(partage_cat_id);
+    let tx_out = transactions::insert(&app.state.db, &tx_out, epoch())
+        .await
+        .unwrap();
+
+    // Incoming settlement wire (+344.28 on 2026-12-05), currently mis-categorized in EXPENSE
+    let mut tx_in = NewTransaction::new(
+        bank.id,
+        day("2026-12-05"),
+        "VIR REMBOURSEMENT ROBIN",
+        d("344.28"),
+    );
+    tx_in.category_id = Some(partage_cat_id);
+    let tx_in = transactions::insert(&app.state.db, &tx_in, epoch())
+        .await
+        .unwrap();
+
+    // Manually locked bank tx (+70.00 on 2026-12-10, personal_share_manual = true at 25%)
+    let mut tx_locked =
+        NewTransaction::new(bank.id, day("2026-12-10"), "VIR ROBIN TRICOUNT", d("70.00"));
+    tx_locked.category_id = Some(partage_cat_id);
+    let tx_locked = transactions::insert(&app.state.db, &tx_locked, epoch())
+        .await
+        .unwrap();
+    db::query(
+        "UPDATE \"transaction\" SET personal_share_percent = $2, personal_share_manual = true WHERE id = $1",
+    )
+    .bind(tx_locked.id)
+    .bind(d("25"))
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    // Connect & sync.
+    let created = alice
+        .post("/api/tricount/connections")
+        .json(&json!({
+            "urlOrKey": PUBLIC_KEY,
+            "selfAlias": "Alice",
+            "autoNeutralizeSettlements": true
+        }))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let summary = created.json();
+    let conn_id = summary["connection"]["id"].as_i64().unwrap();
+    // 2 unlocked settlements neutralized (tx_out + tx_in); tx_locked untouched because personal_share_manual = true
+    assert_eq!(summary["settlementsNeutralized"], 2);
+
+    // 1. Verify BOTH incoming (+344.28) and outgoing (-90.00) bank wires were neutralized to 0% & TRANSFER.
+    let (out_share, out_cat): (Option<Decimal>, Option<i64>) = db::query_as(
+        "SELECT personal_share_percent, category_id FROM \"transaction\" WHERE id = $1",
+    )
+    .bind(tx_out.id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(out_share.unwrap().normalize(), Decimal::ZERO);
+    assert_eq!(out_cat, Some(transfer_cat_id));
+
+    let (in_share, in_cat): (Option<Decimal>, Option<i64>) = db::query_as(
+        "SELECT personal_share_percent, category_id FROM \"transaction\" WHERE id = $1",
+    )
+    .bind(tx_in.id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(in_share.unwrap().normalize(), Decimal::ZERO);
+    assert_eq!(in_cat, Some(transfer_cat_id));
+
+    // Locked tx keeps its manual 25% share and original category.
+    let (locked_share, locked_cat): (Option<Decimal>, Option<i64>) = db::query_as(
+        "SELECT personal_share_percent, category_id FROM \"transaction\" WHERE id = $1",
+    )
+    .bind(tx_locked.id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(locked_share.unwrap().normalize(), d("25"));
+    assert_eq!(locked_cat, Some(partage_cat_id));
+
+    // Fetch settlement entry IDs via GET /entries?status=SETTLEMENT
+    let list_res = alice
+        .get(&format!(
+            "/api/tricount/connections/{conn_id}/entries?status=SETTLEMENT"
+        ))
+        .send()
+        .await;
+    assert_eq!(list_res.status, 200, "{}", list_res.text());
+    let list_json = list_res.json();
+    let settlements = list_json["entries"].as_array().unwrap();
+    let s1 = settlements
+        .iter()
+        .find(|e| e["externalUuid"] == "settle-outgoing-1")
+        .expect("settle-outgoing-1");
+    let s2 = settlements
+        .iter()
+        .find(|e| e["externalUuid"] == "settle-incoming-2")
+        .expect("settle-incoming-2");
+    assert_eq!(s1["matchedTransaction"]["id"], tx_out.id);
+    assert_eq!(s2["matchedTransaction"]["id"], tx_in.id);
+
+    let s1_id = s1["id"].as_i64().unwrap();
+    let s2_id = s2["id"].as_i64().unwrap();
+
+    // 2. Breakdown for Settlement 1 (OUTGOING -90.00, first settlement -> periodStart = null)
+    let b1_res = alice
+        .get(&format!(
+            "/api/tricount/{conn_id}/entries/{s1_id}/breakdown"
+        ))
+        .send()
+        .await;
+    assert_eq!(b1_res.status, 200, "{}", b1_res.text());
+    let b1 = b1_res.json();
+    assert_eq!(b1["settlement"]["direction"], "OUTGOING");
+    assert_eq!(d(&num(&b1["settlement"]["amount"])), d("90"));
+    assert_eq!(d(&num(&b1["settlement"]["signedAmount"])), d("-90"));
+    assert_eq!(b1["settlement"]["matchedTransaction"]["id"], tx_out.id);
+    assert!(b1["periodStart"].is_null());
+    assert_eq!(b1["periodEnd"], "2026-11-15");
+    assert_eq!(d(&num(&b1["totalCreditedToYou"])), d("10"));
+    assert_eq!(d(&num(&b1["totalPaidByCopayer"])), d("100"));
+    assert_eq!(d(&num(&b1["periodNet"])), d("-90"));
+    assert_eq!(d(&num(&b1["carryoverDelta"])), d("0"));
+    assert_eq!(b1["items"].as_array().unwrap().len(), 2);
+
+    // 3. Breakdown for Settlement 2 (INCOMING +344.28, skips 0.02 dust settlement -> periodStart = 2026-11-15)
+    let b2_res = alice
+        .get(&format!(
+            "/api/tricount/{conn_id}/entries/{s2_id}/breakdown"
+        ))
+        .send()
+        .await;
+    assert_eq!(b2_res.status, 200, "{}", b2_res.text());
+    let b2 = b2_res.json();
+    assert_eq!(b2["settlement"]["direction"], "INCOMING");
+    assert_eq!(d(&num(&b2["settlement"]["amount"])), d("344.28"));
+    assert_eq!(d(&num(&b2["settlement"]["signedAmount"])), d("344.28"));
+    assert_eq!(b2["settlement"]["matchedTransaction"]["id"], tx_in.id);
+    assert_eq!(b2["periodStart"], "2026-11-15");
+    assert_eq!(b2["periodEnd"], "2026-12-04");
+    // Credits: Picnic (+75.50) + Wedding gift (+100.00) + Pharmacie (+10.00) + Avoir SNCF (+10.00) = 195.50
+    // Debits:  Trains (-132.00) + Caution rendue (-20.00) = 152.00
+    // Net:     195.50 - 152.00 = 43.50
+    // Carryover: 344.28 - 43.50 = 300.78
+    assert_eq!(d(&num(&b2["totalCreditedToYou"])), d("195.5"));
+    assert_eq!(d(&num(&b2["totalPaidByCopayer"])), d("152"));
+    assert_eq!(d(&num(&b2["periodNet"])), d("43.5"));
+    assert_eq!(d(&num(&b2["carryoverDelta"])), d("300.78"));
+
+    let items = b2["items"].as_array().unwrap();
+    assert_eq!(items.len(), 6);
+    // Sorted by entryDate DESC -> Picnic (2026-12-04) is first and carries its linked bank tx.
+    assert_eq!(items[0]["description"], "Picnic");
+    assert_eq!(d(&num(&items[0]["sharePercent"])), d("50"));
+    assert_eq!(d(&num(&items[0]["signedImpact"])), d("75.5"));
+    assert_eq!(items[0]["direction"], "CREDITED_TO_YOU");
+    assert_eq!(items[0]["matchedTransaction"]["id"], tx_picnic.id);
+
+    let gift = items
+        .iter()
+        .find(|i| i["description"] == "Wedding gift")
+        .unwrap();
+    assert_eq!(d(&num(&gift["sharePercent"])), d("100"));
+    assert_eq!(d(&num(&gift["signedImpact"])), d("100"));
+
+    let custom = items
+        .iter()
+        .find(|i| i["description"] == "Pharmacie custom")
+        .unwrap();
+    assert_eq!(d(&num(&custom["sharePercent"])), d("33.33"));
+    assert_eq!(d(&num(&custom["signedImpact"])), d("10"));
+
+    let trains = items
+        .iter()
+        .find(|i| i["description"] == "Train tickets")
+        .unwrap();
+    assert_eq!(d(&num(&trains["sharePercent"])), d("50"));
+    assert_eq!(d(&num(&trains["signedImpact"])), d("-132"));
+    assert_eq!(trains["direction"], "PAID_BY_COPAYER");
+
+    let income_self = items
+        .iter()
+        .find(|i| i["description"] == "Caution rendue")
+        .unwrap();
+    assert_eq!(d(&num(&income_self["signedImpact"])), d("-20"));
+    assert_eq!(income_self["direction"], "PAID_BY_COPAYER");
+
+    let income_copayer = items
+        .iter()
+        .find(|i| i["description"] == "Avoir SNCF")
+        .unwrap();
+    assert_eq!(d(&num(&income_copayer["signedImpact"])), d("10"));
+    assert_eq!(income_copayer["direction"], "CREDITED_TO_YOU");
+
+    // 4. Re-sync is idempotent: preserves settlement links and neutralizes 0 new rows.
+    let resync = alice
+        .post(&format!("/api/tricount/connections/{conn_id}/sync"))
+        .send()
+        .await;
+    assert_eq!(resync.status, 200, "{}", resync.text());
+    assert_eq!(resync.json()["settlementsNeutralized"], 0);
+
+    // 5. Validation & member isolation on breakdown endpoint.
+    let picnic_entry_id = items[0]["entryId"].as_i64().unwrap();
+    assert_eq!(
+        alice
+            .get(&format!(
+                "/api/tricount/{conn_id}/entries/{picnic_entry_id}/breakdown"
+            ))
+            .send()
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        other
+            .get(&format!(
+                "/api/tricount/{conn_id}/entries/{s2_id}/breakdown"
+            ))
+            .send()
+            .await
+            .status,
+        404
+    );
+}
+
+/// Every entry is paid by Alice and split 50/50 with Partner.
+fn half_shared_registry(entries: &[(&str, &str, &str, &str, &str)]) -> Value {
+    let alice = json!({ "RegistryMembershipNonUser": { "alias": { "display_name": "Alice" } } });
+    let partner = json!({ "RegistryMembershipUser": { "alias": { "display_name": "Partner" } } });
+    let rows: Vec<Value> = entries
+        .iter()
+        .map(|(uuid, date, description, total, half)| {
+            json!({ "RegistryEntry": {
+                "uuid": uuid,
+                "date": format!("{date} 00:00:00.000000"),
+                "type_transaction": "NORMAL",
+                "description": description,
+                "amount": { "value": format!("-{total}"), "currency": "EUR" },
+                "membership_owned": alice,
+                "allocations": [
+                    { "membership": alice, "amount": { "value": format!("-{half}"), "currency": "EUR" } },
+                    { "membership": partner, "amount": { "value": format!("-{half}"), "currency": "EUR" } }
+                ]
+            } })
+        })
+        .collect();
+    json!({ "Response": [{ "Registry": {
+        "title": "Meals",
+        "currency": "EUR",
+        "memberships": [alice, partner],
+        "all_registry_entry": rows
+    } }] })
+}
+
+async fn shares(app: &TestApp, ids: &[i64]) -> Vec<Option<String>> {
+    let mut out = Vec::new();
+    for id in ids {
+        let share: Option<Decimal> =
+            db::query_scalar("SELECT personal_share_percent FROM \"transaction\" WHERE id = $1")
+                .bind(*id)
+                .fetch_one(&app.state.db)
+                .await
+                .unwrap();
+        out.push(share.map(|s| s.normalize().to_string()));
+    }
+    out
+}
+
+#[tokio::test]
+async fn tricount_pass4_links_a_meal_voucher_and_its_bank_complement() {
+    let server = MockServer::start().await;
+    mount_tricount_mocks(
+        &server,
+        half_shared_registry(&[
+            (
+                "entry-deliveroo",
+                "2026-01-10",
+                "Deliveroo",
+                "38.96",
+                "19.48",
+            ),
+            ("entry-auchan", "2026-01-06", "Auchan", "109.82", "54.91"),
+            // The bank debit of the same amount is a utility bill: never a complement.
+            ("entry-sushi", "2025-12-20", "Sushi", "44.09", "22.045"),
+            // Listed last, it still gets the 13.96 that matches it alone.
+            ("entry-snack", "2026-01-12", "Boulangerie", "13.96", "6.98"),
+        ]),
+    )
+    .await;
+    let app = TestApp::builder()
+        .env("TRICOUNT_API_URL", server.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    app.clock.set(epoch());
+    let (_, alice_id) = app.create_member("alice", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+
+    let mut swile = NewAccount::new(alice_id, "Swile", AccountType::Checking);
+    swile.exclude_from_net_worth = true;
+    let swile = accounts::insert(&app.state.db, &swile, epoch())
+        .await
+        .unwrap()
+        .id;
+    let bank = NewAccount::new(alice_id, "Bank", AccountType::Checking);
+    let bank = accounts::insert(&app.state.db, &bank, epoch())
+        .await
+        .unwrap()
+        .id;
+    let mut ids = Vec::new();
+    for (account, date, label, amount) in [
+        (swile, "2026-01-10", "Deliveroo", "-25.00"),
+        (bank, "2026-01-12", "PAIEMENT CB 1001 DELIVEROO", "-13.96"),
+        (swile, "2026-01-06", "AUCHAN PARIS", "-25.00"),
+        (bank, "2026-01-07", "PAIEMENT CB 0601 AUCHAN", "-84.82"),
+        (swile, "2025-12-20", "SUSHI SHOP", "-25.00"),
+        (bank, "2025-12-20", "PRLV SEPA EDF SUSHI", "-19.09"),
+        (bank, "2026-01-12", "PAIEMENT CB 1201 BOULANGERIE", "-13.96"),
+    ] {
+        let tx = NewTransaction::new(account, day(date), label, d(amount));
+        ids.push(
+            transactions::insert(&app.state.db, &tx, epoch())
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    // A share the member typed on one leg is kept.
+    db::query(
+        "UPDATE \"transaction\" SET personal_share_percent = 80, personal_share_manual = true WHERE id = $1",
+    )
+    .bind(ids[3])
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+
+    let created = alice
+        .post("/api/tricount/connections")
+        .json(&json!({ "urlOrKey": PUBLIC_KEY, "selfAlias": "Alice" }))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let summary = created.json();
+    let conn_id = summary["connection"]["id"].as_i64().unwrap();
+    assert_eq!(
+        (
+            &summary["matchedExact"],
+            &summary["matchedFuzzy"],
+            &summary["needsReview"]
+        ),
+        (&json!(1), &json!(2), &json!(1))
+    );
+    let half = Some("50".to_owned());
+    let expected = [
+        half.clone(),
+        half.clone(),
+        half.clone(),
+        Some("80".to_owned()),
+        None,
+        None,
+        half.clone(),
+    ];
+    assert_eq!(shares(&app, &ids).await, expected);
+
+    let entries = alice
+        .get(&format!("/api/tricount/connections/{conn_id}/entries"))
+        .send()
+        .await
+        .json();
+    let entry = |uuid: &str| {
+        entries["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["externalUuid"] == uuid)
+            .unwrap()
+            .clone()
+    };
+    let deliveroo = entry("entry-deliveroo");
+    assert_eq!(deliveroo["matchStatus"], "MATCHED_FUZZY");
+    assert_eq!(deliveroo["matchedTransaction"]["id"], ids[0]);
+    assert_eq!(deliveroo["splitTransaction"]["id"], ids[1]);
+    assert_eq!(entry("entry-sushi")["matchStatus"], "NEEDS_REVIEW");
+    assert!(entry("entry-snack").get("splitTransaction").is_none());
+
+    // The next sync weighs the pair as a whole, not the voucher against the full amount.
+    let resync = alice
+        .post(&format!("/api/tricount/connections/{conn_id}/sync"))
+        .send()
+        .await
+        .json();
+    assert_eq!(resync["matchedFuzzy"], 2);
+    assert_eq!(resync["needsReview"], 1);
+    assert_eq!(shares(&app, &ids).await, expected);
+
+    // The bank leg is taken: no other entry is offered it.
+    let sushi = entry("entry-sushi")["id"].as_i64().unwrap();
+    let offered = alice
+        .get(&format!(
+            "/api/tricount/entries/{sushi}/candidates?q=deliveroo"
+        ))
+        .send()
+        .await
+        .json();
+    assert_eq!(offered, json!([]));
+
+    // Unlinking frees both legs.
+    let id = deliveroo["id"].as_i64().unwrap();
+    let unlinked = alice
+        .post(&format!("/api/tricount/entries/{id}/unlink"))
+        .send()
+        .await;
+    assert_eq!(unlinked.status, 204, "{}", unlinked.text());
+    assert_eq!(shares(&app, &ids[..2]).await, [None, None]);
+
+    // Linking one transaction by hand drops the pair.
+    alice
+        .post(&format!("/api/tricount/connections/{conn_id}/sync"))
+        .send()
+        .await;
+    assert_eq!(shares(&app, &ids[..2]).await, [half.clone(), half]);
+    let manual = alice
+        .post(&format!("/api/tricount/entries/{id}/match"))
+        .json(&json!({ "transactionId": ids[1] }))
+        .send()
+        .await;
+    assert_eq!(manual.status, 204, "{}", manual.text());
+    assert_eq!(shares(&app, &ids[..2]).await, [None, Some("0".to_owned())]);
 }

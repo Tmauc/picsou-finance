@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
@@ -9,6 +10,7 @@ import {
   Check,
   LinkBreak,
   Link as LinkIcon,
+  ListBullets,
   MagnifyingGlass,
   PencilSimple,
   Prohibit,
@@ -44,6 +46,7 @@ import {
   useTricountEntries,
   useTricountEntryCandidates,
   useTricountPreview,
+  useTricountSettlementBreakdown,
   useUnlinkTricountEntry,
 } from '@/features/tricount/hooks'
 import { formatApiError } from '@/lib/errors'
@@ -54,6 +57,7 @@ import type {
   TricountEntryStatusFilter,
   TricountMatchStatus,
   TricountPreviewResponse,
+  TricountSettlementBreakdownItem,
 } from '@/types/api'
 
 function formatSharePercent(pct: number): string {
@@ -74,6 +78,259 @@ function matchBadgeKey(status: TricountMatchStatus): string {
     default:
       return 'sync.tricount.entries.matchType.manual'
   }
+}
+
+function breakdownItemBadgeLabel(
+  item: TricountSettlementBreakdownItem,
+  t: TFunction,
+): string {
+  const percent = formatSharePercent(item.sharePercent)
+  if (item.entryType === 'INCOME') {
+    return item.direction === 'CREDITED_TO_YOU'
+      ? t('sync.tricount.breakdown.badgeIncomeCredited', { percent, payer: item.payerName })
+      : t('sync.tricount.breakdown.badgeIncomeDeducted', { percent })
+  }
+  return item.direction === 'CREDITED_TO_YOU'
+    ? t('sync.tricount.breakdown.badgeReimbursed', { percent })
+    : t('sync.tricount.breakdown.badgeCopayerPaid', { percent, payer: item.payerName })
+}
+
+function SettlementBreakdownDialog({
+  connectionId,
+  entry,
+  onClose,
+}: {
+  connectionId: number
+  entry: TricountEntryDetail | null
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const { data, isLoading, isError, refetch } = useTricountSettlementBreakdown(
+    connectionId,
+    entry?.id ?? null,
+  )
+
+  const hasCarryover = data != null && Math.abs(data.carryoverDelta) >= 0.005
+
+  return (
+    <Dialog
+      open={entry != null}
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+    >
+      <DialogContent size="lg">
+        <DialogHeader>
+          <DialogTitle>{t('sync.tricount.breakdown.title')}</DialogTitle>
+          {data ? (
+            <DialogDescription>
+              {data.periodStart
+                ? t('sync.tricount.breakdown.periodRange', {
+                    start: formatDate(data.periodStart),
+                    end: formatDate(data.periodEnd),
+                  })
+                : t('sync.tricount.breakdown.periodUntil', {
+                    end: formatDate(data.periodEnd),
+                  })}{' '}
+              · {data.settlement.payerName} ·{' '}
+              <CurrencyDisplay
+                value={data.settlement.signedAmount}
+                currency={data.settlement.currency}
+                showSign
+                colorBySign
+                className="font-semibold"
+              />
+            </DialogDescription>
+          ) : entry ? (
+            <DialogDescription>
+              {entry.description} · {formatDate(entry.entryDate)}
+            </DialogDescription>
+          ) : null}
+        </DialogHeader>
+
+        {isLoading && (
+          <div className="space-y-3">
+            <Skeleton className="h-20 w-full rounded-xl" />
+            <Skeleton className="h-36 w-full rounded-xl" />
+          </div>
+        )}
+        {!isLoading && isError && (
+          <ErrorState
+            message={t('sync.tricount.breakdown.error')}
+            onRetry={() => void refetch()}
+          />
+        )}
+
+        {!isLoading && !isError && data && (
+          <div className="space-y-4">
+            {/* Linked neutralized bank wire */}
+            {data.settlement.matchedTransaction ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t('sync.tricount.breakdown.linkedTransfer')}
+                    </span>
+                    {data.settlement.matchedTransaction.personalSharePercent === 0 && (
+                      <Badge variant="secondary">
+                        {t('sync.tricount.breakdown.neutralizedBadge')}
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="truncate text-sm font-medium text-foreground">
+                    {data.settlement.matchedTransaction.merchantLabel ||
+                      data.settlement.matchedTransaction.description}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {formatDate(data.settlement.matchedTransaction.date)} ·{' '}
+                    {data.settlement.matchedTransaction.accountName}
+                  </p>
+                </div>
+                <CurrencyDisplay
+                  value={data.settlement.matchedTransaction.amount}
+                  currency={data.settlement.matchedTransaction.currency}
+                  showSign
+                  className="text-sm font-semibold text-foreground tabular-nums"
+                />
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {t('sync.tricount.breakdown.noLinkedTransfer')}
+              </p>
+            )}
+
+            {/* 3-4 figure math summary strip */}
+            <div
+              className={
+                hasCarryover
+                  ? 'grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4'
+                  : 'grid grid-cols-1 gap-2 sm:grid-cols-3'
+              }
+            >
+              <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+                <p className="text-xs text-muted-foreground">
+                  {t('sync.tricount.breakdown.creditedToYou')}
+                </p>
+                <CurrencyDisplay
+                  value={data.totalCreditedToYou}
+                  currency={data.settlement.currency}
+                  showSign
+                  colorBySign
+                  className="text-base font-semibold"
+                />
+              </div>
+              <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+                <p className="text-xs text-muted-foreground">
+                  {t('sync.tricount.breakdown.paidByCopayer')}
+                </p>
+                <CurrencyDisplay
+                  value={-data.totalPaidByCopayer}
+                  currency={data.settlement.currency}
+                  showSign
+                  colorBySign
+                  className="text-base font-semibold"
+                />
+              </div>
+              <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+                <p className="text-xs text-muted-foreground">
+                  {t('sync.tricount.breakdown.periodNet')}
+                </p>
+                <CurrencyDisplay
+                  value={data.periodNet}
+                  currency={data.settlement.currency}
+                  showSign
+                  colorBySign
+                  className="text-base font-semibold"
+                />
+              </div>
+              {hasCarryover && (
+                <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+                  <p className="text-xs text-muted-foreground">
+                    {t('sync.tricount.breakdown.carryoverDelta')}
+                  </p>
+                  <CurrencyDisplay
+                    value={data.carryoverDelta}
+                    currency={data.settlement.currency}
+                    showSign
+                    className="text-base font-semibold text-foreground"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Period itemized entries */}
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">
+                {t('sync.tricount.breakdown.itemsTitle', { count: data.items.length })}
+              </p>
+              {data.items.length === 0 ? (
+                <p className="py-2 text-sm text-muted-foreground">
+                  {t('sync.tricount.breakdown.emptyItems')}
+                </p>
+              ) : (
+                <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+                  {data.items.map((item) => (
+                    <div
+                      key={item.entryId}
+                      className="space-y-1.5 rounded-lg border border-border/60 bg-background px-3 py-2.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="text-sm font-medium break-words text-foreground">
+                            {item.description}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatDate(item.entryDate)} ·{' '}
+                            {t('common.labelColon', {
+                              label: t('sync.tricount.breakdown.totalAmount'),
+                            })}{' '}
+                            <CurrencyDisplay
+                              value={item.totalAmount}
+                              currency={item.currency}
+                              className="font-medium text-foreground tabular-nums"
+                            />
+                          </p>
+                        </div>
+                        <CurrencyDisplay
+                          value={item.signedImpact}
+                          currency={data.settlement.currency}
+                          showSign
+                          colorBySign
+                          className="shrink-0 text-sm font-semibold tabular-nums"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Badge
+                          variant={item.direction === 'CREDITED_TO_YOU' ? 'secondary' : 'outline'}
+                        >
+                          {breakdownItemBadgeLabel(item, t)}
+                        </Badge>
+                        {item.matchedTransaction && (
+                          <span className="truncate text-xs text-muted-foreground">
+                            {item.matchedTransaction.accountName} ·{' '}
+                            {item.matchedTransaction.merchantLabel ||
+                              item.matchedTransaction.description}{' '}
+                            ({formatDate(item.matchedTransaction.date)})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            {t('common.close')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 function RemapDialog({
@@ -209,6 +466,7 @@ function EntriesInspector({
   const { t } = useTranslation()
   const [searchQuery, setSearchQuery] = useState('')
   const [remapEntry, setRemapEntry] = useState<TricountEntryDetail | null>(null)
+  const [breakdownEntry, setBreakdownEntry] = useState<TricountEntryDetail | null>(null)
 
   const { data, isLoading, isError, refetch } = useTricountEntries(
     conn.id,
@@ -328,9 +586,19 @@ function EntriesInspector({
               entry.matchStatus === 'MATCHED_MANUAL'
             const isPending = entry.matchStatus === 'NEEDS_REVIEW'
             const isIgnored = entry.matchStatus === 'IGNORED'
+            const isSettlement = entry.matchStatus === 'SETTLEMENT'
+            const isOutgoingSettlement =
+              isSettlement &&
+              entry.payerName.trim().toLowerCase() === conn.selfAlias.trim().toLowerCase()
+            const displayAmount = isSettlement
+              ? isOutgoingSettlement
+                ? -entry.totalAmount
+                : entry.totalAmount
+              : -entry.totalAmount
 
             if (isMatched) {
               const mt = entry.matchedTransaction
+              const linked = [mt, entry.splitTransaction].filter((tx) => tx != null)
               return (
                 <div
                   key={entry.id}
@@ -381,24 +649,25 @@ function EntriesInspector({
                           </Badge>
                         )}
                       </div>
-                      {mt ? (
-                        <>
+                      {linked.map((tx) => (
+                        <div key={tx.id} className="space-y-1">
                           <p className="text-sm font-medium break-words text-foreground">
-                            {mt.merchantLabel || mt.description}
+                            {tx.merchantLabel || tx.description}
                           </p>
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                             <span>
-                              {formatDate(mt.date)} · {mt.accountName}
+                              {formatDate(tx.date)} · {tx.accountName}
                             </span>
                             <CurrencyDisplay
-                              value={mt.amount}
-                              currency={mt.currency}
+                              value={tx.amount}
+                              currency={tx.currency}
                               showSign
                               className="text-sm font-semibold text-foreground tabular-nums"
                             />
                           </div>
-                        </>
-                      ) : (
+                        </div>
+                      ))}
+                      {linked.length === 0 && (
                         <p className="text-xs text-muted-foreground">
                           {t('sync.tricount.entries.missingLinkedTx')}
                         </p>
@@ -439,17 +708,29 @@ function EntriesInspector({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium break-words text-foreground">
-                      {entry.description}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm font-medium break-words text-foreground">
+                        {entry.description}
+                      </p>
+                      {isSettlement && entry.matchedTransaction?.personalSharePercent === 0 && (
+                        <Badge variant="secondary">
+                          {t('sync.tricount.breakdown.neutralizedBadge')}
+                        </Badge>
+                      )}
+                    </div>
                     <p className="text-xs text-muted-foreground">
-                      {formatDate(entry.entryDate)} · {entry.payerName} ·{' '}
-                      {t('common.labelColon', { label: t('sync.tricount.review.yourShare') })}{' '}
-                      <CurrencyDisplay
-                        value={entry.selfShare}
-                        currency={entry.currency}
-                        className="font-medium text-foreground tabular-nums"
-                      />
+                      {formatDate(entry.entryDate)} · {entry.payerName}
+                      {!isSettlement && (
+                        <>
+                          {' '}·{' '}
+                          {t('common.labelColon', { label: t('sync.tricount.review.yourShare') })}{' '}
+                          <CurrencyDisplay
+                            value={entry.selfShare}
+                            currency={entry.currency}
+                            className="font-medium text-foreground tabular-nums"
+                          />
+                        </>
+                      )}
                     </p>
                     {entry.matchedTransaction && (
                       <p className="mt-0.5 text-xs text-muted-foreground">
@@ -462,11 +743,23 @@ function EntriesInspector({
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <CurrencyDisplay
-                      value={-entry.totalAmount}
+                      value={displayAmount}
                       currency={entry.currency}
                       showSign
+                      colorBySign={isSettlement}
                       className="text-sm font-semibold tabular-nums"
                     />
+                    {isSettlement && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setBreakdownEntry(entry)}
+                      >
+                        <ListBullets className="size-3.5" aria-hidden="true" />
+                        {t('sync.tricount.breakdown.viewAction')}
+                      </Button>
+                    )}
                     {isPending && (
                       <>
                         <Button
@@ -572,6 +865,11 @@ function EntriesInspector({
         onClose={() => setRemapEntry(null)}
         onSelect={handleLink}
         busy={busy}
+      />
+      <SettlementBreakdownDialog
+        connectionId={conn.id}
+        entry={breakdownEntry}
+        onClose={() => setBreakdownEntry(null)}
       />
     </div>
   )
@@ -689,6 +987,17 @@ function ConnectionCard({ conn }: { conn: TricountConnection }) {
             >
               <Badge variant="outline" className="cursor-pointer tabular-nums hover:bg-muted">
                 {t('sync.tricount.stats.needsReview', { count: conn.needsReviewCount })}
+              </Badge>
+            </button>
+          )}
+          {conn.settlementCount > 0 && (
+            <button
+              type="button"
+              onClick={() => openInspectorOn('SETTLEMENT')}
+              className="inline-flex"
+            >
+              <Badge variant="secondary" className="cursor-pointer tabular-nums hover:bg-secondary/80">
+                {t('sync.tricount.stats.settlements', { count: conn.settlementCount })}
               </Badge>
             </button>
           )}

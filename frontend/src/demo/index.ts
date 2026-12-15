@@ -1437,6 +1437,22 @@ handlers.set(key('DELETE', '/ibkr/connection'), () => null)
 
 // SimpleFIN keeps its status in memory so the demo can walk the whole flow:
 // connect flips the panel to connected, sync stamps lastSyncedAt, disconnect resets.
+// Swile and Tricount stay disconnected in the demo: their tabs show the connect forms.
+handlers.set(key('GET', '/swile/status'), () => ({
+  connected: false,
+  excludeFromNetWorth: true,
+  transactionCount: 0,
+  hasStoredToken: false,
+}))
+handlers.set(key('GET', '/tricount/connections'), () => [])
+handlers.set(key('GET', '/tricount/connections/:id/review'), () => [])
+handlers.set(key('GET', '/tricount/connections/:id/entries'), () => ({
+  counts: { all: 0, needsReview: 0, matched: 0, coPayerImported: 0, settlement: 0, ignored: 0 },
+  entries: [],
+}))
+handlers.set(key('GET', '/tricount/entries/:id/candidates'), () => [])
+handlers.set(key('GET', '/tricount/:id/entries/:entryId/breakdown'), () => null)
+
 // A page reload starts disconnected again.
 const demoSimplefin = {
   connected: false,

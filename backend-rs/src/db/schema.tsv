@@ -758,6 +758,7 @@ column	tricount_entry	matched_transaction_id	int8
 column	tricount_entry	other_share	numeric
 column	tricount_entry	payer_name	varchar
 column	tricount_entry	self_share	numeric
+column	tricount_entry	split_transaction_id	int8
 column	tricount_entry	total_amount	numeric
 column	tricount_entry	updated_at	timestamptz
 column	user_identity	created_at	timestamptz

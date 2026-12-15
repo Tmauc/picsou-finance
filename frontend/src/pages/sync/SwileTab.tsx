@@ -475,7 +475,6 @@ export function SwileTab() {
                 id="swile-balance"
                 value={balanceInput}
                 onChange={(e) => setBalanceInput(e.target.value)}
-                placeholder="185.40"
               />
             </div>
           </div>

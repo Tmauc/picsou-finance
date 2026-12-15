@@ -1530,7 +1530,9 @@
         "coPayerImported_one": "{{count}} Mitbezahler-Anteil importiert",
         "coPayerImported_other": "{{count}} Mitbezahler-Anteile importiert",
         "needsReview_one": "{{count}} zu prüfen",
-        "needsReview_other": "{{count}} zu prüfen"
+        "needsReview_other": "{{count}} zu prüfen",
+        "settlements_one": "{{count}} Ausgleich",
+        "settlements_other": "{{count}} Ausgleiche"
       },
       "review": {
         "toggle_one": "Zu prüfen ({{count}})",
@@ -1574,6 +1576,28 @@
           "fuzzy": "Ähnlich",
           "manual": "Manuell"
         }
+      },
+      "breakdown": {
+        "viewAction": "Aufteilung ansehen",
+        "title": "Aufteilung des Ausgleichs",
+        "periodRange": "Vom {{start}} bis {{end}}",
+        "periodUntil": "Bis {{end}}",
+        "linkedTransfer": "Verknüpfte Banküberweisung",
+        "noLinkedTransfer": "Keine Banküberweisung mit diesem Ausgleich verknüpft.",
+        "neutralizedBadge": "Neutralisiert (0 %)",
+        "creditedToYou": "Erstattete Auslagen",
+        "paidByCopayer": "Verrechnet durch Mitzahler",
+        "periodNet": "Periodennetto",
+        "carryoverDelta": "Vortrag",
+        "itemsTitle_one": "{{count}} Ausgabe im Zeitraum",
+        "itemsTitle_other": "{{count}} Ausgaben im Zeitraum",
+        "emptyItems": "Keine detaillierten Ausgaben in diesem Zeitraum.",
+        "totalAmount": "Gesamt",
+        "badgeReimbursed": "{{percent}} erstattet",
+        "badgeCopayerPaid": "{{percent}} Ihr Anteil (bezahlt von {{payer}})",
+        "badgeIncomeCredited": "{{percent}} Einnahme erhalten von {{payer}}",
+        "badgeIncomeDeducted": "{{percent}} Einnahme weiterzugeben",
+        "error": "Aufteilung des Ausgleichs konnte nicht geladen werden."
       }
     },
     "swile": {

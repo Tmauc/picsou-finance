@@ -359,13 +359,17 @@ pub fn pg_numeric_column_scale(sql: &str, col_name: &str) -> Option<u32> {
         | "subscription_price_eur"
         | "withdrawal_price_eur"
         | "fees"
-        | "price_per_unit" => Some(8),
+        | "price_per_unit"
+        | "last_balance_eur"
+        | "total_amount"
+        | "self_share"
+        | "other_share" => Some(8),
 
         // Scale 6: NUMERIC(9, 6) / NUMERIC(12, 6)
         "latitude" | "longitude" => Some(6),
 
-        // Scale 4: NUMERIC(5, 4) / NUMERIC(6, 4)
-        "interest_rate" => Some(4),
+        // Scale 4: NUMERIC(5, 4) / NUMERIC(6, 4) / NUMERIC(7, 4)
+        "interest_rate" | "personal_share_percent" => Some(4),
 
         // Scale 3: NUMERIC(6, 3) / NUMERIC(4, 3)
         "share_percent" | "expected_return" | "geocode_score" | "percent" | "ter_percent" => {

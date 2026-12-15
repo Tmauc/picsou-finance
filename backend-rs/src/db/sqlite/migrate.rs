@@ -56,6 +56,8 @@ const V9020_CREATE_TRICOUNT_CONNECTOR: &str =
     include_str!("migrations/V9020__create_tricount_connector.sql");
 const V9021_CREATE_SWILE_CONNECTOR: &str =
     include_str!("migrations/V9021__create_swile_connector.sql");
+const V9022_ADD_TRICOUNT_SPLIT_TRANSACTION: &str =
+    include_str!("migrations/V9022__add_tricount_split_transaction.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -274,6 +276,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "create swile connector",
             sql: V9021_CREATE_SWILE_CONNECTOR,
             checksum: sha256_checksum(V9021_CREATE_SWILE_CONNECTOR),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "9022",
+            description: "add tricount split transaction",
+            sql: V9022_ADD_TRICOUNT_SPLIT_TRANSACTION,
+            checksum: sha256_checksum(V9022_ADD_TRICOUNT_SPLIT_TRANSACTION),
             mode: MigrationMode::Transactional,
         },
     ]
@@ -1067,10 +1076,13 @@ mod tests {
     fn v10_accepts_crowdfunding_and_keeps_the_accounts_their_children_and_indexes() {
         let db = SqliteDb::open_in_memory().expect("open in-memory SQLite");
         let all = migrations();
-        let before_v10: Vec<SqliteMigration> =
-            all.iter().filter(|m| m.version != "10").cloned().collect();
+        let before_v10: Vec<SqliteMigration> = all
+            .iter()
+            .take_while(|m| m.version != "10")
+            .cloned()
+            .collect();
         db.with_conn(|conn| {
-            assert_eq!(migrate_with(conn, &before_v10)?, all.len() - 1);
+            assert_eq!(migrate_with(conn, &before_v10)?, before_v10.len());
             conn.execute_batch(
                 "INSERT INTO family_member (id, display_name, is_managed) VALUES (1, 'Bob', 0);
                  INSERT INTO account (id, member_id, name, type, current_balance) VALUES (1, 1, 'Main', 'CHECKING', '12.34');
@@ -1083,7 +1095,7 @@ mod tests {
             );
             assert!(refused.is_err(), "the old CHECK refuses the new type");
 
-            assert_eq!(migrate_with(conn, &all)?, 1);
+            assert_eq!(migrate_with(conn, &all)?, all.len() - before_v10.len());
 
             let fk_on: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
             assert_eq!(fk_on, 1);

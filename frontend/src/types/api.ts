@@ -2901,12 +2901,57 @@ export interface TricountEntryDetail {
   matchStatus: TricountMatchStatus
   matchScore?: number | null
   matchedTransaction?: TricountMatchedTransaction | null
+  /** Bank card leg of a purchase paid partly by meal voucher; absent for a single payment. */
+  splitTransaction?: TricountMatchedTransaction | null
   candidates: TricountReviewCandidate[]
 }
 
 export interface TricountEntriesResponse {
   counts: TricountEntryCounts
   entries: TricountEntryDetail[]
+}
+
+export type TricountSettlementDirection = 'INCOMING' | 'OUTGOING'
+export type TricountBreakdownItemDirection = 'CREDITED_TO_YOU' | 'PAID_BY_COPAYER'
+
+export interface TricountSettlementSummary {
+  id: number
+  entryDate: string
+  description: string
+  payerName: string
+  direction: TricountSettlementDirection
+  amount: number
+  signedAmount: number
+  currency: string
+  matchedTransaction?: TricountMatchedTransaction | null
+}
+
+export interface TricountSettlementBreakdownItem {
+  entryId: number
+  entryDate: string
+  entryType: string
+  description: string
+  payerName: string
+  totalAmount: number
+  currency: string
+  selfShare: number
+  otherShare: number
+  sharePercent: number
+  signedImpact: number
+  direction: TricountBreakdownItemDirection
+  matchStatus: TricountMatchStatus
+  matchedTransaction?: TricountMatchedTransaction | null
+}
+
+export interface TricountSettlementBreakdown {
+  settlement: TricountSettlementSummary
+  periodStart: string | null
+  periodEnd: string
+  totalCreditedToYou: number
+  totalPaidByCopayer: number
+  periodNet: number
+  carryoverDelta: number
+  items: TricountSettlementBreakdownItem[]
 }
 
 // ─── Swile ────────────────────────────────────────────────────────────────────

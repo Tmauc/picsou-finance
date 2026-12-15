@@ -7,6 +7,7 @@ import type {
   TricountEntriesResponse,
   TricountEntryStatusFilter,
   TricountReviewCandidate,
+  TricountSettlementBreakdown,
 } from '@/types/api'
 
 beforeAll(() => {
@@ -30,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   connections: [] as TricountConnection[],
   entriesByStatus: {} as Partial<Record<TricountEntryStatusFilter, TricountEntriesResponse>>,
   candidates: [] as TricountReviewCandidate[],
+  breakdown: null as TricountSettlementBreakdown | null,
+  lastBreakdownCall: { connectionId: 0, entryId: null as number | null },
   lastEntriesCall: { status: '' as string, q: '' as string },
   previewMutateAsync: vi.fn(),
   createMutateAsync: vi.fn(),
@@ -87,6 +90,15 @@ vi.mock('@/features/tricount/hooks', () => ({
     isError: false,
     refetch: vi.fn(),
   }),
+  useTricountSettlementBreakdown: (connectionId: number, entryId: number | null) => {
+    mocks.lastBreakdownCall = { connectionId, entryId }
+    return {
+      data: entryId != null ? mocks.breakdown : undefined,
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    }
+  },
   useMatchTricountEntry: () => ({
     mutateAsync: mocks.matchMutateAsync,
     isPending: false,
@@ -110,6 +122,8 @@ describe('TricountTab', () => {
     mocks.connections = []
     mocks.entriesByStatus = {}
     mocks.candidates = []
+    mocks.breakdown = null
+    mocks.lastBreakdownCall = { connectionId: 0, entryId: null }
     mocks.previewMutateAsync.mockReset()
     mocks.createMutateAsync.mockReset()
     mocks.syncMutateAsync.mockReset()
@@ -246,7 +260,17 @@ describe('TricountTab', () => {
               accountName: 'Personal Bank',
               date: '2026-01-12',
               description: 'PAIEMENT CB 1001 PICNIC',
-              amount: -50,
+              amount: -25,
+              currency: 'EUR',
+              personalSharePercent: 50,
+            },
+            splitTransaction: {
+              id: 203,
+              accountId: 2,
+              accountName: 'Meal vouchers',
+              date: '2026-01-10',
+              description: 'PICNIC VOUCHER',
+              amount: -25,
               currency: 'EUR',
               personalSharePercent: 50,
             },
@@ -308,6 +332,7 @@ describe('TricountTab', () => {
     fireEvent.click(matchedTab)
     expect(screen.getByText('Courses Picnic')).toBeInTheDocument()
     expect(screen.getByText('PAIEMENT CB 1001 PICNIC')).toBeInTheDocument()
+    expect(screen.getByText('PICNIC VOUCHER')).toBeInTheDocument()
     expect(screen.getByText('sync.tricount.entries.matchType.exact')).toBeInTheDocument()
 
     // Click Unlink
@@ -329,5 +354,152 @@ describe('TricountTab', () => {
     expect(screen.getByText('Ignored Lunch')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.restoreAction' }))
     await waitFor(() => expect(mocks.unlinkMutateAsync).toHaveBeenCalledWith(66))
+  })
+
+  it('opens the settlement breakdown modal from the Settlements tab and displays summary and items', async () => {
+    const counts = {
+      all: 1,
+      needsReview: 0,
+      matched: 0,
+      coPayerImported: 0,
+      settlement: 1,
+      ignored: 0,
+    }
+    mocks.connections = [
+      {
+        id: 11,
+        publicKey: 'SyntheticKey12345',
+        title: 'Shared flat',
+        currency: 'EUR',
+        selfAlias: 'Alice',
+        autoNeutralizeSettlements: true,
+        lastSyncedAt: '2026-12-05T10:00:00Z',
+        matchedCount: 0,
+        coPayerImportedCount: 0,
+        needsReviewCount: 0,
+        settlementCount: 1,
+        ignoredCount: 0,
+      },
+    ]
+    mocks.entriesByStatus = {
+      SETTLEMENT: {
+        counts,
+        entries: [
+          {
+            id: 901,
+            externalUuid: 'settle-dec-1',
+            entryDate: '2026-12-04',
+            entryType: 'BALANCE',
+            description: 'Remboursement',
+            payerName: 'Robin',
+            totalAmount: 344.28,
+            currency: 'EUR',
+            selfShare: 344.28,
+            otherShare: 0,
+            matchStatus: 'SETTLEMENT',
+            matchedTransaction: {
+              id: 500,
+              accountId: 1,
+              accountName: 'BoursoBank',
+              date: '2026-12-05',
+              description: 'VIR ROBIN TRICOUNT',
+              amount: 344.28,
+              currency: 'EUR',
+              personalSharePercent: 0,
+            },
+            candidates: [],
+          },
+        ],
+      },
+    }
+    mocks.breakdown = {
+      settlement: {
+        id: 901,
+        entryDate: '2026-12-04',
+        description: 'Remboursement',
+        payerName: 'Robin',
+        direction: 'INCOMING',
+        amount: 344.28,
+        signedAmount: 344.28,
+        currency: 'EUR',
+        matchedTransaction: {
+          id: 500,
+          accountId: 1,
+          accountName: 'BoursoBank',
+          date: '2026-12-05',
+          description: 'VIR ROBIN TRICOUNT',
+          amount: 344.28,
+          currency: 'EUR',
+          personalSharePercent: 0,
+        },
+      },
+      periodStart: '2026-11-15',
+      periodEnd: '2026-12-04',
+      totalCreditedToYou: 175.5,
+      totalPaidByCopayer: 132,
+      periodNet: 43.5,
+      carryoverDelta: 300.78,
+      items: [
+        {
+          entryId: 801,
+          entryDate: '2026-12-04',
+          entryType: 'NORMAL',
+          description: 'Picnic',
+          payerName: 'Alice',
+          totalAmount: 151,
+          currency: 'EUR',
+          selfShare: 75.5,
+          otherShare: 75.5,
+          sharePercent: 50,
+          signedImpact: 75.5,
+          direction: 'CREDITED_TO_YOU',
+          matchStatus: 'MATCHED_EXACT',
+          matchedTransaction: {
+            id: 501,
+            accountId: 1,
+            accountName: 'BoursoBank',
+            date: '2026-12-04',
+            description: 'PAIEMENT CB 0412 PICNIC',
+            amount: -151,
+            currency: 'EUR',
+            personalSharePercent: 50,
+          },
+        },
+        {
+          entryId: 802,
+          entryDate: '2026-11-28',
+          entryType: 'NORMAL',
+          description: 'Train tickets',
+          payerName: 'Robin',
+          totalAmount: 264,
+          currency: 'EUR',
+          selfShare: 132,
+          otherShare: 132,
+          sharePercent: 50,
+          signedImpact: -132,
+          direction: 'PAID_BY_COPAYER',
+          matchStatus: 'IMPORTED_CO_PAYER',
+        },
+      ],
+    }
+
+    render(<TricountTab />)
+    // Click the settlements stat badge to jump directly to the Settlements tab.
+    fireEvent.click(screen.getByText('sync.tricount.stats.settlements:1'))
+    expect(screen.getByText('Remboursement')).toBeInTheDocument()
+
+    // Open the breakdown dialog.
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.breakdown.viewAction' }))
+    await waitFor(() =>
+      expect(mocks.lastBreakdownCall).toEqual({ connectionId: 11, entryId: 901 }),
+    )
+    expect(screen.getByText('sync.tricount.breakdown.title')).toBeInTheDocument()
+    expect(screen.getByText('sync.tricount.breakdown.creditedToYou')).toBeInTheDocument()
+    expect(screen.getByText('sync.tricount.breakdown.paidByCopayer')).toBeInTheDocument()
+    expect(screen.getByText('sync.tricount.breakdown.periodNet')).toBeInTheDocument()
+    expect(screen.getByText('sync.tricount.breakdown.carryoverDelta')).toBeInTheDocument()
+    expect(screen.getByText('Picnic')).toBeInTheDocument()
+    expect(screen.getByText('Train tickets')).toBeInTheDocument()
+    expect(screen.getByText(/PAIEMENT CB 0412 PICNIC/)).toBeInTheDocument()
   })
 })

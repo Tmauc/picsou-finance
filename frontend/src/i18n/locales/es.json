@@ -1530,7 +1530,9 @@
         "coPayerImported_one": "{{count}} parte importada",
         "coPayerImported_other": "{{count}} partes importadas",
         "needsReview_one": "{{count}} por revisar",
-        "needsReview_other": "{{count}} por revisar"
+        "needsReview_other": "{{count}} por revisar",
+        "settlements_one": "{{count}} reembolso",
+        "settlements_other": "{{count}} reembolsos"
       },
       "review": {
         "toggle_one": "Por revisar ({{count}})",
@@ -1574,6 +1576,28 @@
           "fuzzy": "Aproximado",
           "manual": "Manual"
         }
+      },
+      "breakdown": {
+        "viewAction": "Ver desglose",
+        "title": "Desglose del reembolso",
+        "periodRange": "Del {{start}} al {{end}}",
+        "periodUntil": "Hasta el {{end}}",
+        "linkedTransfer": "Transferencia bancaria vinculada",
+        "noLinkedTransfer": "No hay ninguna transferencia bancaria vinculada a este reembolso.",
+        "neutralizedBadge": "Neutralizado (0 %)",
+        "creditedToYou": "Tus adelantos reembolsados",
+        "paidByCopayer": "Compensado por co-pagador",
+        "periodNet": "Neto del periodo",
+        "carryoverDelta": "Saldo arrastrado",
+        "itemsTitle_one": "{{count}} gasto en el periodo",
+        "itemsTitle_other": "{{count}} gastos en el periodo",
+        "emptyItems": "No hay gastos detallados en este periodo.",
+        "totalAmount": "Total",
+        "badgeReimbursed": "{{percent}} reembolsado",
+        "badgeCopayerPaid": "{{percent}} a tu cargo (pagado por {{payer}})",
+        "badgeIncomeCredited": "{{percent}} de ingreso recibido por {{payer}}",
+        "badgeIncomeDeducted": "{{percent}} de ingreso a devolver",
+        "error": "No se pudo cargar el desglose de este reembolso."
       }
     },
     "swile": {
