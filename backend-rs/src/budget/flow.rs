@@ -1,5 +1,6 @@
 //! CashflowFlowService: the income -> hub -> expense/savings Sankey, the ranked expense breakdown
-//! and one category's drill. Same range, transfer exclusion and sign split as CashflowService.
+//! and one category's drill. Same range, transfer exclusion and income/expense split ([`Sides`]) as
+//! CashflowService.
 
 use std::collections::HashMap;
 
@@ -94,12 +95,64 @@ impl Tally {
         }
     }
 
+    fn total(&self) -> Decimal {
+        self.entries
+            .iter()
+            .fold(Decimal::ZERO, |sum, (_, agg)| sum + agg.sum)
+    }
+
     fn in_java_order(self) -> Vec<Agg> {
         java_hash_map_order(self.entries)
             .into_iter()
             .map(|(_, agg)| agg)
             .collect()
     }
+}
+
+/// The income and expense of a set of rows, per category. Refunds are netted against their
+/// category; what they exceed its spending by moves to income, so no expense is ever negative
+/// and income - expense stays the sum of the rows.
+#[derive(Default)]
+pub(super) struct Sides {
+    income: Tally,
+    expense: Tally,
+}
+
+impl Sides {
+    pub(super) fn add(&mut self, tx: &Movement, refs: &Refs) {
+        let category = tx.category(refs);
+        match tx.spent(refs) {
+            Some(spent) => self.expense.add(category, spent),
+            None => self.income.add(category, tx.amount),
+        }
+    }
+
+    /// Call once every row is in: whether refunds exceed the spending depends on all of them.
+    pub(super) fn settle(mut self) -> Settled {
+        let (surplus, spent) = self
+            .expense
+            .entries
+            .into_iter()
+            .partition(|(_, agg)| negative(agg.sum));
+        self.expense = Tally { entries: spent };
+        for (key, mut agg) in surplus {
+            agg.sum = jdec::negate(agg.sum);
+            self.income.entries.push((key, agg));
+        }
+        Settled {
+            total_income: self.income.total(),
+            total_expense: self.expense.total(),
+            income: self.income,
+            expense: self.expense,
+        }
+    }
+}
+
+pub(super) struct Settled {
+    income: Tally,
+    expense: Tally,
+    pub total_income: Decimal,
+    pub total_expense: Decimal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -335,24 +388,19 @@ pub async fn flow_request(
     let day = settings::cycle_start_day(&state.db, member_id).await?;
     let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
     let (rows, refs) = repo::movements(state, member_id, from, to, Selection::All).await?;
-    let mut income = Tally::default();
-    let mut expense = Tally::default();
-    let mut total_income = Decimal::ZERO;
-    let mut total_expense = Decimal::ZERO;
+    let mut sides = Sides::default();
     for tx in rows
         .iter()
         .filter(|tx| refs.accounts.contains_key(&tx.account_id) && !tx.is_transfer(&refs))
     {
-        let category = tx.category(&refs);
-        if negative(tx.amount) {
-            let magnitude = jdec::negate(tx.amount);
-            total_expense += magnitude;
-            expense.add(category, magnitude);
-        } else {
-            total_income += tx.amount;
-            income.add(category, tx.amount);
-        }
+        sides.add(tx, &refs);
     }
+    let Settled {
+        income,
+        expense,
+        total_income,
+        total_expense,
+    } = sides.settle();
     let cash_legs = trade_republic_cash_legs(&rows, &refs);
     let transfers = transfers(state, member_id, from, to, cash_legs).await?;
     let mut total_saved = Decimal::ZERO;
@@ -594,19 +642,18 @@ pub async fn spending_by_category_request(
     let day = settings::cycle_start_day(&state.db, member_id).await?;
     let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
     let (rows, refs) = repo::movements(state, member_id, from, to, Selection::All).await?;
-    let mut expense = Tally::default();
-    let mut total = Decimal::ZERO;
-    for tx in &rows {
-        if !refs.accounts.contains_key(&tx.account_id)
-            || tx.is_transfer(&refs)
-            || !negative(tx.amount)
-        {
-            continue;
-        }
-        let magnitude = jdec::negate(tx.amount);
-        total += magnitude;
-        expense.add(tx.category(&refs), magnitude);
+    let mut sides = Sides::default();
+    for tx in rows
+        .iter()
+        .filter(|tx| refs.accounts.contains_key(&tx.account_id) && !tx.is_transfer(&refs))
+    {
+        sides.add(tx, &refs);
     }
+    let Settled {
+        expense,
+        total_expense: total,
+        ..
+    } = sides.settle();
     let mut categories: Vec<CategorySpend> = expense
         .in_java_order()
         .into_iter()

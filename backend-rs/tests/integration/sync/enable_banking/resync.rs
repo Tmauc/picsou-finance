@@ -1,5 +1,6 @@
 //! SyncServiceTest and SyncServiceIbanMatchTest: retry, reconnect and the scheduled resync.
 
+use picsou::ledger::categorize;
 use picsou::ledger::sidecar::SyncStatus;
 use picsou::sync::enable_banking::requisitions::RequisitionStatus;
 use picsou::sync::enable_banking::{resync_all_reporting, retry_failed_reporting};
@@ -374,6 +375,97 @@ async fn the_database_stays_writable_while_the_bank_lists_the_transactions() {
         .await
         .unwrap();
     assert_eq!(imported, 1);
+}
+
+#[tokio::test]
+async fn new_transactions_are_categorized_by_the_rules_and_known_ones_are_left_alone() {
+    let b = bank().await;
+    requisition(
+        &b.app,
+        b.member_id,
+        "sess-1",
+        "Banque::FR::personal",
+        RequisitionStatus::Linked,
+        None,
+    )
+    .await;
+    session(
+        &b.server,
+        "sess-1",
+        "uid-1",
+        "FR7611111111111111111111111",
+        "77.70",
+    )
+    .await;
+    empty_catalog(&b.server).await;
+    let db = &b.app.state.db;
+    let now = b.app.state.clock.now();
+    let categories = categorize::categories_by_slug(db, b.member_id, now)
+        .await
+        .unwrap();
+    let (groceries, transport) = (categories["courses"].id, categories["transport"].id);
+    for (match_type, pattern, category) in [
+        ("KEYWORD", "zorglub", groceries),
+        ("KEYWORDS_ALL", "quincampoix atelier", transport),
+    ] {
+        picsou::db::query(
+            "INSERT INTO categorization_rule (member_id, match_type, pattern, category_id, priority, created_at) \
+             VALUES ($1, $2, $3, $4, 0, now())",
+        )
+        .bind(b.member_id)
+        .bind(match_type)
+        .bind(pattern)
+        .bind(category)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    let entry = |id: &str, amount: &str, label: &str| {
+        json!({
+            "entry_reference": id, "transaction_amount": {"amount": amount, "currency": "EUR"},
+            "credit_debit_indicator": "DBIT", "status": "BOOK", "booking_date": "2026-01-10",
+            "remittance_information": [label]
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path("/accounts/uid-1/transactions"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"transactions": [
+                entry("E1", "-12.34", "CARTE ZORGLUB PARIS"),
+                entry("E2", "-5.00", "ATELIER DU QUINCAMPOIX"),
+                entry("E3", "-7.00", "QUINCAMPOIX SEUL"),
+            ]})),
+        )
+        .mount(&b.server)
+        .await;
+
+    let result = resync_all_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(result.status, SyncStatus::Synced, "{result:?}");
+    let categories_stored = || async {
+        picsou::db::query_scalar::<Option<i64>>(
+            "SELECT category_id FROM \"transaction\" ORDER BY description",
+        )
+        .fetch_all(db)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        categories_stored().await,
+        [Some(transport), Some(groceries), None]
+    );
+
+    // A category the member changed survives the next sync of the same rows.
+    picsou::db::query("UPDATE \"transaction\" SET category_id = $1 WHERE category_id = $2")
+        .bind(transport)
+        .bind(groceries)
+        .execute(db)
+        .await
+        .unwrap();
+    resync_all_reporting(&b.app.state, b.member_id).await;
+    assert_eq!(
+        categories_stored().await,
+        [Some(transport), Some(transport), None]
+    );
 }
 
 #[tokio::test]

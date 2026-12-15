@@ -53,17 +53,21 @@ plus the 79 px toggle need 383 px, more than the 358 px a 390 px screen leaves i
 flexbox squeezed every icon to 36 px (32 px at 360 px wide). Settings already offers all four
 languages, and the setup wizard has its own picker, so the component was deleted.
 
-`AppLayout` reserves the bar's footprint on `<main>`: `pb-[calc(5rem+env(safe-area-inset-bottom))]`
-(`size-10` items + `py-3` + `bottom-4` = 80 px, plus the same safe-area inset as the bar's spacer),
+`AppLayout` reserves the bar's footprint on `<main>`: `pb-[calc(4rem+env(safe-area-inset-bottom))]`
+(the bar's `h-16` = 64 px, plus the same safe-area inset as the bar's padding),
 reset by `md:pb-0`. The scroll container inside it has `p-4` on mobile, so page content lines up
-with the bar's `inset-x-4` and the last card ends 16 px above it; desktop keeps `md:px-1 md:pt-0
+with the bar's `px-4` and the last card ends 16 px above it; desktop keeps `md:px-1 md:pt-0
 md:pb-1`. `frontend/e2e/mobile-layout.spec.ts` checks both at 390×844, once without a safe
 area and once with a 34 px bottom inset set through Chromium's `Emulation.setSafeAreaInsetsOverride`
 (Playwright's viewport cannot set one).
 
 - Same icon styling as the sidebar: `size-10 rounded-lg bg-muted text-muted-foreground`
 - Active state: `ring-1 ring-border` + foreground icon color
-- Safe area padding for iOS notch: `env(safe-area-inset-bottom)`
+- Flush with the viewport: `fixed inset-x-0 bottom-0`, opaque, with `pb-[env(safe-area-inset-bottom)]`
+  on the bar itself. It used to float 16 px above the edge, and on iPhone the page showed around it
+  and under it. `index.html` sets `viewport-fit=cover` (the insets are 0 on iOS without it), `body`
+  pads the sides for a landscape notch, and the shell is `h-dvh`: with `100vh` iOS Safari counts
+  the area behind its toolbar and scrolls the document.
 
 ### Install Picsou from Settings
 
@@ -146,8 +150,8 @@ the keyboard's way down a page.
 - **Use `weight`, never `fill`, for the active state**: `fill="currentColor"` on a Phosphor icon colours its geometry instead of selecting the filled variant.
 - **File encoding**: Editing `AppSidebar.tsx` with the Edit tool introduced invisible characters that broke Babel parsing. If the file breaks after edits, rewrite it entirely with the Write tool.
 - **`ItemMedia` import**: The component is imported even though the user dropdown no longer uses it — it's still used by `NavItem`. Don't remove the import.
-- **Mobile bottom nav padding**: `AppLayout`'s `<main>` reserves `5rem` plus the safe-area inset on mobile so content never sits behind the fixed bottom nav. If the bottom nav height changes, update this value; `e2e/mobile-layout.spec.ts` fails when they drift, including when the
-  safe-area term is dropped from `<main>` or from the bar's spacer.
+- **Mobile bottom nav padding**: `AppLayout`'s `<main>` reserves `4rem` plus the safe-area inset on mobile so content never sits behind the fixed bottom nav. If the bottom nav height changes, update this value; `e2e/mobile-layout.spec.ts` fails when they drift, including when the
+  safe-area term is dropped from `<main>` or from the bar's padding.
 - **Account menu scope**: the sidebar dropdown carries profile scope (admins), Sync, Administration (admins), and Sign out. Sync is also reachable from Settings → Sync (#910), the logical parent its Back link returns to. Language and account controls stay in Settings. Add new entries to `AccountMenuFooterItems` so both sidebar styles get them.
 - **Admin-only members query**: keep `useFamilyMembers({ enabled: isAdmin })` on the sidebar. Calling `/family/members` for non-admins causes a 403 redirect.
 - **No duplicate desktop Settings item**: desktop settings access is the bottom-pinned account row. Do not add `/settings` back to `NAV_ITEMS`, or the sidebar will show two entries for the same page.

@@ -57,8 +57,10 @@ export function MobileBottomNav() {
   const { t } = useTranslation()
 
   return (
-    <nav className="fixed bottom-4 inset-x-4 z-40 md:hidden">
-      <div className="flex items-center justify-between rounded-xl bg-background px-3 py-3 ring-1 ring-border">
+    // Flush with the viewport's bottom edge and opaque down to it: the safe-area padding belongs to
+    // the bar, so no page content shows around or under it when iOS Safari resizes its toolbar.
+    <nav className="fixed inset-x-0 bottom-0 z-40 bg-background pb-[env(safe-area-inset-bottom)] md:hidden">
+      <div className="flex h-16 items-center justify-between border-t border-border px-4">
         {MOBILE_NAV_ITEMS.map((item) => (
           <MobileNavItem
             key={item.path}
@@ -69,8 +71,6 @@ export function MobileBottomNav() {
           />
         ))}
       </div>
-      {/* iOS safe area */}
-      <div className="h-[env(safe-area-inset-bottom)]" />
     </nav>
   )
 }

@@ -158,7 +158,7 @@ Shape, sizing and variants are defined in `frontend/src/components/ui/{button,ba
 
 ### Navigation
 - **Sidebar (desktop):** single full-height sidebar (`w-64`), Picsou coin wordmark (`picsou-wordmark.svg`, 27px tall) pinned at top, navigation items aligned via shared `--page-header-height` / `--page-header-gap` CSS tokens so the top outline of the first tab lines up with the first card below `PageHeader`, "What's new" + GitHub star card above one unified bottom account menu (Settings, Sync, Hide/show amounts, Admin, Logout).
-- **Mobile bottom nav:** fixed `z-40` bottom bar on small screens.
+- **Mobile bottom nav:** fixed `z-40` bar on small screens, flush with the viewport's bottom edge (safe area included).
 - **Tab bars:** unified bordered segmented bar (`rounded-lg border border-border/60 bg-background/80 p-1`) with solid `bg-primary text-primary-foreground` active pill. Tabs are text-only across every section (no leading icons). When categories exceed 5 active items, overflow and empty categories collapse into a right-aligned custom "More" dropdown.
 - **Sub-page back control:** every non-top-level sub-page renders a quiet `BackLink` (`frontend/src/components/shared/BackLink.tsx`) at the top-left of `PageHeader`, separate from right-hand actions, in every state (loading, error, not found). Top-level destinations and peer tabs omit it. The target is the explicit logical parent, never a blind `history.back()`; the validated `location.state.from` override is in `frontend/src/lib/back-navigation.ts`.
 

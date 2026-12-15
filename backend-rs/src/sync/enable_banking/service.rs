@@ -15,6 +15,7 @@ use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::bank_import::{self, DEFAULT_INITIAL_HISTORY_DAYS, TransactionData};
+use crate::ledger::categorize;
 use crate::ledger::members;
 use crate::ledger::model::{Account, AccountType, CardNature};
 use crate::ledger::prices::PriceNeeds;
@@ -1181,7 +1182,10 @@ async fn upsert_account(
     // Balances first, transactions after: the import is best-effort, so an ASPSP serving balances
     // but refusing /transactions still produces the sync the user asked for.
     if let Some(asked) = transactions {
-        bank_import::import_fetched(conn, &account, asked.since, &asked.rows, now).await?;
+        let knowledge_base = state.ledger.knowledge_base_on(&mut *conn).await?;
+        let ctx =
+            categorize::load_context_on(&mut *conn, knowledge_base, account.member_id, now).await?;
+        bank_import::import_fetched(conn, &account, asked.since, &asked.rows, &ctx, now).await?;
     }
     let response = state
         .sync

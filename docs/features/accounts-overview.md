@@ -267,9 +267,12 @@ The filter affects the summary card, chart, and account card grid simultaneously
 
 The page issues at most two `useHistory` queries, both against `GET /api/history`:
 
-- `useHistory(allAccountIds, 12, true)` covers every non-pocket account over 12 months with
+- `useHistory(allAccountIds, 1200, true)` covers the full history of every non-pocket account with
   `split=true`, so each `NetWorthPoint` carries an `accounts` map of per-account `{ total, invested, pnl }`.
   The PnL chart and the summary card's PnL read that breakdown for the filtered accounts.
+- `AccountDetailPage` draws an account without holdings from `GET /api/accounts/{id}/history`, which
+  answers 12 months unless `from` is given: it asks from 1970 and lets `NetWorthChart` crop the
+  series to the range. An account with holdings uses `useHistory([id], 1200)` on `ALL`.
 - `useHistory(cashAccountIds, 1200)` runs only on `CHECKING` / `SAVINGS` and returns the summed
   series (`split=false`) for the filtered cash accounts, as described in the balance history chart above.
 

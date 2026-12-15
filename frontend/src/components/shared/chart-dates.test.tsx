@@ -25,7 +25,6 @@ vi.mock('@/features/accounts/hooks', () => ({
   usePropertyValuations: () => ({ data: [{ valuedAt: '2026-07-01', estimatedValue: 300_000 }, { valuedAt: '2026-08-01', estimatedValue: 305_000 }] }),
 }))
 
-const { BalanceHistoryChart } = await import('./BalanceHistoryChart')
 const { LoanAmortizationChart } = await import('@/components/loan/LoanAmortizationChart')
 const { LoanProgressCard } = await import('@/components/loan/LoanProgressCard')
 const { PropertyValuationChart } = await import('@/components/property/PropertyValuationChart')
@@ -46,10 +45,7 @@ describe('chart and card date-only formatting across time zones', () => {
   })
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
 
-  it('keeps BalanceHistoryChart and PropertyValuationChart ticks in July', () => {
-    const { unmount } = render(<BalanceHistoryChart data={[{ date: '2026-07-01', balance: 1000 }]} />)
-    expect(screen.getByTestId('x-tick')).toHaveTextContent('Jul 1')
-    unmount()
+  it('keeps PropertyValuationChart ticks in July', () => {
     render(<PropertyValuationChart accountId={1} costBasis={250_000} />)
     expect(screen.getByTestId('x-tick')).toHaveTextContent('Jul 26')
   })

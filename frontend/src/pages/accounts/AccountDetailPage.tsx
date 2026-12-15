@@ -16,7 +16,6 @@ import {
   useUpdateTransactionShare,
 } from '@/features/budget/hooks'
 import { useHistory } from '@/features/history/hooks'
-import { BalanceHistoryChart } from '@/components/shared/BalanceHistoryChart'
 import { NetWorthChart } from '@/components/shared/NetWorthChart'
 import { HoldingsTable } from '@/components/shared/HoldingsTable'
 import { HoldingDetailSheet } from '@/components/shared/HoldingDetailSheet'
@@ -88,6 +87,7 @@ import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
  * only apply to its type (property, SCPI, a synced CORUM Life contract, dividends).
  */
 const ACCOUNT_HISTORY_RANGES: TimeRange[] = ['7D', '1M', '3M', 'YTD', '1Y', 'ALL']
+const FULL_HISTORY_FROM = '1970-01-01'
 
 export function AccountDetailPage() {
   const referenceCurrency = useAppStore(state => state.referenceCurrency)
@@ -108,7 +108,8 @@ export function AccountDetailPage() {
   const updateAccount = useUpdateAccount()
   const updateDebt = useUpdateDebtMetadata()
   const deleteAccount = useDeleteAccount()
-  const { data: history } = useAccountHistory(accountId)
+  // Without `from` the API stops at 12 months. Fetched once in full; NetWorthChart crops it to the range.
+  const { data: history } = useAccountHistory(accountId, FULL_HISTORY_FROM)
   const { data: holdings } = useHoldingsWithLivePrices(accountId, showHoldings)
   const { data: positions } = useAccountPositions(accountId, showHoldings)
   const { data: transactions } = useAccountTransactions(accountId)
@@ -300,7 +301,7 @@ export function AccountDetailPage() {
     )
   }
 
-  const chartData = (history ?? []).map(s => ({ date: s.date, balance: s.balance }))
+  const chartData = (history ?? []).map(s => ({ date: s.date, total: s.balance }))
   const isLoan = account?.type === 'LOAN'
   // A peer loan is a receivable: its own section replaces the transaction ledger and the
   // snapshot list, exactly as a LOAN's amortization view does.
@@ -361,7 +362,7 @@ export function AccountDetailPage() {
             <CardTitle className="text-base">{t('accounts.history')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <BalanceHistoryChart data={chartData} />
+            <NetWorthChart data={chartData} range={range} ranges={ACCOUNT_HISTORY_RANGES} onRangeChange={setRange} showInvested={false} totalLabel={t('accounts.balance')} />
           </CardContent>
         </Card>
       ) : null}

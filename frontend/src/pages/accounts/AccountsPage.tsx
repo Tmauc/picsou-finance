@@ -366,8 +366,8 @@ export function AccountsPage() {
       const ap = latest.accounts[String(a.id)]
       if (ap) {
         hasObservation = true
-        const accountInvested = accountInvestedAt(a, ap)
-        const accountPnl = accountPnlAt(a, ap)
+        const accountInvested = accountInvestedAt(a, ap, latest.date)
+        const accountPnl = accountPnlAt(a, ap, latest.date)
         if (accountInvested == null || accountPnl == null) {
           hasUnknownBasis = true
           continue
@@ -426,7 +426,7 @@ export function AccountsPage() {
           for (const a of shown) {
             const ap = point.accounts![String(a.id)]
             if (ap) {
-              const accountPnl = accountPnlAt(a, ap)
+              const accountPnl = accountPnlAt(a, ap, point.date)
               if (accountPnl != null) row[String(a.id)] = accountPnl
             }
           }
@@ -456,8 +456,8 @@ export function AccountsPage() {
             const ap = point.accounts![String(a.id)]
             if (ap) {
               hasObservation = true
-              const invested = accountInvestedAt(a, ap)
-              const accountPnl = accountPnlAt(a, ap)
+              const invested = accountInvestedAt(a, ap, point.date)
+              const accountPnl = accountPnlAt(a, ap, point.date)
               if (invested == null || accountPnl == null) {
                 hasUnknownBasis = true
                 continue

@@ -296,19 +296,23 @@ test.describe('Mobile layout', () => {
     const content = await contentBox(page)
     expect(content.bottom).toBeLessThanOrEqual(nav.y - NAV_INSET)
 
-    // The visible bar sits above the nav's safe-area spacer: it must clear the inset by its
-    // own bottom-4, which also fails this test if the override had no effect.
+    // The nav fills the screen down to its bottom edge, and its items sit above the inset, which
+    // also fails this test if the override had no effect.
+    const height = page.viewportSize()!.height
     const bar = (await page.locator('nav.fixed > div').first().boundingBox())!
-    expect(bar.y + bar.height).toBeLessThanOrEqual(page.viewportSize()!.height - safeArea - NAV_INSET)
+    expect(nav.y + nav.height).toBe(height)
+    expect(bar.y + bar.height).toBe(height - safeArea)
   })
 
   test('page content lines up with the bottom nav gutter', async ({ page }) => {
     await page.goto('/accounts')
 
-    const nav = (await page.locator('nav.fixed').boundingBox())!
+    const items = page.locator('nav.fixed a')
+    const first = (await items.first().boundingBox())!
+    const last = (await items.last().boundingBox())!
     const content = await contentBox(page)
-    expect(content.left).toBe(nav.x)
-    expect(content.right).toBe(nav.x + nav.width)
+    expect(content.left).toBe(first.x)
+    expect(content.right).toBe(last.x + last.width)
     expect(content.top).toBeGreaterThanOrEqual(NAV_INSET)
   })
 

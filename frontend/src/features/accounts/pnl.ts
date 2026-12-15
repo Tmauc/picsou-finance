@@ -30,6 +30,13 @@ function propertyCostBasis(account: Account): number | null {
   return (basis * (account.sharePercent ?? 100)) / 100
 }
 
+function isBeforePropertyPurchase(account: Account, point: AccountPoint, date?: string): boolean {
+  if (point.total <= 0) return true
+  const purchaseDate = account.realEstate?.purchaseDate
+  if (date && purchaseDate && date.slice(0, 10) < purchaseDate.slice(0, 10)) return true
+  return false
+}
+
 /**
  * Cost basis to weigh {@code point} against — the denominator of a gain percentage.
  *
@@ -37,16 +44,22 @@ function propertyCostBasis(account: Account): number | null {
  * makes its PnL 0 rather than its whole value. Leaving it out of the denominator while its
  * balance stayed in the numerator is exactly the partial-basis mismatch that once showed -85%
  * on an account that had not moved.
+ *
+ * <p>Before the property is owned (zero/non-positive balance or a date prior to its
+ * {@code purchaseDate}), neither cost basis nor gain applies yet, so both are 0.
  */
-export function accountInvestedAt(account: Account, point: AccountPoint): number | null {
-  const basis = propertyCostBasis(account)
-  if (account.type === 'REAL_ESTATE') return basis ?? point.total
+export function accountInvestedAt(account: Account, point: AccountPoint, date?: string): number | null {
+  if (account.type === 'REAL_ESTATE') {
+    if (isBeforePropertyPurchase(account, point, date)) return 0
+    return propertyCostBasis(account) ?? point.total
+  }
   return point.invested
 }
 
 /** Gain/loss of {@code account} at {@code point}, measured against {@link accountInvestedAt}. */
-export function accountPnlAt(account: Account, point: AccountPoint): number | null {
+export function accountPnlAt(account: Account, point: AccountPoint, date?: string): number | null {
   if (account.type !== 'REAL_ESTATE') return point.pnl
+  if (isBeforePropertyPurchase(account, point, date)) return 0
   const basis = propertyCostBasis(account)
   return basis == null ? 0 : point.total - basis
 }

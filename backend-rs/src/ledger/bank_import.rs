@@ -1,7 +1,8 @@
 //! BankTransactionImportService without the connector fetch: the deduplicating insert of bank
 //! transactions shared by Enable Banking (importFor, EUR rows only) and SimpleFIN
-//! (importProvided, native currency kept). It never edits an existing row, so a manual
-//! category survives every re-sync.
+//! (importProvided, native currency kept). New rows go through the member's categorization
+//! pipeline (rules, brand, fallbacks); it never edits an existing row, so a manual category
+//! survives every re-sync.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -10,6 +11,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use super::categorize::{self, CategorizationContext};
 use super::decimal::{HALF_UP, set_scale};
 use super::model::{Account, NewTransaction};
 use super::sidecar_import::is_sidecar_key;
@@ -77,6 +79,7 @@ pub async fn import_fetched(
     account: &Account,
     window_start: NaiveDate,
     fetched: &[TransactionData],
+    ctx: &CategorizationContext,
     now: DateTime<Utc>,
 ) -> sqlx::Result<usize> {
     if account.external_account_id.is_none() || fetched.is_empty() {
@@ -91,9 +94,10 @@ pub async fn import_fetched(
     save_all(
         &mut conn.as_handle(),
         account,
-        &to_insert,
+        to_insert,
         fetched.len(),
         window_start,
+        ctx,
         now,
     )
     .await
@@ -106,6 +110,7 @@ pub async fn import_provided(
     fetched: &[TransactionData],
     today: NaiveDate,
     initial_history_days: u64,
+    ctx: &CategorizationContext,
     now: DateTime<Utc>,
 ) -> sqlx::Result<usize> {
     if fetched.is_empty() {
@@ -116,9 +121,10 @@ pub async fn import_provided(
     save_all(
         &mut conn.as_handle(),
         account,
-        &to_insert,
+        to_insert,
         fetched.len(),
         start,
+        ctx,
         now,
     )
     .await
@@ -127,9 +133,10 @@ pub async fn import_provided(
 async fn save_all(
     conn: &mut DbHandle<'_>,
     account: &Account,
-    rows: &[NewTransaction],
+    mut rows: Vec<NewTransaction>,
     fetched: usize,
     since: NaiveDate,
+    ctx: &CategorizationContext,
     now: DateTime<Utc>,
 ) -> sqlx::Result<usize> {
     if rows.is_empty() {
@@ -139,9 +146,12 @@ async fn save_all(
         );
         return Ok(0);
     }
+    for row in &mut rows {
+        categorize::auto_categorize(row, ctx);
+    }
     // saveAll: all rows or none (a savepoint inside the caller's transaction).
     let mut batch = conn.begin().await?;
-    transactions::insert_batch(&mut batch.as_handle(), rows, now).await?;
+    transactions::insert_batch(&mut batch.as_handle(), &rows, now).await?;
     batch.commit().await?;
     tracing::info!(
         "Imported {} new transactions for account {} ({fetched} fetched since {since})",

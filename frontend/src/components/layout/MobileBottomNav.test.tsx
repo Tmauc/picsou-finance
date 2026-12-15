@@ -34,6 +34,13 @@ describe('MobileBottomNav', () => {
     expect(current.map((link) => link.getAttribute('href'))).toEqual(['/family'])
   })
 
+  it('is flush with the viewport bottom and opaque down to it, safe area included', () => {
+    renderAt('/')
+
+    const nav = screen.getByRole('navigation')
+    expect(nav).toHaveClass('fixed', 'inset-x-0', 'bottom-0', 'bg-background', 'pb-[env(safe-area-inset-bottom)]')
+  })
+
   it('names every mobile nav link with aria-label, not title alone', () => {
     renderAt('/')
     const links = screen.getAllByRole('link')

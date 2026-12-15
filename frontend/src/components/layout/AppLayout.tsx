@@ -11,7 +11,8 @@ import { TelemetryConsentDialog } from '@/components/shared/TelemetryConsentDial
 export function AppLayout() {
   const { t } = useTranslation()
   return (
-    <div className="flex h-screen md:p-4 md:gap-4">
+    // dvh, not vh: on iOS Safari 100vh ignores the toolbar, so the document itself would scroll.
+    <div className="flex h-dvh md:p-4 md:gap-4">
       {/* Keyboard skip-link: first focusable element, jumps past the nav straight to <main>. */}
       <a
         href="#main-content"
@@ -21,10 +22,10 @@ export function AppLayout() {
       </a>
       <AppSidebar />
       <main id="main-content" tabIndex={-1}
-        className="flex min-w-0 flex-1 flex-col overflow-hidden pb-[calc(5rem+env(safe-area-inset-bottom))] outline-none md:pb-0">
+        className="flex min-w-0 flex-1 flex-col overflow-hidden pb-[calc(4rem+env(safe-area-inset-bottom))] outline-none md:pb-0">
         <DegradedModeBanner />
-        {/* Mobile: main stops where the fixed bottom nav starts (64px bar + bottom-4 + safe area);
-            the p-4 gutter matches the nav's inset-x-4 and keeps the last card off its edge.
+        {/* Mobile: main stops where the fixed bottom nav starts (64px bar + safe area);
+            the p-4 gutter matches the nav's px-4 and keeps the last card off its edge.
             This is the only element that scrolls the page. `relative` makes it the containing
             block of absolutely positioned content (sr-only labels and tables): without it they
             are placed against the window and, below the fold, stretch the document, which then

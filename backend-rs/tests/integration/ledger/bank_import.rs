@@ -1,6 +1,7 @@
 //! BankTransactionImportServiceTest and BankTransactionImportServiceLedgerTest, on real rows.
 
 use std::str::FromStr;
+use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use picsou::db::AsDbHandle;
@@ -8,6 +9,7 @@ use picsou::db::DbHandle;
 use picsou::ledger::accounts::{self, NewAccount};
 use picsou::ledger::bank_import::{self, DEFAULT_INITIAL_HISTORY_DAYS, TransactionData};
 use picsou::ledger::categorize;
+use picsou::ledger::merchants::KnowledgeBase;
 use picsou::ledger::model::{Account, AccountType, NewTransaction, Transaction};
 use picsou::ledger::sidecar_import::SidecarProvider;
 use picsou::ledger::transactions;
@@ -120,17 +122,29 @@ impl Fixture {
 
     async fn import_provided(&self, account: &Account, fetched: &[TransactionData]) -> usize {
         let mut conn = self.conn().await;
+        let ctx = categorization(&mut conn.as_handle(), account).await;
         bank_import::import_provided(
             &mut conn.as_handle(),
             account,
             fetched,
             ledger_today(),
             DEFAULT_INITIAL_HISTORY_DAYS,
+            &ctx,
             now(),
         )
         .await
         .unwrap()
     }
+}
+
+async fn categorization(
+    conn: &mut DbHandle<'_>,
+    account: &Account,
+) -> categorize::CategorizationContext {
+    let kb = KnowledgeBase::load_on(&mut *conn).await.unwrap();
+    categorize::load_context_on(conn, Arc::new(kb), account.member_id, now())
+        .await
+        .unwrap()
 }
 
 async fn import_for_on(
@@ -146,7 +160,8 @@ async fn import_for_on(
     )
     .await
     .unwrap();
-    bank_import::import_fetched(conn, account, start, fetched, now())
+    let ctx = categorization(&mut *conn, account).await;
+    bank_import::import_fetched(conn, account, start, fetched, &ctx, now())
         .await
         .unwrap()
 }
@@ -698,12 +713,14 @@ async fn a_late_constraint_failure_rolls_back_every_batch_but_not_the_callers_tr
         .map(|i| row(&format!("row-{i}"), Some(&format!("Shop {i}"))))
         .collect();
     rows.push(row("last", Some("Shop 0")));
+    let ctx = categorization(&mut tx.as_handle(), &account).await;
     let result = bank_import::import_provided(
         &mut tx.as_handle(),
         &account,
         &rows,
         ledger_today(),
         DEFAULT_INITIAL_HISTORY_DAYS,
+        &ctx,
         now(),
     )
     .await;

@@ -204,7 +204,8 @@ async fn property_enters_net_of_its_mortgage_and_reports_the_loan_to_value() {
     assert_eq!(num(&pyramid["score"]["leverageBonus"]), "5.00");
     // One flat is the whole patrimoine: named whatever the targets say.
     assert_eq!(pyramid["alerts"][0]["code"], "SINGLE_ASSET_CONCENTRATION");
-    assert_eq!(num(&pyramid["alerts"][0]["percent"]), "400.00");
+    assert_eq!(num(&pyramid["alerts"][0]["valueEur"]), "50000.00");
+    assert_eq!(num(&pyramid["alerts"][0]["percent"]), "100.00");
 
     sql(
         &app,
@@ -214,6 +215,85 @@ async fn property_enters_net_of_its_mortgage_and_reports_the_loan_to_value() {
     let hidden = get_json(&client, "/api/analysis/pyramid").await;
     assert_eq!(num(&hidden["totalAssetsEur"]), "0.00");
     assert!(hidden["score"].get("loanToValue").is_none());
+}
+
+async fn mortgage(app: &TestApp, member: i64, loan: i64, property: i64) {
+    sql(
+        app,
+        &format!(
+            "INSERT INTO debt (member_id, account_id, linked_account_id, borrowed_amount) \
+             VALUES ({member}, {loan}, {property}, 300000)"
+        ),
+    )
+    .await;
+}
+
+fn concentration(pyramid: &Value) -> Option<&Value> {
+    pyramid["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["code"] == "SINGLE_ASSET_CONCENTRATION")
+}
+
+#[tokio::test]
+async fn the_concentration_alert_weighs_a_mortgaged_property_by_its_equity() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let flat = simple(&app, alice, "REAL_ESTATE", "300000").await;
+    let loan = simple(&app, alice, "LOAN", "270000").await;
+    mortgage(&app, alice, loan, flat).await;
+    let pea = simple(&app, alice, "PEA", "50000").await;
+
+    let pyramid = get_json(&client, "/api/analysis/pyramid").await;
+    assert_eq!(num(&pyramid["totalAssetsEur"]), "80000.00");
+    let property = tier(&pyramid, "REAL_ESTATE");
+    assert_eq!(num(&property["actualPercent"]), "37.50");
+    // The flat is 37.5 % of the net total, under the threshold: the securities are what stands out.
+    let alert = concentration(&pyramid).unwrap();
+    assert_eq!(num(&alert["valueEur"]), "50000.00");
+    assert_eq!(num(&alert["percent"]), "62.50");
+
+    // 30 000 of equity next to two other assets of 25 000: nothing passes 40 %.
+    sql(
+        &app,
+        &format!("UPDATE account SET current_balance = 25000 WHERE id = {pea}"),
+    )
+    .await;
+    simple(&app, alice, "CRYPTO", "25000").await;
+    let balanced = get_json(&client, "/api/analysis/pyramid").await;
+    assert!(concentration(&balanced).is_none(), "{balanced}");
+}
+
+#[tokio::test]
+async fn the_concentration_share_is_weighed_and_never_passes_100_percent() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let (bob, _) = signed_in(&app, "bob").await;
+    let flat = simple(&app, alice, "REAL_ESTATE", "300000").await;
+    let loan = simple(&app, alice, "LOAN", "200000").await;
+    mortgage(&app, alice, loan, flat).await;
+    for id in [flat, loan] {
+        share(&app, id, alice, "50").await;
+        share(&app, id, bob, "50").await;
+    }
+    simple(&app, alice, "PEA", "30000").await;
+    let shared = get_json(&client, "/api/analysis/pyramid").await;
+    let alert = concentration(&shared).unwrap();
+    assert_eq!(num(&alert["valueEur"]), "50000.00");
+    assert_eq!(num(&alert["percent"]), "62.50");
+
+    // The property is now worth less than its loan: it counts for zero, not against the others.
+    sql(
+        &app,
+        &format!("UPDATE account SET current_balance = 180000 WHERE id = {flat}"),
+    )
+    .await;
+    let underwater = get_json(&client, "/api/analysis/pyramid").await;
+    assert_eq!(num(&underwater["totalAssetsEur"]), "20000.00");
+    let alert = concentration(&underwater).unwrap();
+    assert_eq!(num(&alert["valueEur"]), "30000.00");
+    assert_eq!(num(&alert["percent"]), "100.00");
 }
 
 #[tokio::test]

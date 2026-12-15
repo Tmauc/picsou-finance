@@ -148,6 +148,8 @@ struct Tally {
     daily_cash: Decimal,
     crypto_top_ten: Decimal,
     crypto_detailed: Decimal,
+    /// What is owed on each property account; its lines above stay gross.
+    debts: HashMap<i64, Decimal>,
 }
 
 pub async fn pyramid(
@@ -299,6 +301,7 @@ pub async fn pyramid(
         tally.total_assets -= property_debt;
         tally.by_tier[index(WealthTier::RealEstate)] -= property_debt;
     }
+    tally.debts = property.by_account;
     Ok(assemble(tally, &profile, property.loan_to_value))
 }
 
@@ -327,7 +330,7 @@ fn tier_for(
 }
 
 fn assemble(
-    tally: Tally,
+    mut tally: Tally,
     profile: &AllocationProfile,
     loan_to_value: Option<Decimal>,
 ) -> WealthPyramidResponse {
@@ -350,7 +353,7 @@ fn assemble(
 
     let mut tiers = Vec::new();
     let mut divergence = Decimal::ZERO;
-    let mut accounts_by_tier = tally.accounts_by_tier;
+    let mut accounts_by_tier = std::mem::take(&mut tally.accounts_by_tier);
     for tier in INVESTMENT_TIERS {
         let value = tally.by_tier[index(tier)];
         let actual = percent_of(value, allocatable);
@@ -392,8 +395,7 @@ fn assemble(
     let alerts = alerts(
         &accounts_by_tier[index(WealthTier::SafetyNet)],
         &tiers,
-        &tally.by_tier,
-        tally.total_assets,
+        &tally,
         excess,
         coverage,
         known,
@@ -428,39 +430,54 @@ fn assemble(
 fn alerts(
     cushion_accounts: &[TierAccount],
     tiers: &[TierLine],
-    by_tier: &[Decimal; 5],
-    total_assets: Decimal,
+    tally: &Tally,
     excess: Decimal,
     coverage: Option<Decimal>,
     known: bool,
 ) -> Vec<Alert> {
+    let total_assets = tally.total_assets;
+    let mut debts = tally.debts.clone();
     let mut alerts = Vec::new();
     if total_assets <= Decimal::ZERO {
         return alerts;
     }
     // Tier order, the cushion first; the first of equal values wins, as Stream.max keeps it.
-    let mut biggest: Option<&TierAccount> = None;
+    // A property counts for its equity, on the same base as the total. That base is the sum of
+    // what is owned, an overdrawn account or an underwater property counting for zero: against the
+    // net total, the other lines could weigh more than 100 %.
+    let mut biggest: Option<(&TierAccount, Decimal)> = None;
+    let mut owned = jmax(tally.daily_cash, Decimal::ZERO);
     for account in cushion_accounts
         .iter()
         .chain(tiers.iter().flat_map(|t| &t.accounts))
     {
-        if biggest.is_none_or(|b| account.value_eur > b.value_eur) {
-            biggest = Some(account);
+        let gross = jmax(account.value_eur, Decimal::ZERO);
+        let equity = match debts.get_mut(&account.account_id) {
+            Some(debt) => {
+                let deducted = jmin(*debt, gross);
+                *debt -= deducted;
+                gross - deducted
+            }
+            None => gross,
+        };
+        owned += equity;
+        if biggest.is_none_or(|(_, value)| equity > value) {
+            biggest = Some((account, equity));
         }
     }
-    if let Some(b) = biggest {
-        let share = percent_of(b.value_eur, total_assets);
+    if let Some((account, equity)) = biggest {
+        let share = percent_of(equity, owned);
         if share > d(40, 0) {
             alerts.push(Alert {
                 code: "SINGLE_ASSET_CONCENTRATION",
-                label: Some(b.name.clone()),
-                value_eur: scale2(b.value_eur),
+                label: Some(account.name.clone()),
+                value_eur: scale2(equity),
                 percent: scale2(share),
             });
         }
     }
     for tier in INVESTMENT_TIERS {
-        if by_tier[index(tier)].is_zero() {
+        if tally.by_tier[index(tier)].is_zero() {
             alerts.push(Alert {
                 code: "EMPTY_TIER",
                 label: Some(tier.as_str().to_owned()),

@@ -16,6 +16,7 @@ use crate::AppState;
 use crate::error::{AppError, AppResult};
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::bank_import::{self, DEFAULT_INITIAL_HISTORY_DAYS, TransactionData, clip};
+use crate::ledger::categorize;
 use crate::ledger::decimal::{HALF_UP, set_scale};
 use crate::ledger::holdings as holding_rows;
 use crate::ledger::model::{Account, AccountType, HoldingDraft};
@@ -368,12 +369,15 @@ async fn upsert_account(
     let ctx = SnapshotContext { prices, today, now };
     valuation::upsert_snapshot_from_native(&mut *conn, &ctx, &account, data.balance, today).await?;
     let rows = to_transactions(&data.transactions, &account.currency);
+    let knowledge_base = state.ledger.knowledge_base_on(&mut *conn).await?;
+    let ctx = categorize::load_context_on(&mut *conn, knowledge_base, member_id, now).await?;
     bank_import::import_provided(
         &mut *conn,
         &account,
         &rows,
         today,
         DEFAULT_INITIAL_HISTORY_DAYS,
+        &ctx,
         now,
     )
     .await?;

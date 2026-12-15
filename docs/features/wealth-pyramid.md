@@ -1,6 +1,6 @@
 # Feature: Wealth pyramid (Analysis)
 
-> Last updated: 2026-12-01
+> Last updated: 2026-12-15
 
 ## Context
 
@@ -143,9 +143,13 @@ which no edit to a target can silence:
 
 | Code | Fires when |
 |---|---|
-| `SINGLE_ASSET_CONCENTRATION` | one account is more than 40 % of total assets |
+| `SINGLE_ASSET_CONCENTRATION` | one account is more than 40 % of what is owned; a property counts for its equity (value minus its linked loans, the member's share of each, floored at zero) |
 | `EMPTY_TIER` | an investment tier holds exactly zero — an absence, not a small gap |
 | `CUSHION_OVERFUNDED` | coverage above 1.20 **and** the excess is more than 1 % of total assets |
+
+The concentration share is taken on the sum of those lines, each floored at zero, not on
+`totalAssetsEur`: an underwater property or an overdrawn account lowers the net total, and the
+other lines would then weigh more than 100 %. Property lines in `tiers[].accounts` stay gross.
 
 Two conditions on the last one, not one: an alert that fires on a thousand euros of surplus on a
 quarter-million stops being read.

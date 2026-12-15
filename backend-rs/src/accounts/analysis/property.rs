@@ -22,6 +22,8 @@ pub struct PropertyDebt {
     pub paper: Decimal,
     /// loanToValue in percent, 2 places; None without a physical property.
     pub loan_to_value: Option<Decimal>,
+    /// What is owed on each property or SCPI account, unscaled, zero without a loan.
+    pub by_account: HashMap<i64, Decimal>,
 }
 
 pub async fn visible_property_debt(
@@ -36,18 +38,23 @@ pub async fn visible_property_debt(
     let mut gross_total = Decimal::ZERO;
     let mut debt_total = Decimal::ZERO;
     let mut paper_debt = Decimal::ZERO;
+    let mut by_account = HashMap::new();
     for account in visible {
         let share = shares.get(&account.id).copied().unwrap_or_default();
         match account.account_type {
             AccountType::Scpi if share > Decimal::ZERO => {
-                paper_debt += loans_for(conn, prices, account, member_id, today).await?;
+                let debt = loans_for(conn, prices, account, member_id, today).await?;
+                paper_debt += debt;
+                by_account.insert(account.id, debt);
             }
             AccountType::RealEstate if share > Decimal::ZERO => {
                 let live = valuation::valuation_from_batch(prices, account, batch, today)
                     .await
                     .live_eur;
                 gross_total += weigh(live, share);
-                debt_total += loans_for(conn, prices, account, member_id, today).await?;
+                let debt = loans_for(conn, prices, account, member_id, today).await?;
+                debt_total += debt;
+                by_account.insert(account.id, debt);
             }
             _ => {}
         }
@@ -58,6 +65,7 @@ pub async fn visible_property_debt(
         outstanding: scale2(debt_total),
         paper: scale2(paper_debt),
         loan_to_value,
+        by_account,
     })
 }
 

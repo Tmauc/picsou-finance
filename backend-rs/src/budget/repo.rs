@@ -219,6 +219,17 @@ impl Movement {
         self.category(refs)
             .is_some_and(|c| c.kind == CategoryKind::Transfer)
     }
+
+    /// What the row adds to spending, None when it is income. A credit in an EXPENSE category is a
+    /// refund: it takes its amount off that category, as the envelopes do.
+    pub fn spent(&self, refs: &Refs) -> Option<Decimal> {
+        let refund = || {
+            self.category(refs)
+                .is_some_and(|c| c.kind == CategoryKind::Expense)
+        };
+        (self.amount < Decimal::ZERO || (self.amount > Decimal::ZERO && refund()))
+            .then(|| super::jdec::negate(self.amount))
+    }
 }
 
 pub(super) enum Selection {

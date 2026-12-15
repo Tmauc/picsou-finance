@@ -564,6 +564,9 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
                     spend)       Flow Bars)      spent)
 ```
 
+SimpleFIN rows take the same path: `bank_import` categorizes the rows it is about to insert, and
+never touches a stored one, so a category already set survives every sync.
+
 ## Technical choices
 
 | Choice | Why | Rejected alternative |
@@ -614,6 +617,13 @@ Enable Banking sync ─▶ SyncService.fetchTransactions ─▶ dedup ─▶ per
   lower-cased and accent/apostrophe-free; they are matched against `MerchantNormalizer.matchKey`,
   *not* the raw bank string or the display label. PHRASE aliases are tried before WORD so a
   sub-brand (`uber eats`) outranks its parent (`uber`).
+- **A credit in an `EXPENSE` category is a refund, not income.** `Movement::spent` (`budget/repo.rs`)
+  decides the side of a row and `Sides` (`budget/flow.rs`) nets refunds per leaf category, for
+  Cashflow, the flow and the spending breakdown alike. What refunds exceed the category's spending
+  by moves to income under that category, so no band is ever negative and `income - expense` stays
+  the sum of the rows. Uncategorized rows still split by sign. Totals net over the whole period and
+  each `series` bucket over its own cycle: a refund booked a cycle after its purchase makes the
+  buckets add up to more than the totals on both sides, with the same net.
 - **Transfers are excluded** from cashflow/flow/envelopes but **feed allocation** — a transfer is a
   move between your own accounts, not spending.
 - **Allocation stock uses the same EUR valuation as the dashboard (`liveBalanceEur`)**: FX, ticker

@@ -1,5 +1,5 @@
-//! CashflowService: income, expense and net over the current cycle or the year to date, split by
-//! sign (uncategorized rows count) and bucketed per pay cycle, transfers left out.
+//! CashflowService: income, expense and net over the current cycle or the year to date (the split
+//! is [`Sides`], uncategorized rows count), bucketed per pay cycle, transfers left out.
 
 use axum::extract::State;
 use chrono::NaiveDate;
@@ -7,6 +7,7 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 
 use super::cycle::{self, CashflowPeriod, CycleRange};
+use super::flow::Sides;
 use super::params::Params;
 use super::repo::{self, Selection};
 use super::{jdec, settings};
@@ -52,8 +53,7 @@ pub struct CashflowResponse {
 
 struct Accumulator {
     cycle: CycleRange,
-    income: Decimal,
-    expense: Decimal,
+    sides: Sides,
 }
 
 pub async fn compute(
@@ -87,11 +87,14 @@ pub async fn compute_request(
                 .into_iter()
                 .map(|cycle| Accumulator {
                     cycle,
-                    income: Decimal::ZERO,
-                    expense: Decimal::ZERO,
+                    sides: Sides::default(),
                 })
                 .collect()
         };
+    // The period nets refunds over its whole length, as the flow and the breakdown do, so its
+    // totals can be lower than the buckets' on both sides (a refund booked a cycle later); the net
+    // is the same.
+    let mut whole = Sides::default();
     for tx in rows
         .iter()
         .filter(|tx| refs.accounts.contains_key(&tx.account_id) && !tx.is_transfer(&refs))
@@ -102,33 +105,28 @@ pub async fn compute_request(
             None => {
                 buckets.push(Accumulator {
                     cycle,
-                    income: Decimal::ZERO,
-                    expense: Decimal::ZERO,
+                    sides: Sides::default(),
                 });
                 buckets.len() - 1
             }
         };
-        let bucket = &mut buckets[index];
-        if tx.amount.is_sign_negative() && !tx.amount.is_zero() {
-            bucket.expense += jdec::negate(tx.amount);
-        } else {
-            bucket.income += tx.amount;
-        }
+        buckets[index].sides.add(tx, &refs);
+        whole.add(tx, &refs);
     }
-    let mut income = Decimal::ZERO;
-    let mut expense = Decimal::ZERO;
+    let whole = whole.settle();
+    let (income, expense) = (whole.total_income, whole.total_expense);
     let series = buckets
-        .iter()
+        .into_iter()
         .map(|b| {
-            income += b.income;
-            expense += b.expense;
+            let sides = b.sides.settle();
+            let (income, expense) = (sides.total_income, sides.total_expense);
             CashflowBucket {
                 start: b.cycle.start,
                 end: b.cycle.end,
                 label: b.cycle.start.format("%Y-%m").to_string(),
-                income: b.income,
-                expense: b.expense,
-                net: b.income - b.expense,
+                income,
+                expense,
+                net: income - expense,
             }
         })
         .collect();

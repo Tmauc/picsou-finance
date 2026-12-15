@@ -81,6 +81,32 @@ describe('accountPnlAt / accountInvestedAt', () => {
     expect(accountInvestedAt(zeroed, p)).toBe(300000)
   })
 
+  it('returns 0 invested and 0 PnL for a property when pre-purchase value is zero or non-positive', () => {
+    const flat = account('REAL_ESTATE', { costBasis: 270000, purchaseDate: '2024-06-15' })
+    const empty = point(0, 0, 0)
+    expect(accountPnlAt(flat, empty)).toBe(0)
+    expect(accountInvestedAt(flat, empty)).toBe(0)
+    expect(accountPnlAt(flat, empty, '2018-01-01')).toBe(0)
+    expect(accountInvestedAt(flat, empty, '2018-01-01')).toBe(0)
+  })
+
+  it('returns 0 invested and 0 PnL for dates strictly before purchaseDate, and normal values from purchaseDate onward', () => {
+    const coOwned = {
+      ...account('REAL_ESTATE', { costBasis: 270000, purchaseDate: '2024-06-15' }),
+      sharePercent: 50,
+    }
+    const positive = point(150000, 150000, 0)
+
+    expect(accountPnlAt(coOwned, positive, '2024-06-14')).toBe(0)
+    expect(accountInvestedAt(coOwned, positive, '2024-06-14')).toBe(0)
+
+    expect(accountPnlAt(coOwned, positive, '2024-06-15')).toBe(15000)
+    expect(accountInvestedAt(coOwned, positive, '2024-06-15')).toBe(135000)
+
+    expect(accountPnlAt(coOwned, positive, '2025-01-01')).toBe(15000)
+    expect(accountInvestedAt(coOwned, positive, '2025-01-01')).toBe(135000)
+  })
+
   it('treats an SCPI account as any other basis-less account', () => {
     const scpi = account('SCPI')
     const p = point(50000, 50000, 0)

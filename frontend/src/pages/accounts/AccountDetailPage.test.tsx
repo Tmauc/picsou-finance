@@ -83,16 +83,19 @@ vi.mock('@/components/shared/AccountTypeBadge', () => ({ AccountTypeBadge: () =>
 vi.mock('@/components/shared/CurrencyDisplay', () => ({
   CurrencyDisplay: ({ value }: { value: number }) => <span>{value}</span>,
 }))
-vi.mock('@/components/shared/BalanceHistoryChart', () => ({ BalanceHistoryChart: () => null }))
 vi.mock('@/components/shared/NetWorthChart', () => ({
   NetWorthChart: ({
+    data,
+    range,
     ranges,
     onRangeChange,
   }: {
+    data: Array<{ date: string }>
+    range: string
     ranges?: string[]
     onRangeChange?: (r: '7D' | '1M' | '3M' | 'YTD' | '1Y' | 'ALL') => void
   }) => (
-    <div data-testid="account-net-worth-chart" data-ranges={ranges?.join(',') ?? ''}>
+    <div data-testid="account-net-worth-chart" data-ranges={ranges?.join(',') ?? ''} data-range={range} data-first={data[0]?.date}>
       <button type="button" onClick={() => onRangeChange?.('ALL')}>switch-all</button>
     </div>
   ),
@@ -915,5 +918,24 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'switch-all' }))
     expect(hooks.useHistory).toHaveBeenCalledWith([42], 1200)
+  })
+  it('charts the whole balance history of an account without holdings, up to ALL', () => {
+    hooks.useAccount.mockReturnValue({ data: { ...PER_ACCOUNT, type: 'CHECKING' as const }, isLoading: false })
+    hooks.useAccountHistory.mockReturnValue({
+      data: [
+        { id: 1, date: '2017-03-01', balance: 500 },
+        { id: 2, date: '2026-01-01', balance: 9987 },
+      ],
+    })
+    renderPath('/accounts/42')
+
+    // The API answers 12 months when `from` is missing.
+    expect(hooks.useAccountHistory).toHaveBeenCalledWith(42, '1970-01-01')
+    const chart = screen.getByTestId('account-net-worth-chart')
+    expect(chart).toHaveAttribute('data-first', '2017-03-01')
+    expect(chart).toHaveAttribute('data-range', '1Y')
+
+    fireEvent.click(screen.getByRole('button', { name: 'switch-all' }))
+    expect(screen.getByTestId('account-net-worth-chart')).toHaveAttribute('data-range', 'ALL')
   })
 })

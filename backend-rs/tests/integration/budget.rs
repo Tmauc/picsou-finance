@@ -426,7 +426,7 @@ async fn budget_totals_only_include_the_members_visible_non_neutral_rows() {
 }
 
 #[tokio::test]
-async fn cashflow_splits_by_sign_excludes_transfers_and_buckets_per_cycle() {
+async fn cashflow_splits_uncategorized_rows_by_sign_excludes_transfers_and_buckets_per_cycle() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;
     let transfer = c.category("Move", "TRANSFER", None).await;
@@ -478,6 +478,129 @@ async fn cashflow_splits_by_sign_excludes_transfers_and_buckets_per_cycle() {
         r.json()["detail"],
         "Failed to convert 'anchor' with value: 'nope'"
     );
+}
+
+fn node<'a>(flow: &'a Value, key: &str) -> Option<(&'a Value, Decimal)> {
+    let index = flow["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|n| n["key"] == key)?;
+    let link = flow["links"].as_array().unwrap().iter().find(|l| {
+        (l["source"] == index || l["target"] == index) && flow["nodes"][index]["type"] != "HUB"
+    })?;
+    Some((&flow["nodes"][index], d(&num(&link["value"]))))
+}
+
+#[tokio::test]
+async fn a_refund_in_an_expense_category_lowers_the_spending_and_is_no_income() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let health = c.category("Health", "EXPENSE", None).await;
+    let salary = c.category("Pay", "INCOME", None).await;
+    c.tx(&checking, "2026-01-03", "-100", "Dentist", Some(health))
+        .await;
+    c.tx(&checking, "2026-01-05", "40", "Insurer", Some(health))
+        .await;
+
+    let cf = c.get("/api/cashflow").await;
+    for figures in [&cf, &cf["series"][0]] {
+        assert_eq!(d(&num(&figures["income"])), d("0"));
+        assert_eq!(d(&num(&figures["expense"])), d("60"));
+        assert_eq!(d(&num(&figures["net"])), d("-60"));
+    }
+    let spending = c.get("/api/spending/by-category").await;
+    assert_eq!(d(&num(&spending["totalExpense"])), d("60"));
+    assert_eq!(spending["categories"].as_array().unwrap().len(), 1);
+    assert_eq!(d(&num(&spending["categories"][0]["amount"])), d("60"));
+    assert_eq!(d(&num(&spending["categories"][0]["share"])), d("1"));
+    let flow = c.get("/api/cashflow/flow").await;
+    assert_eq!(d(&num(&flow["income"])), d("0"));
+    assert_eq!(d(&num(&flow["expense"])), d("60"));
+    let key = format!("cat:{health}");
+    let (health_node, value) = node(&flow, &key).unwrap();
+    assert_eq!((&health_node["type"], value), (&json!("EXPENSE"), d("60")));
+
+    // Credits in an INCOME category, or in none, stay income.
+    c.tx(&checking, "2026-01-06", "2000", "Salary", Some(salary))
+        .await;
+    c.tx(&checking, "2026-01-07", "5", "Unknown", None).await;
+    let cf = c.get("/api/cashflow").await;
+    assert_eq!(d(&num(&cf["income"])), d("2005"));
+    assert_eq!(d(&num(&cf["expense"])), d("60"));
+}
+
+#[tokio::test]
+async fn refunds_above_the_spending_of_their_category_become_income() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let shopping = c.category("Shop", "EXPENSE", None).await;
+    let food = c.category("Food", "EXPENSE", None).await;
+    // The refund comes one cycle after the purchase, with 20 more.
+    c.tx(&checking, "2025-12-20", "-80", "Shoes", Some(shopping))
+        .await;
+    c.tx(&checking, "2026-01-05", "100", "Return", Some(shopping))
+        .await;
+    c.tx(&checking, "2026-01-06", "-30", "Market", Some(food))
+        .await;
+
+    let query = "period=CUSTOM&from=2025-12-01&to=2026-01-31";
+    let cf = c.get(&format!("/api/cashflow?{query}")).await;
+    let flow = c.get(&format!("/api/cashflow/flow?{query}")).await;
+    for figures in [&cf, &flow] {
+        assert_eq!(d(&num(&figures["income"])), d("20"));
+        assert_eq!(d(&num(&figures["expense"])), d("30"));
+        assert_eq!(d(&num(&figures["net"])), d("-10"));
+    }
+    let key = format!("cat:{shopping}");
+    let (shop_node, value) = node(&flow, &key).unwrap();
+    assert_eq!((&shop_node["type"], value), (&json!("INCOME"), d("20")));
+    let spending = c.get(&format!("/api/spending/by-category?{query}")).await;
+    assert_eq!(d(&num(&spending["totalExpense"])), d("30"));
+    assert_eq!(spending["categories"].as_array().unwrap().len(), 1);
+
+    // Each cycle nets its own rows, and none goes below zero.
+    let sides: Vec<_> = cf["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| (d(&num(&b["income"])), d(&num(&b["expense"]))))
+        .collect();
+    assert_eq!(sides, [(d("0"), d("80")), (d("100"), d("30"))]);
+}
+
+#[tokio::test]
+async fn a_refund_is_weighed_by_the_personal_share_and_the_account_ownership() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    picsou::db::query(
+        "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+         VALUES ($1, $2, 50, now(), now())",
+    )
+    .bind(joint.id)
+    .bind(c.member)
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+    let health = c.category("Health", "EXPENSE", None).await;
+    c.tx(&checking, "2026-01-03", "-100", "Dentist", Some(health))
+        .await;
+    c.tx(&joint, "2026-01-04", "40", "Insurer", Some(health))
+        .await;
+    c.tx(&checking, "2026-01-05", "30", "Top-up", Some(health))
+        .await;
+    picsou::db::query(
+        "UPDATE \"transaction\" SET personal_share_percent = 10 WHERE description = 'Top-up'",
+    )
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+
+    // 100 - 40 x 50 % - 30 x 10 %
+    let cf = c.get("/api/cashflow").await;
+    assert_eq!(d(&num(&cf["expense"])), d("77"));
+    assert_eq!(d(&num(&cf["income"])), d("0"));
 }
 
 #[tokio::test]
