@@ -1,4 +1,6 @@
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
+import { DateInput } from '@/components/shared/DateInput'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { CashflowPeriod } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
@@ -18,7 +20,7 @@ export function ColorDot({ color, className }: { color?: string | null; classNam
   )
 }
 
-/** Cycle / YTD segmented toggle, shared by the cashflow and allocation views. */
+/** Cycle / YTD / All / Custom segmented toggle shared by budget views. */
 export function PeriodToggle({
   value,
   onChange,
@@ -29,10 +31,62 @@ export function PeriodToggle({
   const { t } = useTranslation()
   return (
     <Tabs value={value} onValueChange={(v) => onChange(v as CashflowPeriod)}>
-      <TabsList>
-        <TabsTrigger value="CYCLE">{t('budget.period.cycle')}</TabsTrigger>
-        <TabsTrigger value="YTD">{t('budget.period.ytd')}</TabsTrigger>
+      <TabsList className="max-w-full">
+        <TabsTrigger value="CYCLE" className="min-w-0 flex-none whitespace-nowrap px-3">
+          {t('budget.period.cycle')}
+        </TabsTrigger>
+        <TabsTrigger value="YTD" className="min-w-0 flex-none whitespace-nowrap px-3">
+          {t('budget.period.ytd')}
+        </TabsTrigger>
+        <TabsTrigger
+          value="ALL"
+          title={t('budget.period.allTooltip')}
+          className="min-w-0 flex-none whitespace-nowrap px-3"
+        >
+          {t('budget.period.all')}
+        </TabsTrigger>
+        <TabsTrigger
+          value="CUSTOM"
+          title={t('budget.period.customTooltip')}
+          className="min-w-0 flex-none whitespace-nowrap px-3"
+        >
+          {t('budget.period.custom')}
+        </TabsTrigger>
       </TabsList>
     </Tabs>
+  )
+}
+
+/** Inline custom date range picker shown when `period === 'CUSTOM'`. */
+export function CustomRangeInputs({
+  from,
+  to,
+  onFromChange,
+  onToChange,
+}: {
+  from: string
+  to: string
+  onFromChange: (value: string) => void
+  onToChange: (value: string) => void
+}) {
+  const { t } = useTranslation()
+  const baseId = useId()
+  const fromId = `${baseId}-from`
+  const toId = `${baseId}-to`
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-1.5">
+        <label htmlFor={fromId} className="text-xs text-muted-foreground shrink-0">
+          {t('transactions.filterFrom')}
+        </label>
+        <DateInput id={fromId} value={from} onChange={onFromChange} className="w-36" />
+      </div>
+      <div className="flex items-center gap-1.5">
+        <label htmlFor={toId} className="text-xs text-muted-foreground shrink-0">
+          {t('transactions.filterTo')}
+        </label>
+        <DateInput id={toId} value={to} onChange={onToChange} className="w-36" />
+      </div>
+    </div>
   )
 }

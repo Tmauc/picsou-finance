@@ -10,9 +10,9 @@ import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { flowWithoutTransfers, hasTransferMovements } from '@/components/shared/flow-utils'
 import { useCashflowFlow, useSpendingByCategory } from '@/features/budget/hooks'
-import type { CashflowPeriod, CategorySpend } from '@/types/api'
+import type { CategorySpend } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
-import { PeriodToggle } from './budget-utils'
+import { CustomRangeInputs, PeriodToggle } from './budget-utils'
 import { PeriodNavigator } from './PeriodNavigator'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
@@ -179,11 +179,20 @@ function ParentGroupRows({ group, total }: { group: ParentGroup; total: number }
 
 export function SpendingPage() {
   const { t } = useTranslation()
-  const [period, setPeriod] = useState<CashflowPeriod>('CYCLE')
+  const {
+    period,
+    setPeriod,
+    anchor,
+    setAnchor,
+    customFrom,
+    setCustomFrom,
+    customTo,
+    setCustomTo,
+    customRange,
+  } = useBudgetPeriod()
   const [includeTransfers, setIncludeTransfers] = useState(true)
-  const { anchor, setAnchor } = useBudgetPeriod()
-  const flow = useCashflowFlow(period, anchor)
-  const breakdown = useSpendingByCategory(period, anchor)
+  const flow = useCashflowFlow(period, anchor, customRange)
+  const breakdown = useSpendingByCategory(period, anchor, customRange)
 
   const showTransferToggle = flow.data ? hasTransferMovements(flow.data) : false
   const displayedFlow = flow.data
@@ -204,6 +213,14 @@ export function SpendingPage() {
           to={flow.data?.to}
           onAnchorChange={setAnchor}
         />
+        {period === 'CUSTOM' && (
+          <CustomRangeInputs
+            from={customFrom}
+            to={customTo}
+            onFromChange={setCustomFrom}
+            onToChange={setCustomTo}
+          />
+        )}
         <PeriodToggle value={period} onChange={(p) => { setPeriod(p); setAnchor(undefined) }} />
       </div>
 

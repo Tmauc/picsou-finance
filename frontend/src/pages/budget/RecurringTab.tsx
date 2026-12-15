@@ -1,15 +1,19 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CalendarCheck, Plus, ArrowsClockwise, Repeat } from '@phosphor-icons/react'
+import { CalendarCheck, CaretDown, CaretRight, Plus, ArrowsClockwise, Repeat } from '@phosphor-icons/react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
+  useBudgetSettings,
   useDetectRecurring,
+  useMerchantLogoUrl,
   useRecurring,
   useRecurringCalendar,
 } from '@/features/budget/hooks'
@@ -20,6 +24,7 @@ import { formatBankLabel } from '@/lib/bank-label'
 import { SubscriptionCard } from './SubscriptionCard'
 import { RecurringForm } from './RecurringForm'
 import { ActivityFeed } from './ActivityFeed'
+import { RecurringCalendarView } from './RecurringCalendarView'
 import { recurringSummary } from './recurring-summary'
 
 /** Group upcoming occurrences by `yyyy-MM` for a compact agenda. */
@@ -40,6 +45,9 @@ export function RecurringTab() {
   const money = useMoney()
   const locale = i18n?.resolvedLanguage ?? i18n?.language ?? getLocale()
   const { data: series, isLoading, isError: seriesError, refetch: refetchSeries } = useRecurring()
+  const { data: budgetSettings } = useBudgetSettings()
+  const logoUrlFor = useMerchantLogoUrl()
+  const showMerchantLogos = budgetSettings?.logoFetchEnabled ?? false
   const detect = useDetectRecurring()
   const {
     data: calendarItems,
@@ -50,6 +58,16 @@ export function RecurringTab() {
     total,
   } = useGroupedCalendar(90)
   const [formOpen, setFormOpen] = useState(false)
+  const [ignoredOpen, setIgnoredOpen] = useState(false)
+  const [upcomingView, setUpcomingView] = useState<'list' | 'calendar'>('list')
+
+  const { activeSeries, ignoredSeries } = useMemo(() => {
+    const all = series ?? []
+    return {
+      activeSeries: all.filter((s) => s.status !== 'IGNORED'),
+      ignoredSeries: all.filter((s) => s.status === 'IGNORED'),
+    }
+  }, [series])
 
   const summary = useMemo(
     () => recurringSummary(series ?? [], calendarItems, new Date()),
@@ -137,7 +155,7 @@ export function RecurringTab() {
           {!isLoading && seriesError && (
             <ErrorState message={t('budget.recurring.error')} onRetry={() => void refetchSeries()} />
           )}
-          {!isLoading && !seriesError && (series?.length ?? 0) === 0 && (
+          {!isLoading && !seriesError && activeSeries.length === 0 && (
             <EmptyState
               className="py-8"
               icon={<Repeat className="size-8" />}
@@ -145,9 +163,33 @@ export function RecurringTab() {
               description={t('budget.recurring.noUpcomingHint')}
             />
           )}
-          {!isLoading && !seriesError && (series?.length ?? 0) > 0 && (
+          {!isLoading && !seriesError && activeSeries.length > 0 && (
             <div className="divide-y divide-border/60">
-              {series!.map((s) => <SubscriptionCard key={s.id} series={s} />)}
+              {activeSeries.map((s) => <SubscriptionCard key={s.id} series={s} />)}
+            </div>
+          )}
+          {!isLoading && !seriesError && ignoredSeries.length > 0 && (
+            <div className={cn(activeSeries.length > 0 && 'mt-4 border-t border-border/60 pt-3')}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={ignoredOpen}
+                onClick={() => setIgnoredOpen((prev) => !prev)}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                {ignoredOpen ? (
+                  <CaretDown className="size-4" aria-hidden="true" />
+                ) : (
+                  <CaretRight className="size-4" aria-hidden="true" />
+                )}
+                {t('budget.recurring.ignoredSection', { count: ignoredSeries.length })}
+              </Button>
+              {ignoredOpen && (
+                <div className="mt-2 divide-y divide-border/60 opacity-80">
+                  {ignoredSeries.map((s) => <SubscriptionCard key={s.id} series={s} />)}
+                </div>
+              )}
             </div>
           )}
         </CardContent>
@@ -155,15 +197,28 @@ export function RecurringTab() {
 
       {/* Upcoming schedule */}
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base">{t('budget.recurring.upcoming')}</CardTitle>
+          <Tabs
+            value={upcomingView}
+            onValueChange={(v) => setUpcomingView(v as 'list' | 'calendar')}
+          >
+            <TabsList>
+              <TabsTrigger value="list" className="min-w-0 flex-none whitespace-nowrap px-3">
+                {t('budget.recurring.viewList')}
+              </TabsTrigger>
+              <TabsTrigger value="calendar" className="min-w-0 flex-none whitespace-nowrap px-3">
+                {t('budget.recurring.viewCalendar')}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
         </CardHeader>
         <CardContent>
           {calLoading && <Skeleton className="h-24 w-full rounded-xl" />}
           {!calLoading && calError && (
             <ErrorState message={t('budget.recurring.error')} onRetry={() => void refetchCal()} />
           )}
-          {!calLoading && !calError && total === 0 && (
+          {!calLoading && !calError && upcomingView === 'list' && total === 0 && (
             <EmptyState
               className="py-8"
               icon={<CalendarCheck className="size-8" />}
@@ -171,7 +226,23 @@ export function RecurringTab() {
               description={t('budget.recurring.noUpcomingHint')}
             />
           )}
-          {!calLoading && !calError && total > 0 && (
+          {!calLoading && !calError && upcomingView === 'calendar' && total === 0 && activeSeries.length === 0 && (
+            <EmptyState
+              className="py-8"
+              icon={<CalendarCheck className="size-8" />}
+              title={t('budget.recurring.noUpcoming')}
+              description={t('budget.recurring.noUpcomingHint')}
+            />
+          )}
+          {!calLoading && !calError && upcomingView === 'calendar' && (total > 0 || activeSeries.length > 0) && (
+            <RecurringCalendarView
+              series={activeSeries}
+              calendarItems={calendarItems}
+              showMerchantLogos={showMerchantLogos}
+              logoUrlFor={logoUrlFor}
+            />
+          )}
+          {!calLoading && !calError && upcomingView === 'list' && total > 0 && (
             <div className="space-y-5">
               {[...groups.entries()].map(([ym, occs]) => (
                 <div key={ym}>
@@ -207,6 +278,16 @@ export function RecurringTab() {
                           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-xs font-semibold text-foreground tabular-nums">
                             {new Date(`${occ.dueDate}T00:00:00`).getDate()}
                           </span>
+                          {showMerchantLogos && (
+                            <MerchantAvatar
+                              label={title}
+                              color={occ.merchantColor}
+                              monogram={occ.merchantMonogram}
+                              logoUrl={logoUrlFor(occ.merchantBrandId)}
+                              size="sm"
+                              shape="rounded"
+                            />
+                          )}
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <p

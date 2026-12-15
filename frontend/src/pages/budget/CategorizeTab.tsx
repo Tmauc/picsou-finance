@@ -225,6 +225,7 @@ const InboxRow = memo(function InboxRow({
         <MerchantAvatar
           label={title}
           logoUrl={logoUrl}
+          shape="rounded"
         />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-foreground" title={rawLabel}>

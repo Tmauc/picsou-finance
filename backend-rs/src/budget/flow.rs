@@ -9,7 +9,7 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 
 use super::categories::require;
-use super::cycle::{self, CashflowPeriod};
+use super::cycle::CashflowPeriod;
 use super::params::Params;
 use super::repo::{self, Movement, Refs, Selection};
 use super::{jdec, settings};
@@ -314,8 +314,26 @@ pub async fn flow(
     period: CashflowPeriod,
     today: NaiveDate,
 ) -> AppResult<CashflowFlowResponse> {
+    flow_request(
+        state,
+        member_id,
+        super::params::PeriodRequest {
+            period,
+            anchor: today,
+            from: None,
+            to: None,
+        },
+    )
+    .await
+}
+
+pub async fn flow_request(
+    state: &AppState,
+    member_id: i64,
+    req: super::params::PeriodRequest,
+) -> AppResult<CashflowFlowResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
-    let (from, to) = cycle::range(period, today, day);
+    let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
     let (rows, refs) = repo::movements(state, member_id, from, to, Selection::All).await?;
     let mut income = Tally::default();
     let mut expense = Tally::default();
@@ -555,8 +573,26 @@ pub async fn spending_by_category(
     period: CashflowPeriod,
     today: NaiveDate,
 ) -> AppResult<SpendingByCategoryResponse> {
+    spending_by_category_request(
+        state,
+        member_id,
+        super::params::PeriodRequest {
+            period,
+            anchor: today,
+            from: None,
+            to: None,
+        },
+    )
+    .await
+}
+
+pub async fn spending_by_category_request(
+    state: &AppState,
+    member_id: i64,
+    req: super::params::PeriodRequest,
+) -> AppResult<SpendingByCategoryResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
-    let (from, to) = cycle::range(period, today, day);
+    let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
     let (rows, refs) = repo::movements(state, member_id, from, to, Selection::All).await?;
     let mut expense = Tally::default();
     let mut total = Decimal::ZERO;
@@ -649,9 +685,29 @@ pub async fn category_detail(
     period: CashflowPeriod,
     today: NaiveDate,
 ) -> AppResult<SpendingDetailResponse> {
+    category_detail_request(
+        state,
+        member_id,
+        category_id,
+        super::params::PeriodRequest {
+            period,
+            anchor: today,
+            from: None,
+            to: None,
+        },
+    )
+    .await
+}
+
+pub async fn category_detail_request(
+    state: &AppState,
+    member_id: i64,
+    category_id: i64,
+    req: super::params::PeriodRequest,
+) -> AppResult<SpendingDetailResponse> {
     let category = require(&state.db, category_id, member_id).await?;
     let day = settings::cycle_start_day(&state.db, member_id).await?;
-    let (from, to) = cycle::range(period, today, day);
+    let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
     let children = repo::children(&state.db, member_id, category_id).await?;
     let mut ids = vec![category_id];
     ids.extend(children.iter().map(|c| c.id));
@@ -660,11 +716,12 @@ pub async fn category_detail(
         repo::accounts_in_categories_between(&state.db, &account_ids, &ids, from, to).await?;
     repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
     let refs = Refs::load(&state.db, &rows).await?;
+    let kb = state.ledger.knowledge_base(&state.db).await?;
     let mut total = Decimal::ZERO;
     let mut per_child: HashMap<i64, (Decimal, i32)> = HashMap::new();
     let mut transactions = Vec::with_capacity(rows.len());
     for tx in &rows {
-        let Some(resp) = refs.response(tx) else {
+        let Some(resp) = refs.response(tx).map(|r| r.with_resolved_brand(&kb)) else {
             continue;
         };
         let account_share = shares.get(&tx.account_id).copied().unwrap_or_default();
@@ -716,10 +773,8 @@ async fn flow_handler(
     auth: Auth,
     params: Params,
 ) -> AppResult<axum::Json<CashflowFlowResponse>> {
-    let (period, anchor) = params.period_and_anchor(state.clock.today())?;
-    Ok(axum::Json(
-        flow(&state, auth.member_id, period, anchor).await?,
-    ))
+    let req = params.period_request(state.clock.today())?;
+    Ok(axum::Json(flow_request(&state, auth.member_id, req).await?))
 }
 
 async fn by_category_handler(
@@ -727,9 +782,9 @@ async fn by_category_handler(
     auth: Auth,
     params: Params,
 ) -> AppResult<axum::Json<SpendingByCategoryResponse>> {
-    let (period, anchor) = params.period_and_anchor(state.clock.today())?;
+    let req = params.period_request(state.clock.today())?;
     Ok(axum::Json(
-        spending_by_category(&state, auth.member_id, period, anchor).await?,
+        spending_by_category_request(&state, auth.member_id, req).await?,
     ))
 }
 
@@ -739,8 +794,8 @@ async fn category_detail_handler(
     Path(category_id): Path<i64>,
     params: Params,
 ) -> AppResult<axum::Json<SpendingDetailResponse>> {
-    let (period, anchor) = params.period_and_anchor(state.clock.today())?;
+    let req = params.period_request(state.clock.today())?;
     Ok(axum::Json(
-        category_detail(&state, auth.member_id, category_id, period, anchor).await?,
+        category_detail_request(&state, auth.member_id, category_id, req).await?,
     ))
 }

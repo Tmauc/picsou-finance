@@ -21,7 +21,8 @@ use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
 use crate::ledger::access;
 use crate::ledger::accounts;
-use crate::ledger::model::{AccountType, Category, RecurringCadence};
+use crate::ledger::merchants::{self, KnowledgeBase};
+use crate::ledger::model::{AccountType, Category, MerchantBrand, RecurringCadence};
 use crate::ledger::sync_values::java_trim;
 use crate::routes::Routes;
 
@@ -319,6 +320,9 @@ pub struct RecurringSeriesResponse {
     pub share_percent: Option<Decimal>,
     #[serde(with = "jdec::option")]
     pub raw_amount: Option<Decimal>,
+    pub merchant_brand_id: Option<i64>,
+    pub merchant_color: Option<String>,
+    pub merchant_monogram: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,11 +331,26 @@ struct ShareMeta {
     raw_amount: Decimal,
 }
 
+fn resolve_brand<'a>(
+    kb: &'a KnowledgeBase,
+    counterparty: Option<&str>,
+    label: &str,
+) -> Option<&'a MerchantBrand> {
+    counterparty
+        .and_then(|c| kb.find_match(&merchants::match_key(c)))
+        .or_else(|| kb.find_match(&merchants::match_key(label)))
+        .or_else(|| {
+            let normalized = merchants::normalize(counterparty, Some(label));
+            kb.find_match(&merchants::match_key(&normalized))
+        })
+}
+
 /// RecurringSeriesResponse.from: without a reference date the urgency is SCHEDULED.
 fn response(
     s: &Series,
     today: Option<NaiveDate>,
     share: Option<ShareMeta>,
+    brand: Option<&MerchantBrand>,
 ) -> RecurringSeriesResponse {
     RecurringSeriesResponse {
         id: s.id,
@@ -356,6 +375,9 @@ fn response(
         runtime_status: runtime_status(s.next_due_date, today, s.cadence),
         share_percent: share.map(|m| m.share_percent),
         raw_amount: share.map(|m| m.raw_amount),
+        merchant_brand_id: brand.map(|b| b.id),
+        merchant_color: brand.and_then(|b| b.color.clone()),
+        merchant_monogram: brand.and_then(|b| b.monogram.clone()),
     }
 }
 
@@ -446,9 +468,13 @@ pub async fn list_for(
     let today = state.clock.today();
     let mut series = series_of_member(&state.db, member_id, status).await?;
     let share_meta = apply_series_shares(&state.db, member_id, &mut series).await?;
+    let kb = state.ledger.knowledge_base(&state.db).await?;
     Ok(series
         .iter()
-        .map(|s| response(s, Some(today), share_meta.get(&s.id).copied()))
+        .map(|s| {
+            let brand = resolve_brand(&kb, s.counterparty.as_deref(), &s.label);
+            response(s, Some(today), share_meta.get(&s.id).copied(), brand)
+        })
         .collect())
 }
 
@@ -564,6 +590,9 @@ pub struct RecurringOccurrenceResponse {
     pub share_percent: Option<Decimal>,
     #[serde(with = "jdec::option")]
     pub raw_amount: Option<Decimal>,
+    pub merchant_brand_id: Option<i64>,
+    pub merchant_color: Option<String>,
+    pub merchant_monogram: Option<String>,
 }
 
 /// Projects confirmed, non-stale series from today through today + horizon, plus credit-card
@@ -588,6 +617,7 @@ pub async fn upcoming(
     let mut confirmed =
         series_of_member(&state.db, member_id, Some(RecurringStatus::Confirmed)).await?;
     let share_meta = apply_series_shares(&state.db, member_id, &mut confirmed).await?;
+    let kb = state.ledger.knowledge_base(&state.db).await?;
     for s in confirmed {
         let Some(mut due) = s.next_due_date else {
             continue;
@@ -599,6 +629,7 @@ pub async fn upcoming(
             due = next(s.cadence, due);
         }
         let meta = share_meta.get(&s.id).copied();
+        let brand = resolve_brand(&kb, s.counterparty.as_deref(), &s.label);
         let mut guard = 0;
         while due <= end && guard < 400 {
             occurrences.push(RecurringOccurrenceResponse {
@@ -615,6 +646,9 @@ pub async fn upcoming(
                 credit_card_payment: false,
                 share_percent: meta.map(|m| m.share_percent),
                 raw_amount: meta.map(|m| m.raw_amount),
+                merchant_brand_id: brand.map(|b| b.id),
+                merchant_color: brand.and_then(|b| b.color.clone()),
+                merchant_monogram: brand.and_then(|b| b.monogram.clone()),
             });
             if due == NaiveDate::MAX {
                 break;
@@ -644,6 +678,7 @@ pub async fn upcoming(
             } else {
                 (None, None)
             };
+            let brand = resolve_brand(&kb, Some(&account.name), &account.name);
             occurrences.push(RecurringOccurrenceResponse {
                 series_id: -account.id,
                 label: account.name.clone(),
@@ -658,6 +693,9 @@ pub async fn upcoming(
                 credit_card_payment: true,
                 share_percent,
                 raw_amount,
+                merchant_brand_id: brand.map(|b| b.id),
+                merchant_color: brand.and_then(|b| b.color.clone()),
+                merchant_monogram: brand.and_then(|b| b.monogram.clone()),
             });
         }
     }
@@ -745,7 +783,12 @@ pub async fn create(
     };
     req.apply(&state, auth.member_id, &mut s).await?;
     s.id = save(&state.db, auth.member_id, &s, state.clock.now()).await?;
-    Ok((StatusCode::CREATED, axum::Json(response(&s, None, None))))
+    let kb = state.ledger.knowledge_base(&state.db).await?;
+    let brand = resolve_brand(&kb, s.counterparty.as_deref(), &s.label);
+    Ok((
+        StatusCode::CREATED,
+        axum::Json(response(&s, None, None, brand)),
+    ))
 }
 
 pub async fn update(
@@ -757,7 +800,9 @@ pub async fn update(
     let mut s = require_series(&state, id, auth.member_id).await?;
     req.apply(&state, auth.member_id, &mut s).await?;
     save(&state.db, auth.member_id, &s, state.clock.now()).await?;
-    Ok(axum::Json(response(&s, None, None)))
+    let kb = state.ledger.knowledge_base(&state.db).await?;
+    let brand = resolve_brand(&kb, s.counterparty.as_deref(), &s.label);
+    Ok(axum::Json(response(&s, None, None, brand)))
 }
 
 async fn set_status(
@@ -771,7 +816,9 @@ async fn set_status(
     save(&state.db, member_id, &s, state.clock.now()).await?;
     let share_meta =
         apply_series_shares(&state.db, member_id, std::slice::from_mut(&mut s)).await?;
-    Ok(response(&s, None, share_meta.get(&s.id).copied()))
+    let kb = state.ledger.knowledge_base(&state.db).await?;
+    let brand = resolve_brand(&kb, s.counterparty.as_deref(), &s.label);
+    Ok(response(&s, None, share_meta.get(&s.id).copied(), brand))
 }
 
 pub async fn confirm(
@@ -812,10 +859,13 @@ pub async fn undo(
     save(&state.db, auth.member_id, &s, state.clock.now()).await?;
     let share_meta =
         apply_series_shares(&state.db, auth.member_id, std::slice::from_mut(&mut s)).await?;
+    let kb = state.ledger.knowledge_base(&state.db).await?;
+    let brand = resolve_brand(&kb, s.counterparty.as_deref(), &s.label);
     Ok(axum::Json(response(
         &s,
         Some(state.clock.today()),
         share_meta.get(&s.id).copied(),
+        brand,
     )))
 }
 
@@ -876,7 +926,7 @@ mod tests {
         let mut s = sample_series("-1932.58");
         let meta = weigh_series(&mut s, "100.00".parse().unwrap());
         assert!(meta.is_none());
-        let dto = response(&s, None, meta);
+        let dto = response(&s, None, meta, None);
         assert!(dto.share_percent.is_none());
         assert!(dto.raw_amount.is_none());
         let json = serde_json::to_value(&dto).unwrap();
@@ -889,7 +939,7 @@ mod tests {
     fn partial_ownership_weights_amount_and_serializes_share_percent_and_raw_amount() {
         let mut s = sample_series("-1932.58");
         let meta = weigh_series(&mut s, "50.000".parse().unwrap());
-        let dto = response(&s, None, meta);
+        let dto = response(&s, None, meta, None);
         assert_eq!(dto.expected_amount.to_string(), "-966.29");
         assert_eq!(
             dto.share_percent.map(|d| d.to_string()),

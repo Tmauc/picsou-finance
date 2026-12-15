@@ -9,7 +9,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Serialize;
 
-use super::cycle::{self, CashflowPeriod};
+use super::cycle::CashflowPeriod;
 use super::params::Params;
 use super::repo::{self, Selection};
 use super::{jdec, settings};
@@ -224,8 +224,26 @@ pub async fn compute(
     period: CashflowPeriod,
     today: NaiveDate,
 ) -> AppResult<AllocationResponse> {
+    compute_request(
+        state,
+        member_id,
+        super::params::PeriodRequest {
+            period,
+            anchor: today,
+            from: None,
+            to: None,
+        },
+    )
+    .await
+}
+
+pub async fn compute_request(
+    state: &AppState,
+    member_id: i64,
+    req: super::params::PeriodRequest,
+) -> AppResult<AllocationResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
-    let (from, to) = cycle::range(period, today, day);
+    let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
     let stock = stock(state, member_id).await?;
     let total_stock = stock.iter().fold(Decimal::ZERO, |acc, s| acc + s.amount);
     let contributions = contributions(state, member_id, from, to).await?;
@@ -248,8 +266,8 @@ async fn allocation(
     auth: Auth,
     params: Params,
 ) -> AppResult<axum::Json<AllocationResponse>> {
-    let (period, anchor) = params.period_and_anchor(state.clock.today())?;
+    let req = params.period_request(state.clock.today())?;
     Ok(axum::Json(
-        compute(&state, auth.member_id, period, anchor).await?,
+        compute_request(&state, auth.member_id, req).await?,
     ))
 }

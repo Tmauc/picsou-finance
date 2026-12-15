@@ -66,9 +66,10 @@ export function BudgetLayout() {
         })}
       </nav>
 
-      {/* Provider mounts outside the keyed div so the anchor survives tab switches.
-          The keyed div still remounts per path (entrance animation, local page state reset)
-          but BudgetPeriodProvider stays alive for the whole /budget section. */}
+      {/* Provider mounts outside the keyed div so the active period filter (mode, anchor,
+          custom range) survives tab switches and category drill-downs. The keyed div still
+          remounts per path (entrance animation, local page state reset) while
+          BudgetPeriodProvider stays alive for the whole /budget section. */}
       <BudgetPeriodProvider>
         <div key={location.pathname} className="animate-in fade-in-0 slide-in-from-bottom-1 duration-300">
           <Outlet />

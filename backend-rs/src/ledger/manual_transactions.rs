@@ -179,6 +179,33 @@ impl TransactionResponse {
             peer_loan_link,
         }
     }
+
+    /// Resolves `merchant_brand_id` from the offline knowledge base when the stored row has none,
+    /// so transactions synced before new brands were added still get opt-in merchant logos.
+    pub fn with_resolved_brand(mut self, kb: &crate::ledger::merchants::KnowledgeBase) -> Self {
+        if self.merchant_brand_id.is_none() {
+            let brand = self
+                .merchant_label
+                .as_deref()
+                .and_then(|s| kb.find_match(&crate::ledger::merchants::match_key(s)))
+                .or_else(|| {
+                    self.counterparty
+                        .as_deref()
+                        .and_then(|s| kb.find_match(&crate::ledger::merchants::match_key(s)))
+                })
+                .or_else(|| {
+                    let normalized = crate::ledger::merchants::normalize(
+                        self.counterparty.as_deref(),
+                        Some(&self.description),
+                    );
+                    kb.find_match(&crate::ledger::merchants::match_key(&normalized))
+                });
+            if let Some(b) = brand {
+                self.merchant_brand_id = Some(b.id);
+            }
+        }
+        self
+    }
 }
 
 /// What the writes read besides the database: prices for the ledger's FX, and the clock.

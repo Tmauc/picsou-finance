@@ -12,10 +12,13 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
 import {
+  useBudgetSettings,
   useConfirmRecurring,
   useDeleteRecurring,
   useIgnoreRecurring,
+  useMerchantLogoUrl,
 } from '@/features/budget/hooks'
 import { formatApiError } from '@/lib/errors'
 import { POSITIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
@@ -38,6 +41,9 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
   const ignore = useIgnoreRecurring()
   const remove = useDeleteRecurring()
   const [editOpen, setEditOpen] = useState(false)
+  const { data: budgetSettings } = useBudgetSettings()
+  const logoUrlFor = useMerchantLogoUrl()
+  const showMerchantLogo = budgetSettings?.logoFetchEnabled ?? false
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const busy = confirm.isPending || ignore.isPending || remove.isPending
@@ -84,11 +90,22 @@ export function SubscriptionCard({ series }: { series: RecurringSeries }) {
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3.5 first:pt-0 last:pb-0">
-      <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-foreground">
-        {isIncome
-          ? <ArrowDownLeft className={cn('size-4', POSITIVE_AMOUNT_CLASS)} aria-hidden="true" />
-          : <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden="true" />}
-      </div>
+      {showMerchantLogo ? (
+        <MerchantAvatar
+          label={title}
+          color={series.merchantColor}
+          monogram={series.merchantMonogram}
+          logoUrl={logoUrlFor(series.merchantBrandId)}
+          size="md"
+          shape="rounded"
+        />
+      ) : (
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-foreground">
+          {isIncome
+            ? <ArrowDownLeft className={cn('size-4', POSITIVE_AMOUNT_CLASS)} aria-hidden="true" />
+            : <ArrowUpRight className="size-4 text-muted-foreground" aria-hidden="true" />}
+        </div>
+      )}
 
       <div className="min-w-0 flex-1 basis-48">
         <div className="flex flex-wrap items-center gap-2">

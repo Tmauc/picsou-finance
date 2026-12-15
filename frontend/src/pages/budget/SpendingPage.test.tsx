@@ -1,9 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { CashflowFlowResponse } from '@/types/api'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CashflowFlowResponse, CashflowPeriod } from '@/types/api'
+import { useAppStore } from '@/stores/app-store'
 import { BudgetPeriodProvider } from './BudgetPeriodContext'
 
 const LABELS: Record<string, string> = {
@@ -19,11 +20,21 @@ const LABELS: Record<string, string> = {
   'budget.flow.node.addedToBalance': 'Ajouté au solde',
   'budget.flow.node.addedToBalanceHint': 'Inclut les liquidités issues de retraits ou virements.',
   'budget.flow.node.shortfall': 'Pris sur le solde',
+  'budget.period.cycle': 'Cycle',
+  'budget.period.ytd': 'Année',
+  'budget.period.all': 'Tout',
+  'budget.period.allTooltip': 'Depuis toujours',
+  'budget.period.custom': 'Perso',
+  'budget.period.customTooltip': 'Période personnalisée',
+  'transactions.filterFrom': 'Du',
+  'transactions.filterTo': 'Au',
+  'common.back': 'Retour',
 }
 
 const hooks = vi.hoisted(() => ({
   useCashflowFlow: vi.fn(),
   useSpendingByCategory: vi.fn(),
+  useCategoryDetail: vi.fn(),
   refetchFlow: vi.fn(),
 }))
 
@@ -38,11 +49,53 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/features/budget/hooks', () => ({
   useCashflowFlow: hooks.useCashflowFlow,
   useSpendingByCategory: hooks.useSpendingByCategory,
+  useCategoryDetail: hooks.useCategoryDetail,
+  useCategories: () => ({ data: [] }),
+  useCategorize: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateTransactionShare: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useMerchantLogoUrl: () => () => null,
+}))
+
+vi.mock('@/components/shared/TransactionsList', () => ({
+  TransactionsList: () => <div data-testid="transactions-list" />,
 }))
 
 vi.mock('./PeriodNavigator', () => ({
-  PeriodNavigator: () => <div data-testid="period-navigator" />,
+  PeriodNavigator: ({
+    period,
+    onAnchorChange,
+  }: {
+    period: CashflowPeriod
+    onAnchorChange: (anchorIso: string) => void
+  }) =>
+    period === 'ALL' || period === 'CUSTOM' ? null : (
+      <div data-testid="period-navigator">
+        <button
+          type="button"
+          onClick={() => onAnchorChange(period === 'YTD' ? '2025-12-31' : '2025-04-01')}
+        >
+          select-past-anchor
+        </button>
+      </div>
+    ),
 }))
+
+beforeAll(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  })
+})
 
 vi.stubGlobal(
   'ResizeObserver',
@@ -59,6 +112,7 @@ vi.stubGlobal(
 )
 
 const { SpendingPage } = await import('./SpendingPage')
+const { CategoryDetailPage } = await import('./CategoryDetailPage')
 
 function renderPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -198,7 +252,7 @@ describe('SpendingPage savings and transfers toggle', () => {
     // Client-side projection only: no refetch and query parameters stay untouched.
     expect(hooks.refetchFlow).not.toHaveBeenCalled()
     for (const call of hooks.useCashflowFlow.mock.calls) {
-      expect(call).toEqual(['CYCLE', undefined])
+      expect(call).toEqual(['CYCLE', undefined, undefined])
     }
   })
 
@@ -221,5 +275,168 @@ describe('SpendingPage savings and transfers toggle', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByText('Aucun flux à afficher sur cette période.')).not.toBeInTheDocument()
     expect(container.querySelector('svg')).not.toBeNull()
+  })
+})
+
+/** Mirrors BudgetLayout's keyed remount wrapper around `<Outlet />`. */
+function KeyedBudgetRoutes() {
+  const location = useLocation()
+  return (
+    <div key={location.pathname}>
+      <Routes>
+        <Route path="/budget/spending" element={<SpendingPage />} />
+        <Route path="/budget/spending/:categoryId" element={<CategoryDetailPage />} />
+      </Routes>
+    </div>
+  )
+}
+
+function renderBudgetDrillApp() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/budget/spending']}>
+        <BudgetPeriodProvider>
+          <KeyedBudgetRoutes />
+        </BudgetPeriodProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+function selectPeriodTab(name: string) {
+  const tab = screen.getByRole('tab', { name })
+  fireEvent.mouseDown(tab, { button: 0, ctrlKey: false })
+  fireEvent.click(tab)
+}
+
+describe('SpendingPage period filter preservation on category drill-down', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear()
+    hooks.useCashflowFlow.mockReset()
+    hooks.useSpendingByCategory.mockReset()
+    hooks.useCategoryDetail.mockReset()
+
+    setFlowData(NO_TRANSFERS_FLOW)
+    hooks.useSpendingByCategory.mockReturnValue({
+      data: {
+        period: 'CYCLE',
+        from: '2026-01-01',
+        to: '2026-01-31',
+        totalExpense: 1500,
+        categories: [
+          {
+            categoryId: 42,
+            slug: 'credit',
+            name: 'Crédit',
+            color: '#6366f1',
+            icon: null,
+            amount: 900,
+            count: 3,
+            share: 0.6,
+            parentId: null,
+            parentName: null,
+            parentColor: null,
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+    hooks.useCategoryDetail.mockImplementation((categoryId: number, period: CashflowPeriod) => ({
+      data: {
+        categoryId,
+        name: categoryId === 43 ? 'Crédit immo' : 'Crédit',
+        color: '#6366f1',
+        period,
+        total: 900,
+        count: 3,
+        from: '2025-01-01',
+        to: '2025-12-31',
+        children:
+          categoryId === 42
+            ? [{ categoryId: 43, name: 'Crédit immo', color: '#818cf8', total: 900, count: 3 }]
+            : [],
+        transactions: [],
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    }))
+  })
+
+  it('preserves YTD (Année) and its selected year anchor across category, subcategory, and back navigation', () => {
+    renderBudgetDrillApp()
+
+    selectPeriodTab('Année')
+    fireEvent.click(screen.getByRole('button', { name: 'select-past-anchor' }))
+    expect(hooks.useSpendingByCategory).toHaveBeenLastCalledWith('YTD', '2025-12-31', undefined)
+
+    fireEvent.click(screen.getByRole('link', { name: /Crédit/ }))
+
+    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(42, 'YTD', '2025-12-31', undefined)
+    expect(screen.getByRole('tab', { name: 'Année' })).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.click(screen.getByRole('link', { name: /Crédit immo/ }))
+
+    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(43, 'YTD', '2025-12-31', undefined)
+    expect(screen.getByRole('tab', { name: 'Année' })).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.click(screen.getByRole('link', { name: 'Retour' }))
+
+    expect(hooks.useCashflowFlow).toHaveBeenLastCalledWith('YTD', '2025-12-31', undefined)
+    expect(hooks.useSpendingByCategory).toHaveBeenLastCalledWith('YTD', '2025-12-31', undefined)
+    expect(screen.getByRole('tab', { name: 'Année' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('preserves ALL (Tout) when clicking a category and returning', () => {
+    renderBudgetDrillApp()
+
+    selectPeriodTab('Tout')
+    expect(hooks.useSpendingByCategory).toHaveBeenLastCalledWith('ALL', undefined, undefined)
+
+    fireEvent.click(screen.getByRole('link', { name: /Crédit/ }))
+
+    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(42, 'ALL', undefined, undefined)
+    expect(screen.getByRole('tab', { name: 'Tout' })).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.click(screen.getByRole('link', { name: 'Retour' }))
+
+    expect(hooks.useCashflowFlow).toHaveBeenLastCalledWith('ALL', undefined, undefined)
+    expect(hooks.useSpendingByCategory).toHaveBeenLastCalledWith('ALL', undefined, undefined)
+    expect(screen.getByRole('tab', { name: 'Tout' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('preserves CUSTOM date range (from/to) when clicking a category and returning', () => {
+    const prevFormat = useAppStore.getState().dateFormat
+    useAppStore.getState().setDateFormat('iso')
+    try {
+      renderBudgetDrillApp()
+
+      selectPeriodTab('Perso')
+      fireEvent.change(screen.getByLabelText('Du'), { target: { value: '01-03-2025' } })
+      fireEvent.change(screen.getByLabelText('Au'), { target: { value: '30-09-2025' } })
+
+      const expectedRange = { from: '2025-03-01', to: '2025-09-30' }
+      expect(hooks.useSpendingByCategory).toHaveBeenLastCalledWith('CUSTOM', undefined, expectedRange)
+
+      fireEvent.click(screen.getByRole('link', { name: /Crédit/ }))
+
+      expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(42, 'CUSTOM', undefined, expectedRange)
+      expect(screen.getByRole('tab', { name: 'Perso' })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByLabelText('Du')).toHaveValue('01-03-2025')
+      expect(screen.getByLabelText('Au')).toHaveValue('30-09-2025')
+
+      fireEvent.click(screen.getByRole('link', { name: 'Retour' }))
+
+      expect(hooks.useCashflowFlow).toHaveBeenLastCalledWith('CUSTOM', undefined, expectedRange)
+      expect(hooks.useSpendingByCategory).toHaveBeenLastCalledWith('CUSTOM', undefined, expectedRange)
+      expect(screen.getByRole('tab', { name: 'Perso' })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByLabelText('Du')).toHaveValue('01-03-2025')
+      expect(screen.getByLabelText('Au')).toHaveValue('30-09-2025')
+    } finally {
+      useAppStore.getState().setDateFormat(prevFormat)
+    }
   })
 })

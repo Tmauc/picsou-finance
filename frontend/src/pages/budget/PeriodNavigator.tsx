@@ -35,6 +35,10 @@ export function PeriodNavigator({
   const { data: settings } = useBudgetSettings()
   const cycleStartDay = settings?.cycleStartDay ?? 1
 
+  if (period === 'ALL' || period === 'CUSTOM') {
+    return null
+  }
+
   const todayIso = getTodayIso()
   const currentYear = Number(todayIso.slice(0, 4))
   const locale = getLocale()

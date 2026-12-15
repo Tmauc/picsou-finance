@@ -296,4 +296,18 @@ describe('PeriodNavigator', () => {
       })
     })
   })
+
+  describe('ALL and CUSTOM periods', () => {
+    it('renders nothing for ALL and CUSTOM periods', () => {
+      const { container: allContainer } = render(
+        <PeriodNavigator period="ALL" onAnchorChange={vi.fn()} />,
+      )
+      expect(allContainer.firstChild).toBeNull()
+
+      const { container: customContainer } = render(
+        <PeriodNavigator period="CUSTOM" onAnchorChange={vi.fn()} />,
+      )
+      expect(customContainer.firstChild).toBeNull()
+    })
+  })
 })

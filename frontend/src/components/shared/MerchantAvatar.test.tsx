@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MerchantAvatar } from './MerchantAvatar'
 
 describe('MerchantAvatar', () => {
@@ -38,5 +38,19 @@ describe('MerchantAvatar', () => {
   it('picks dark text on a light brand colour for contrast', () => {
     render(<MerchantAvatar label="Snow" color="#ffffff" />)
     expect(screen.getByText('SN')).toHaveStyle({ color: '#1a1a1a' })
+  })
+
+  it('renders logo image when logoUrl is provided and falls back cleanly on load error', () => {
+    const { container } = render(
+      <MerchantAvatar label="Netflix" monogram="N" logoUrl="/api/merchants/42/logo" shape="rounded" />,
+    )
+    const img = container.querySelector('img')
+    expect(img).not.toBeNull()
+    expect(img).toHaveAttribute('src', '/api/merchants/42/logo')
+    expect(screen.getByText('N').className).toContain('rounded-lg')
+
+    fireEvent.error(img!)
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.getByText('N')).toBeInTheDocument()
   })
 })

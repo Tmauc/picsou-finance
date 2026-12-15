@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   ignoreMutate: vi.fn(),
   deleteMutateAsync: vi.fn(),
   updateMutate: vi.fn(),
+  logoFetchEnabled: false,
 }))
 
 vi.mock('react-i18next', () => ({
@@ -27,6 +28,9 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 vi.mock('@/features/budget/hooks', () => ({
+  useBudgetSettings: () => ({ data: { logoFetchEnabled: mocks.logoFetchEnabled } }),
+  useMerchantLogoUrl: () => (brandId: number | null | undefined) =>
+    mocks.logoFetchEnabled && brandId != null ? `/api/merchants/${brandId}/logo` : null,
   useConfirmRecurring: () => ({ mutate: mocks.confirmMutate, isPending: false }),
   useIgnoreRecurring: () => ({ mutate: mocks.ignoreMutate, isPending: false }),
   useDeleteRecurring: () => ({ mutateAsync: mocks.deleteMutateAsync, isPending: false }),
@@ -66,6 +70,7 @@ describe('SubscriptionCard', () => {
     mocks.ignoreMutate.mockReset()
     mocks.deleteMutateAsync.mockReset().mockResolvedValue(undefined)
     mocks.updateMutate.mockReset()
+    mocks.logoFetchEnabled = false
   })
 
   it('says a series was confirmed automatically, with the detector confidence', () => {
@@ -244,6 +249,50 @@ describe('SubscriptionCard', () => {
     expect(screen.getByText(/50\s?%/)).toBeInTheDocument()
     expect(screen.getByText(/^budget\.recurring\.ofRawAmount:.*1\D?932[.,]58/)).toBeInTheDocument()
     expect(screen.getByText(/966[.,]29/)).toBeInTheDocument()
+  })
+
+  it('shows the merchant logo badge when logoFetchEnabled is ON and hides it when OFF', () => {
+    mocks.logoFetchEnabled = false
+    const { container, rerender } = render(
+      <SubscriptionCard
+        series={series({
+          label: 'Netflix',
+          merchantBrandId: 42,
+          merchantColor: '#E50914',
+          merchantMonogram: 'N',
+        })}
+      />,
+    )
+    expect(container.querySelector('img')).toBeNull()
+
+    mocks.logoFetchEnabled = true
+    rerender(
+      <SubscriptionCard
+        series={series({
+          label: 'Netflix',
+          merchantBrandId: 42,
+          merchantColor: '#E50914',
+          merchantMonogram: 'N',
+        })}
+      />,
+    )
+    const img = container.querySelector('img')
+    expect(img).not.toBeNull()
+    expect(img).toHaveAttribute('src', '/api/merchants/42/logo')
+  })
+
+  it('falls back to a monogram badge when logoFetchEnabled is ON but the merchant has no brand id', () => {
+    mocks.logoFetchEnabled = true
+    const { container } = render(
+      <SubscriptionCard
+        series={series({
+          label: 'Local Gym',
+          merchantBrandId: null,
+        })}
+      />,
+    )
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.getByText('LG')).toBeInTheDocument()
   })
 
   it('omits share badge and raw amount when series is fully owned', () => {

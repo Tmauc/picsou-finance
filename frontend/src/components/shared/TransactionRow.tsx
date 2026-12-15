@@ -65,6 +65,7 @@ export const TransactionRow = memo(function TransactionRow({ transaction: tx, lo
           label={label}
           logoUrl={logoUrlFor?.(tx.merchantBrandId)}
           size="sm"
+          shape="rounded"
         />
         <div className="min-w-0">
           <div className="flex items-center gap-2">

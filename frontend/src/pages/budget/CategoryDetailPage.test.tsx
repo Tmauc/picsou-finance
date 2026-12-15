@@ -48,6 +48,8 @@ function renderPage(entry = '/budget/spending/12') {
 
 describe('CategoryDetailPage back control', () => {
   beforeEach(() => {
+    window.sessionStorage.clear()
+    hooks.useCategoryDetail.mockReset()
     hooks.useCategoryDetail.mockReturnValue({
       data: {
         categoryId: 12,

@@ -1952,7 +1952,7 @@ export type RecurringRuntimeStatus = 'STALE' | 'LATE' | 'DUE_SOON' | 'SCHEDULED'
 /** The kind of change surfaced in the recurring "what changed" activity feed. */
 export type RecurringActivityType = 'AUTO_CONFIRMED' | 'PRICE_CHANGE'
 export type AssetClass = 'CURRENT' | 'SAVINGS' | 'INVESTMENT' | 'OTHER'
-export type CashflowPeriod = 'CYCLE' | 'YTD'
+export type CashflowPeriod = 'CYCLE' | 'YTD' | 'ALL' | 'CUSTOM'
 
 export interface Category {
   id: number
@@ -2327,6 +2327,9 @@ export interface RecurringSeries {
   runtimeStatus: RecurringRuntimeStatus
   sharePercent?: number              // ownership share (< 100) when backed by a co-owned account
   rawAmount?: number                 // unweighted 100% expected amount (signed)
+  merchantBrandId?: number | null    // resolved offline merchant brand id (for opt-in logos)
+  merchantColor?: string | null      // brand colour hex from the merchant KB
+  merchantMonogram?: string | null   // brand monogram from the merchant KB
 }
 
 export interface RecurringSeriesRequest {
@@ -2352,6 +2355,9 @@ export interface RecurringOccurrence {
   creditCardPayment?: boolean
   sharePercent?: number
   rawAmount?: number
+  merchantBrandId?: number | null
+  merchantColor?: string | null
+  merchantMonogram?: string | null
 }
 
 /**

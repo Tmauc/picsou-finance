@@ -18,6 +18,8 @@ beforeAll(() => {
 
 const recurringMocks = vi.hoisted(() => ({
   createState: { mutate: vi.fn(), isPending: false, error: null as unknown },
+  logoFetchEnabled: false,
+  seriesData: [] as Array<Record<string, unknown>>,
   calendarData: [{
     seriesId: 1,
     dueDate: '2026-10-01',
@@ -36,16 +38,21 @@ vi.mock('react-i18next', () => ({
         ? 'Miles gagnés ce cycle'
         : opts && 'amount' in opts
           ? `${key}:${String(opts.amount)}`
-          : key,
+          : opts && 'count' in opts
+            ? `${key}:${String(opts.count)}`
+            : key,
     i18n: { resolvedLanguage: 'fr' },
   }),
 }))
 vi.mock('@/features/budget/hooks', () => ({
+  useBudgetSettings: () => ({ data: { logoFetchEnabled: recurringMocks.logoFetchEnabled } }),
+  useMerchantLogoUrl: () => (brandId: number | null | undefined) =>
+    recurringMocks.logoFetchEnabled && brandId != null ? `/api/merchants/${brandId}/logo` : null,
   useCategories: () => ({ data: [] }),
   useCreateRecurring: () => recurringMocks.createState,
   useUpdateRecurring: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useDetectRecurring: () => ({ mutate: vi.fn(), isPending: false }),
-  useRecurring: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
+  useRecurring: () => ({ data: recurringMocks.seriesData, isLoading: false, isError: false, refetch: vi.fn() }),
   useRecurringCalendar: () => ({
     data: recurringMocks.calendarData,
     isLoading: false, isError: false, refetch: vi.fn(),
@@ -53,13 +60,17 @@ vi.mock('@/features/budget/hooks', () => ({
 }))
 vi.mock('@/components/shared/CurrencyDisplay', () => ({ CurrencyDisplay: () => <span>75 EUR</span> }))
 vi.mock('./ActivityFeed', () => ({ ActivityFeed: () => null }))
-vi.mock('./SubscriptionCard', () => ({ SubscriptionCard: () => null }))
+vi.mock('./SubscriptionCard', () => ({
+  SubscriptionCard: ({ series }: { series: { label: string } }) => <div>{series.label}</div>,
+}))
 
 afterEach(() => {
   cleanup()
   document.documentElement.lang = ''
   useAppStore.getState().setHideAmounts(false)
   recurringMocks.createState = { mutate: vi.fn(), isPending: false, error: null }
+  recurringMocks.logoFetchEnabled = false
+  recurringMocks.seriesData = []
   recurringMocks.calendarData = [{
     seriesId: 1,
     dueDate: '2026-10-01',
@@ -154,4 +165,75 @@ it('shows share badge and raw amount on weighted upcoming occurrences only', () 
   render(<RecurringTab />)
   expect(screen.getByText(/50\s?%/)).toBeInTheDocument()
   expect(screen.getAllByText(/^budget\.recurring\.ofRawAmount:/)).toHaveLength(1)
+})
+
+it('collapses ignored recurring series below active ones and reveals them on toggle', () => {
+  recurringMocks.seriesData = [
+    {
+      id: 1,
+      label: 'Active Streaming',
+      expectedAmount: -15,
+      cadence: 'MONTHLY',
+      status: 'CONFIRMED',
+      runtimeStatus: 'SCHEDULED',
+      variable: false,
+      autoConfirmed: false,
+    },
+    {
+      id: 2,
+      label: 'Ignored Old Gym',
+      expectedAmount: -30,
+      cadence: 'MONTHLY',
+      status: 'IGNORED',
+      runtimeStatus: 'SCHEDULED',
+      variable: false,
+      autoConfirmed: false,
+    },
+  ]
+  render(<RecurringTab />)
+
+  expect(screen.getByText('Active Streaming')).toBeInTheDocument()
+  expect(screen.queryByText('Ignored Old Gym')).not.toBeInTheDocument()
+
+  const toggle = screen.getByRole('button', { name: 'budget.recurring.ignoredSection:1' })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText('Ignored Old Gym')).toBeInTheDocument()
+
+  fireEvent.click(toggle)
+  expect(screen.queryByText('Ignored Old Gym')).not.toBeInTheDocument()
+})
+
+it('toggles upcoming payments between List and Calendar views', () => {
+  recurringMocks.seriesData = [
+    {
+      id: 1,
+      label: 'Netflix',
+      expectedAmount: -15,
+      cadence: 'MONTHLY',
+      status: 'CONFIRMED',
+      nextDueDate: '2026-12-10',
+      runtimeStatus: 'SCHEDULED',
+      variable: false,
+      autoConfirmed: false,
+    },
+  ]
+  render(<RecurringTab />)
+
+  const listTab = screen.getByRole('tab', { name: 'budget.recurring.viewList' })
+  const calendarTab = screen.getByRole('tab', { name: 'budget.recurring.viewCalendar' })
+  expect(listTab).toHaveAttribute('aria-selected', 'true')
+  expect(screen.queryByRole('button', { name: 'budget.recurring.calendar.nextMonth' })).not.toBeInTheDocument()
+
+  fireEvent.mouseDown(calendarTab)
+  fireEvent.click(calendarTab)
+  expect(calendarTab).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('button', { name: 'budget.recurring.calendar.nextMonth' })).toBeInTheDocument()
+
+  fireEvent.mouseDown(listTab)
+  fireEvent.click(listTab)
+  expect(listTab).toHaveAttribute('aria-selected', 'true')
+  expect(screen.queryByRole('button', { name: 'budget.recurring.calendar.nextMonth' })).not.toBeInTheDocument()
 })

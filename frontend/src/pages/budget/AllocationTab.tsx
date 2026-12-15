@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Cell, Label, Pie, PieChart } from 'recharts'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -16,8 +15,7 @@ import { ErrorState } from '@/components/shared/ErrorState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PiggyBank } from '@phosphor-icons/react'
 import { useAllocation } from '@/features/budget/hooks'
-import type { CashflowPeriod } from '@/types/api'
-import { ColorDot, PeriodToggle } from './budget-utils'
+import { ColorDot, CustomRangeInputs, PeriodToggle } from './budget-utils'
 import { PeriodNavigator } from './PeriodNavigator'
 import { ASSET_CLASS_COLOR, ASSET_CLASS_LABEL_KEY } from './budget-meta'
 import { useBudgetPeriod } from './BudgetPeriodContext'
@@ -27,9 +25,18 @@ const chartConfig = { amount: { label: 'Amount' } } satisfies ChartConfig
 export function AllocationTab() {
   const { t } = useTranslation()
   const money = useMoney()
-  const [period, setPeriod] = useState<CashflowPeriod>('CYCLE')
-  const { anchor, setAnchor } = useBudgetPeriod()
-  const { data, isLoading, isError, refetch } = useAllocation(period, anchor)
+  const {
+    period,
+    setPeriod,
+    anchor,
+    setAnchor,
+    customFrom,
+    setCustomFrom,
+    customTo,
+    setCustomTo,
+    customRange,
+  } = useBudgetPeriod()
+  const { data, isLoading, isError, refetch } = useAllocation(period, anchor, customRange)
 
   const stockData = (data?.stock ?? []).map((s) => ({
     ...s,
@@ -47,6 +54,14 @@ export function AllocationTab() {
             to={data?.to}
             onAnchorChange={setAnchor}
           />
+          {period === 'CUSTOM' && (
+            <CustomRangeInputs
+              from={customFrom}
+              to={customTo}
+              onFromChange={setCustomFrom}
+              onToChange={setCustomTo}
+            />
+          )}
           <PeriodToggle value={period} onChange={(p) => { setPeriod(p); setAnchor(undefined) }} />
         </div>
       </div>

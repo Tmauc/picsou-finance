@@ -2606,3 +2606,140 @@ async fn per_transaction_personal_share_weights_budget_and_falls_back_to_account
     let cf_joint_override = c.get("/api/cashflow").await;
     assert_eq!(d(&num(&cf_joint_override["expense"])), d("123.45")); // 23.45 + 100% of 100
 }
+
+#[tokio::test]
+async fn budget_all_time_and_custom_date_range_periods() {
+    let c = ctx().await;
+
+    // With no transactions yet, ALL falls back to 1970-01-01..today with an empty series.
+    let empty_all = c.get("/api/cashflow?period=ALL").await;
+    assert_eq!(empty_all["period"], "ALL");
+    assert_eq!(empty_all["from"], "1970-01-01");
+    assert_eq!(empty_all["to"], "2026-01-15");
+    assert_eq!(empty_all["series"].as_array().unwrap().len(), 0);
+
+    let checking = c.account("Main Checking", AccountType::Checking).await;
+    let groceries = c.category("Groceries", "EXPENSE", None).await;
+    let salary = c.category("Salary", "INCOME", None).await;
+
+    // Transactions spanning 2024, 2025 and 2026.
+    c.tx(
+        &checking,
+        "2024-06-10",
+        "1000.00",
+        "Old Salary",
+        Some(salary),
+    )
+    .await;
+    c.tx(
+        &checking,
+        "2024-06-12",
+        "-200.00",
+        "Old Market",
+        Some(groceries),
+    )
+    .await;
+    c.tx(
+        &checking,
+        "2025-11-15",
+        "-150.00",
+        "Nov Market",
+        Some(groceries),
+    )
+    .await;
+    c.tx(
+        &checking,
+        "2026-01-05",
+        "2000.00",
+        "Jan Salary",
+        Some(salary),
+    )
+    .await;
+    c.tx(
+        &checking,
+        "2026-01-10",
+        "-50.00",
+        "Jan Market",
+        Some(groceries),
+    )
+    .await;
+
+    // ALL (case-insensitive) spans earliest tx (2024-06-10) to today (2026-01-15).
+    let cf_all = c.get("/api/cashflow?period=all").await;
+    assert_eq!(cf_all["period"], "ALL");
+    assert_eq!(cf_all["from"], "2024-06-10");
+    assert_eq!(cf_all["to"], "2026-01-15");
+    assert_eq!(d(&num(&cf_all["income"])), d("3000"));
+    assert_eq!(d(&num(&cf_all["expense"])), d("400"));
+    assert_eq!(d(&num(&cf_all["net"])), d("2600"));
+
+    let flow_all = c.get("/api/cashflow/flow?period=ALL").await;
+    assert_eq!(flow_all["period"], "ALL");
+    assert_eq!(d(&num(&flow_all["income"])), d("3000"));
+    assert_eq!(d(&num(&flow_all["expense"])), d("400"));
+
+    let spending_all = c.get("/api/spending/by-category?period=ALL").await;
+    assert_eq!(spending_all["period"], "ALL");
+    assert_eq!(d(&num(&spending_all["totalExpense"])), d("400"));
+
+    let detail_all = c
+        .get(&format!("/api/spending/category/{groceries}?period=ALL"))
+        .await;
+    assert_eq!(detail_all["period"], "ALL");
+    assert_eq!(d(&num(&detail_all["total"])), d("-400"));
+    assert_eq!(detail_all["count"], 3);
+
+    let txs_all = c.get("/api/transactions?period=ALL").await;
+    assert_eq!(txs_all.as_array().unwrap().len(), 5);
+
+    // Custom date range (2025-11-01..2025-12-31) includes only Nov Market (-150).
+    let cf_custom = c
+        .get("/api/cashflow?period=CUSTOM&from=2025-11-01&to=2025-12-31")
+        .await;
+    assert_eq!(cf_custom["period"], "CUSTOM");
+    assert_eq!(cf_custom["from"], "2025-11-01");
+    assert_eq!(cf_custom["to"], "2025-12-31");
+    assert_eq!(d(&num(&cf_custom["income"])), d("0"));
+    assert_eq!(d(&num(&cf_custom["expense"])), d("150"));
+
+    let flow_custom = c
+        .get("/api/cashflow/flow?from=2025-11-01&to=2025-12-31")
+        .await;
+    assert_eq!(flow_custom["period"], "CUSTOM");
+    assert_eq!(d(&num(&flow_custom["expense"])), d("150"));
+
+    let detail_custom = c
+        .get(&format!(
+            "/api/spending/category/{groceries}?from=2025-11-01&to=2025-12-31"
+        ))
+        .await;
+    assert_eq!(detail_custom["period"], "CUSTOM");
+    assert_eq!(d(&num(&detail_custom["total"])), d("-150"));
+    assert_eq!(detail_custom["count"], 1);
+
+    // Validation: from > to or incomplete custom range returns 400.
+    assert_eq!(
+        c.client
+            .get("/api/cashflow?from=2026-01-15&to=2025-01-01")
+            .send()
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        c.client
+            .get("/api/cashflow?from=2025-01-01")
+            .send()
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        c.client
+            .get("/api/cashflow?period=CUSTOM")
+            .send()
+            .await
+            .status,
+        400
+    );
+}

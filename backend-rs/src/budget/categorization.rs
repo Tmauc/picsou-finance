@@ -90,18 +90,34 @@ async fn search(
     auth: Auth,
     params: Params,
 ) -> AppResult<axum::Json<Vec<TransactionResponse>>> {
-    let from = params.required_date("from")?;
-    let to = params.required_date("to")?;
+    let period: Option<super::cycle::CashflowPeriod> = params.optional("period")?;
+    let (from, to) = if period == Some(super::cycle::CashflowPeriod::All)
+        && params.date("from")?.is_none()
+        && params.date("to")?.is_none()
+    {
+        let earliest = repo::earliest_transaction_date(&state.db, auth.member_id).await?;
+        super::cycle::all_time_range(earliest, state.clock.today())
+    } else {
+        let from = params.required_date("from")?;
+        let to = params.required_date("to")?;
+        if from > to {
+            return Err(AppError::BadRequest(
+                "'from' must be on or before 'to'".to_owned(),
+            ));
+        }
+        (from, to)
+    };
     let account_id = params.optional::<i64>("accountId")?;
     let category_id = params.optional::<i64>("categoryId")?;
     let rows = repo::search(&state.db, auth.member_id, from, to, account_id, category_id).await?;
     let refs = Refs::load(&state.db, &rows).await?;
+    let kb = state.ledger.knowledge_base(&state.db).await?;
     let ids: Vec<i64> = rows.iter().map(|t| t.id).collect();
     let mut links = peer_loan_links(&state, &ids).await?;
     Ok(axum::Json(
         rows.iter()
             .filter_map(|tx| {
-                let mut response = refs.response(tx)?;
+                let mut response = refs.response(tx)?.with_resolved_brand(&kb);
                 response.peer_loan_link = links.remove(&tx.id);
                 Some(response)
             })
@@ -115,8 +131,11 @@ pub async fn uncategorized(
 ) -> AppResult<axum::Json<Vec<TransactionResponse>>> {
     let rows = repo::uncategorized(&state.db, auth.member_id).await?;
     let refs = Refs::load(&state.db, &rows).await?;
+    let kb = state.ledger.knowledge_base(&state.db).await?;
     Ok(axum::Json(
-        rows.iter().filter_map(|tx| refs.response(tx)).collect(),
+        rows.iter()
+            .filter_map(|tx| refs.response(tx).map(|r| r.with_resolved_brand(&kb)))
+            .collect(),
     ))
 }
 
@@ -304,8 +323,12 @@ pub async fn patch_transaction(
     conn.commit().await?;
 
     let refs = Refs::load(&state.db, std::slice::from_ref(&tx)).await?;
+    let kb = state.ledger.knowledge_base(&state.db).await?;
     let mut links = peer_loan_links(&state, &[tx.id]).await?;
-    let mut response = refs.response(&tx).ok_or_else(transaction_not_found)?;
+    let mut response = refs
+        .response(&tx)
+        .ok_or_else(transaction_not_found)?
+        .with_resolved_brand(&kb);
     response.peer_loan_link = links.remove(&tx.id);
     Ok(axum::Json(response))
 }

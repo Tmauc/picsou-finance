@@ -266,6 +266,7 @@ export function TransactionDetailSheet({
           label={label}
           logoUrl={logoUrlFor?.(tx.merchantBrandId)}
           size="md"
+          shape="rounded"
         />
         <div className="min-w-0 flex-1">
           <p className="font-semibold break-words">{label}</p>

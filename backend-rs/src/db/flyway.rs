@@ -221,6 +221,7 @@ const RENUMBERINGS: &[Renumbering] = &[
     moved("171", "9171", "add exclude from net worth", 475299717),
     moved("172", "9172", "add transaction personal share", 727308554),
     moved("173", "9173", "create tricount connector", -524149376),
+    moved("174", "9174", "enrich merchant brands", -2136227407),
     // end of the fork
     moved("80", "93", "fortuneo session", -1569596521),
     moved(

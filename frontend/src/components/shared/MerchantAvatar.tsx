@@ -29,6 +29,8 @@ interface MerchantAvatarProps {
    */
   logoUrl?: string | null
   size?: 'sm' | 'md' | 'lg'
+  /** Tile silhouette: `rounded` matches bank logo badges, `circle` keeps a round disc. */
+  shape?: 'circle' | 'rounded'
   className?: string
 }
 
@@ -85,10 +87,12 @@ export function MerchantAvatar({
   monogram,
   logoUrl,
   size = 'md',
+  shape = 'circle',
   className,
 }: MerchantAvatarProps) {
   const text = firstGraphemes(monogram?.trim() || deriveMonogram(label), 2)
   const { background, foreground } = pickColors(label, color)
+  const radiusClass = shape === 'rounded' ? 'rounded-lg' : 'rounded-full'
 
   // The monogram is the base layer; the logo (if any) renders on top and is removed
   // on load error, revealing the monogram. Reset the error flag *during render* when the URL
@@ -107,7 +111,8 @@ export function MerchantAvatar({
       aria-hidden="true"
       title={label ?? undefined}
       className={cn(
-        'relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full font-semibold leading-none',
+        'relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden font-semibold leading-none',
+        radiusClass,
         SIZE_CLASS[size],
         className,
       )}
@@ -121,7 +126,10 @@ export function MerchantAvatar({
           loading="lazy"
           decoding="async"
           onError={() => setImgFailed(true)}
-          className="absolute inset-0 size-full rounded-full object-cover"
+          className={cn(
+            'absolute inset-0 size-full bg-white object-contain p-0.5',
+            radiusClass,
+          )}
         />
       )}
     </span>

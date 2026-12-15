@@ -59,21 +59,30 @@ pub fn cycles_between(from: NaiveDate, to: NaiveDate, cycle_start_day: u32) -> V
     cycles
 }
 
-/// CashflowPeriod: the current cycle, or the calendar year to date.
+/// Fallback start date for `ALL` when the member has no transactions yet.
+pub fn epoch_fallback() -> NaiveDate {
+    NaiveDate::from_ymd_opt(1970, 1, 1).expect("valid unix epoch date")
+}
+
+/// CashflowPeriod: current payday cycle, year to date, all time, or a custom date range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CashflowPeriod {
     Cycle,
     Ytd,
+    All,
+    Custom,
 }
 
 impl FromStr for CashflowPeriod {
     type Err = ();
 
     fn from_str(value: &str) -> Result<Self, ()> {
-        match value {
+        match value.trim().to_ascii_uppercase().as_str() {
             "CYCLE" => Ok(Self::Cycle),
             "YTD" => Ok(Self::Ytd),
+            "ALL" => Ok(Self::All),
+            "CUSTOM" => Ok(Self::Custom),
             _ => Err(()),
         }
     }
@@ -91,7 +100,15 @@ pub fn range(
             let cycle = cycle_for(today, cycle_start_day);
             (cycle.start, cycle.end)
         }
+        CashflowPeriod::All => (epoch_fallback(), today),
+        CashflowPeriod::Custom => (today, today),
     }
+}
+
+/// The [from, to] span for `ALL` given the member's earliest transaction date.
+pub fn all_time_range(earliest: Option<NaiveDate>, today: NaiveDate) -> (NaiveDate, NaiveDate) {
+    let from = earliest.unwrap_or_else(epoch_fallback).min(today);
+    (from, today)
 }
 
 #[cfg(test)]
@@ -139,6 +156,33 @@ mod tests {
         assert_eq!(
             starts,
             vec![d("2026-01-01"), d("2026-02-01"), d("2026-03-01")]
+        );
+    }
+
+    #[test]
+    fn parses_all_and_custom_case_insensitively_and_computes_all_time_range() {
+        assert_eq!("ALL".parse::<CashflowPeriod>(), Ok(CashflowPeriod::All));
+        assert_eq!("all".parse::<CashflowPeriod>(), Ok(CashflowPeriod::All));
+        assert_eq!(
+            "custom".parse::<CashflowPeriod>(),
+            Ok(CashflowPeriod::Custom)
+        );
+        assert_eq!("ytd".parse::<CashflowPeriod>(), Ok(CashflowPeriod::Ytd));
+        assert_eq!("cycle".parse::<CashflowPeriod>(), Ok(CashflowPeriod::Cycle));
+        assert!("bogus".parse::<CashflowPeriod>().is_err());
+
+        assert_eq!(
+            all_time_range(Some(d("2023-05-10")), d("2026-01-15")),
+            (d("2023-05-10"), d("2026-01-15"))
+        );
+        assert_eq!(
+            all_time_range(None, d("2026-01-15")),
+            (d("1970-01-01"), d("2026-01-15"))
+        );
+        // Earliest date in the future is clamped to today so from <= to always holds.
+        assert_eq!(
+            all_time_range(Some(d("2027-01-01")), d("2026-01-15")),
+            (d("2026-01-15"), d("2026-01-15"))
         );
     }
 }

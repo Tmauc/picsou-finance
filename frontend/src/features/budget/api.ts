@@ -91,20 +91,48 @@ export const budgetApi = {
     api.put<BudgetSettings>('/budget/settings', data).then(r => r.data),
 
   // ─── Cashflow & allocation (read-only aggregations) ───────────────────────
-  getCashflow: (period: CashflowPeriod, anchor?: string) =>
-    api.get<CashflowResponse>('/cashflow', { params: { period, ...(anchor ? { anchor } : {}) } }).then(r => r.data),
-  getCashflowFlow: (period: CashflowPeriod, anchor?: string) =>
-    api.get<CashflowFlowResponse>('/cashflow/flow', { params: { period, ...(anchor ? { anchor } : {}) } }).then(r => r.data),
-  getAllocation: (period: CashflowPeriod, anchor?: string) =>
-    api.get<AllocationResponse>('/allocation', { params: { period, ...(anchor ? { anchor } : {}) } }).then(r => r.data),
+  getCashflow: (period: CashflowPeriod, anchor?: string, range?: { from?: string; to?: string }) =>
+    api.get<CashflowResponse>('/cashflow', {
+      params: {
+        period,
+        ...(period !== 'ALL' && period !== 'CUSTOM' && anchor ? { anchor } : {}),
+        ...(period === 'CUSTOM' && range?.from && range?.to ? { from: range.from, to: range.to } : {}),
+      },
+    }).then(r => r.data),
+  getCashflowFlow: (period: CashflowPeriod, anchor?: string, range?: { from?: string; to?: string }) =>
+    api.get<CashflowFlowResponse>('/cashflow/flow', {
+      params: {
+        period,
+        ...(period !== 'ALL' && period !== 'CUSTOM' && anchor ? { anchor } : {}),
+        ...(period === 'CUSTOM' && range?.from && range?.to ? { from: range.from, to: range.to } : {}),
+      },
+    }).then(r => r.data),
+  getAllocation: (period: CashflowPeriod, anchor?: string, range?: { from?: string; to?: string }) =>
+    api.get<AllocationResponse>('/allocation', {
+      params: {
+        period,
+        ...(period !== 'ALL' && period !== 'CUSTOM' && anchor ? { anchor } : {}),
+        ...(period === 'CUSTOM' && range?.from && range?.to ? { from: range.from, to: range.to } : {}),
+      },
+    }).then(r => r.data),
 
   // ─── Spending breakdown & drill ───────────────────────────────────────────
-  getSpendingByCategory: (period: CashflowPeriod, anchor?: string) =>
-    api.get<SpendingByCategoryResponse>('/spending/by-category', { params: { period, ...(anchor ? { anchor } : {}) } })
-      .then(r => r.data),
-  getCategoryDetail: (categoryId: number, period: CashflowPeriod, anchor?: string) =>
-    api.get<SpendingDetailResponse>(`/spending/category/${categoryId}`, { params: { period, ...(anchor ? { anchor } : {}) } })
-      .then(r => r.data),
+  getSpendingByCategory: (period: CashflowPeriod, anchor?: string, range?: { from?: string; to?: string }) =>
+    api.get<SpendingByCategoryResponse>('/spending/by-category', {
+      params: {
+        period,
+        ...(period !== 'ALL' && period !== 'CUSTOM' && anchor ? { anchor } : {}),
+        ...(period === 'CUSTOM' && range?.from && range?.to ? { from: range.from, to: range.to } : {}),
+      },
+    }).then(r => r.data),
+  getCategoryDetail: (categoryId: number, period: CashflowPeriod, anchor?: string, range?: { from?: string; to?: string }) =>
+    api.get<SpendingDetailResponse>(`/spending/category/${categoryId}`, {
+      params: {
+        period,
+        ...(period !== 'ALL' && period !== 'CUSTOM' && anchor ? { anchor } : {}),
+        ...(period === 'CUSTOM' && range?.from && range?.to ? { from: range.from, to: range.to } : {}),
+      },
+    }).then(r => r.data),
 
   // ─── Recurring series ─────────────────────────────────────────────────────
   listRecurring: (status?: RecurringStatus) =>

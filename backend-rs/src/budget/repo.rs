@@ -107,6 +107,49 @@ pub(super) async fn visible_account_shares(
     Ok((ids, shares))
 }
 
+/// Earliest non-budget-neutral transaction date across the member's visible readable accounts.
+pub(super) async fn earliest_transaction_date(
+    db: &Db,
+    member_id: i64,
+) -> sqlx::Result<Option<NaiveDate>> {
+    let (account_ids, _) = visible_account_shares(db, member_id).await?;
+    if account_ids.is_empty() {
+        return Ok(None);
+    }
+    crate::db::query_scalar(
+        "SELECT MIN(t.date) FROM \"transaction\" t \
+         WHERE t.account_id = ANY($1) AND t.budget_neutral = false",
+    )
+    .bind(&account_ids)
+    .fetch_one(db)
+    .await
+}
+
+/// Resolves a [`super::params::PeriodRequest`] into `(period, from, to)`.
+pub(super) async fn resolve_period(
+    db: &Db,
+    member_id: i64,
+    req: super::params::PeriodRequest,
+    cycle_start_day: u32,
+) -> sqlx::Result<(super::cycle::CashflowPeriod, NaiveDate, NaiveDate)> {
+    match req.period {
+        super::cycle::CashflowPeriod::Custom => Ok((
+            super::cycle::CashflowPeriod::Custom,
+            req.from.unwrap_or(req.anchor),
+            req.to.unwrap_or(req.anchor),
+        )),
+        super::cycle::CashflowPeriod::All => {
+            let earliest = earliest_transaction_date(db, member_id).await?;
+            let (from, to) = super::cycle::all_time_range(earliest, req.anchor);
+            Ok((super::cycle::CashflowPeriod::All, from, to))
+        }
+        other => {
+            let (from, to) = super::cycle::range(other, req.anchor, cycle_start_day);
+            Ok((other, from, to))
+        }
+    }
+}
+
 /// The member's own visible non-hidden transactions eligible for recurring detection:
 /// budget-neutral rows and TRANSFER-categorized rows are excluded, as are accounts where the
 /// member's explicit ownership share is zero.

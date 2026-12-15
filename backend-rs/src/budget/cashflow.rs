@@ -62,17 +62,36 @@ pub async fn compute(
     period: CashflowPeriod,
     today: NaiveDate,
 ) -> AppResult<CashflowResponse> {
+    let req = super::params::PeriodRequest {
+        period,
+        anchor: today,
+        from: None,
+        to: None,
+    };
+    compute_request(state, member_id, req).await
+}
+
+pub async fn compute_request(
+    state: &AppState,
+    member_id: i64,
+    req: super::params::PeriodRequest,
+) -> AppResult<CashflowResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
-    let (from, to) = cycle::range(period, today, day);
-    let mut buckets: Vec<Accumulator> = cycle::cycles_between(from, to, day)
-        .into_iter()
-        .map(|cycle| Accumulator {
-            cycle,
-            income: Decimal::ZERO,
-            expense: Decimal::ZERO,
-        })
-        .collect();
+    let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
     let (rows, refs) = repo::movements(state, member_id, from, to, Selection::All).await?;
+    let mut buckets: Vec<Accumulator> =
+        if period == CashflowPeriod::All && rows.is_empty() && from == cycle::epoch_fallback() {
+            Vec::new()
+        } else {
+            cycle::cycles_between(from, to, day)
+                .into_iter()
+                .map(|cycle| Accumulator {
+                    cycle,
+                    income: Decimal::ZERO,
+                    expense: Decimal::ZERO,
+                })
+                .collect()
+        };
     for tx in rows
         .iter()
         .filter(|tx| refs.accounts.contains_key(&tx.account_id) && !tx.is_transfer(&refs))
@@ -129,8 +148,8 @@ async fn cashflow(
     auth: Auth,
     params: Params,
 ) -> AppResult<axum::Json<CashflowResponse>> {
-    let (period, anchor) = params.period_and_anchor(state.clock.today())?;
+    let req = params.period_request(state.clock.today())?;
     Ok(axum::Json(
-        compute(&state, auth.member_id, period, anchor).await?,
+        compute_request(&state, auth.member_id, req).await?,
     ))
 }

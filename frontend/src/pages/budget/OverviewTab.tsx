@@ -17,7 +17,7 @@ import {
 import { useUpcomingDividends } from '@/features/dividends/hooks'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent } from '@/lib/utils'
-import { ColorDot } from './budget-utils'
+import { ColorDot, CustomRangeInputs, PeriodToggle } from './budget-utils'
 import { PeriodNavigator } from './PeriodNavigator'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
@@ -139,11 +139,21 @@ export function OverviewTab() {
   // Recap cards deep-link into the nested budget routes (relative to `/budget`).
   const navigate = useNavigate()
   const money = useMoney()
-  const { anchor, setAnchor } = useBudgetPeriod()
-  const cashflowQ = useCashflow('CYCLE', anchor)
+  const {
+    period,
+    setPeriod,
+    anchor,
+    setAnchor,
+    customFrom,
+    setCustomFrom,
+    customTo,
+    setCustomTo,
+    customRange,
+  } = useBudgetPeriod()
+  const cashflowQ = useCashflow(period, anchor, customRange)
   const budgetsQ = useBudgets()
   const upcomingQ = useRecurringCalendar(30)
-  const allocationQ = useAllocation('CYCLE', anchor)
+  const allocationQ = useAllocation(period, anchor, customRange)
   const uncategorizedQ = useUncategorized()
 
   const cashflow = cashflowQ.data
@@ -173,13 +183,22 @@ export function OverviewTab() {
 
   return (
     <div className="@container space-y-4">
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <PeriodNavigator
-          period="CYCLE"
+          period={period}
           from={cashflowQ.data?.from}
           to={cashflowQ.data?.to}
           onAnchorChange={setAnchor}
         />
+        {period === 'CUSTOM' && (
+          <CustomRangeInputs
+            from={customFrom}
+            to={customTo}
+            onFromChange={setCustomFrom}
+            onToChange={setCustomTo}
+          />
+        )}
+        <PeriodToggle value={period} onChange={(p) => { setPeriod(p); setAnchor(undefined) }} />
       </div>
       {viewingPast && (
         <p className="text-sm text-muted-foreground">{t('budget.overview.pastPeriodNote')}</p>

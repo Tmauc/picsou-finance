@@ -27,6 +27,15 @@ fn mismatch(name: &str, value: &str) -> AppError {
     AppError::BadRequest(format!("Failed to convert '{name}' with value: '{value}'"))
 }
 
+/// Parsed period selection for Budget endpoints (existing CYCLE/YTD + ALL + custom from/to).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeriodRequest {
+    pub period: CashflowPeriod,
+    pub anchor: NaiveDate,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+}
+
 impl Params {
     pub fn parse(query: &str) -> Self {
         Self(
@@ -76,6 +85,47 @@ impl Params {
         let period = self.or_default("period", CashflowPeriod::Cycle)?;
         let anchor = self.date("anchor")?.unwrap_or(today);
         Ok((period, anchor))
+    }
+
+    /// Parses period, anchor and optional custom `from`/`to` dates, validating `from <= to`.
+    pub fn period_request(&self, today: NaiveDate) -> AppResult<PeriodRequest> {
+        let from = self.date("from")?;
+        let to = self.date("to")?;
+        let explicit_period: Option<CashflowPeriod> = self.optional("period")?;
+
+        match (from, to) {
+            (Some(f), Some(t)) => {
+                if f > t {
+                    return Err(AppError::BadRequest(
+                        "'from' must be on or before 'to'".to_owned(),
+                    ));
+                }
+                Ok(PeriodRequest {
+                    period: CashflowPeriod::Custom,
+                    anchor: today,
+                    from: Some(f),
+                    to: Some(t),
+                })
+            }
+            (Some(_), None) | (None, Some(_)) => Err(AppError::BadRequest(
+                "Both 'from' and 'to' are required for a custom date range".to_owned(),
+            )),
+            (None, None) => {
+                let period = explicit_period.unwrap_or(CashflowPeriod::Cycle);
+                if period == CashflowPeriod::Custom {
+                    return Err(AppError::BadRequest(
+                        "Both 'from' and 'to' are required when period is CUSTOM".to_owned(),
+                    ));
+                }
+                let anchor = self.date("anchor")?.unwrap_or(today);
+                Ok(PeriodRequest {
+                    period,
+                    anchor,
+                    from: None,
+                    to: None,
+                })
+            }
+        }
     }
 
     /// A required ISO date: 400 when absent.

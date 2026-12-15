@@ -1027,6 +1027,115 @@ const MERCHANT_BRANDS: &[MerchantBrandSeed] = &[
         "C",
         Some("caf.fr"),
     ),
+    // Enriched FR/EU merchants (V174)
+    (
+        "picnic",
+        "Picnic",
+        "courses",
+        "#E61E2A",
+        "P",
+        Some("picnic.app"),
+    ),
+    (
+        "zooplus",
+        "Zooplus",
+        "shopping",
+        "#008A3C",
+        "Z",
+        Some("zooplus.fr"),
+    ),
+    (
+        "paypal",
+        "PayPal",
+        "shopping",
+        "#003087",
+        "PP",
+        Some("paypal.com"),
+    ),
+    (
+        "swile",
+        "Swile",
+        "restaurants",
+        "#1D1D1B",
+        "S",
+        Some("swile.co"),
+    ),
+    (
+        "tricount",
+        "Tricount",
+        "loisirs",
+        "#00A98F",
+        "T",
+        Some("tricount.com"),
+    ),
+    (
+        "sumeria",
+        "Sumeria",
+        "loisirs",
+        "#1D1D1B",
+        "S",
+        Some("sumeria.eu"),
+    ),
+    (
+        "anthropic",
+        "Claude",
+        "abonnements",
+        "#D97757",
+        "C",
+        Some("claude.ai"),
+    ),
+    (
+        "github",
+        "GitHub",
+        "abonnements",
+        "#1D1D1B",
+        "GH",
+        Some("github.com"),
+    ),
+    (
+        "proton",
+        "Proton",
+        "abonnements",
+        "#6D4AFF",
+        "P",
+        Some("proton.me"),
+    ),
+    (
+        "ovh",
+        "OVHcloud",
+        "abonnements",
+        "#000E9C",
+        "OV",
+        Some("ovhcloud.com"),
+    ),
+    ("axa", "AXA", "factures", "#00008F", "AX", Some("axa.fr")),
+    ("maif", "MAIF", "factures", "#E2001A", "M", Some("maif.fr")),
+    (
+        "macif",
+        "MACIF",
+        "factures",
+        "#004B87",
+        "M",
+        Some("macif.fr"),
+    ),
+    (
+        "allianz",
+        "Allianz",
+        "factures",
+        "#003781",
+        "A",
+        Some("allianz.fr"),
+    ),
+    ("alan", "Alan", "sante", "#3B5BDB", "A", Some("alan.com")),
+    ("luko", "Luko", "logement", "#4F46E5", "L", Some("luko.eu")),
+    (
+        "univet",
+        "Univet",
+        "sante",
+        "#007B8A",
+        "U",
+        Some("univet.fr"),
+    ),
 ];
 
 /// Offline merchant aliases from `V39__merchant_knowledge_base.sql`.
@@ -1250,6 +1359,38 @@ const MERCHANT_ALIASES: &[(&str, &str, &str)] = &[
     ("ameli", "assurance maladie", "PHRASE"),
     ("caf", "caf", "WORD"),
     ("caf", "caisse allocations", "PHRASE"),
+    // Enriched FR/EU merchants (V174)
+    ("picnic", "picnic", "WORD"),
+    ("zooplus", "zooplus", "WORD"),
+    ("paypal", "paypal", "WORD"),
+    ("swile", "swile", "WORD"),
+    ("tricount", "tricount", "WORD"),
+    ("sumeria", "sumeria", "WORD"),
+    ("sumeria", "lydia", "WORD"),
+    ("anthropic", "claude", "WORD"),
+    ("anthropic", "anthropic", "WORD"),
+    ("github", "github", "WORD"),
+    ("proton", "proton", "WORD"),
+    ("proton", "protonmail", "WORD"),
+    ("ovh", "ovh", "WORD"),
+    ("ovh", "ovhcloud", "WORD"),
+    ("axa", "axa", "WORD"),
+    ("maif", "maif", "WORD"),
+    ("macif", "macif", "WORD"),
+    ("allianz", "allianz", "WORD"),
+    ("alan", "alan", "WORD"),
+    ("luko", "luko", "WORD"),
+    ("univet", "univet", "WORD"),
+    ("free", "freebox", "WORD"),
+    ("free", "free sas", "PHRASE"),
+    ("apple", "icloud", "WORD"),
+    ("apple", "apple com bill", "PHRASE"),
+    ("canal-plus", "canal+", "PHRASE"),
+    ("disney-plus", "disney+", "PHRASE"),
+    ("orange", "orange france", "PHRASE"),
+    ("navigo", "comutitres", "WORD"),
+    ("navigo", "imagine r", "PHRASE"),
+    ("navigo", "ile de france mobilites", "PHRASE"),
 ];
 
 /// Ensures all reference seed data (`app_setting`, `crypto_asset`, `merchant_brand`,
@@ -1431,8 +1572,8 @@ mod tests {
             .unwrap();
         assert_eq!(counts_first.0, 9);
         assert_eq!(counts_first.1, 50);
-        assert_eq!(counts_first.2, 137);
-        assert!(counts_first.3 > 137);
+        assert_eq!(counts_first.2, MERCHANT_BRANDS.len() as i64);
+        assert!(counts_first.3 > MERCHANT_BRANDS.len() as i64);
 
         // Mutate a setting; re-seeding must preserve it and add zero duplicate aliases.
         db.with_conn(|conn| {

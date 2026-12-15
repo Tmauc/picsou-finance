@@ -257,51 +257,71 @@ export function useMerchantLogoUrl(): (brandId: number | null | undefined) => st
 
 // ─── Cashflow & allocation ───────────────────────────────────────────────────
 
-export function useCashflow(period: CashflowPeriod, anchor?: string) {
+export interface CustomDateRange {
+  from?: string
+  to?: string
+}
+
+function isRangeReady(period: CashflowPeriod, range?: CustomDateRange): boolean {
+  if (period !== 'CUSTOM') return true
+  return Boolean(range?.from && range?.to && range.from <= range.to)
+}
+
+function rangeKey(period: CashflowPeriod, anchor?: string, range?: CustomDateRange): string {
+  if (period === 'CUSTOM') return `${range?.from ?? ''}:${range?.to ?? ''}`
+  if (period === 'ALL') return 'all'
+  return anchor ?? 'now'
+}
+
+export function useCashflow(period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
   return useQuery({
-    queryKey: ['budget', 'cashflow', period, anchor ?? 'now'],
-    queryFn: () => budgetApi.getCashflow(period, anchor),
+    queryKey: ['budget', 'cashflow', period, rangeKey(period, anchor, range)],
+    queryFn: () => budgetApi.getCashflow(period, anchor, range),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
+    enabled: isRangeReady(period, range),
   })
 }
 
-export function useAllocation(period: CashflowPeriod, anchor?: string) {
+export function useAllocation(period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
   return useQuery({
-    queryKey: ['budget', 'allocation', period, anchor ?? 'now'],
-    queryFn: () => budgetApi.getAllocation(period, anchor),
+    queryKey: ['budget', 'allocation', period, rangeKey(period, anchor, range)],
+    queryFn: () => budgetApi.getAllocation(period, anchor, range),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
+    enabled: isRangeReady(period, range),
   })
 }
 
-export function useCashflowFlow(period: CashflowPeriod, anchor?: string) {
+export function useCashflowFlow(period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
   return useQuery({
-    queryKey: ['budget', 'flow', period, anchor ?? 'now'],
-    queryFn: () => budgetApi.getCashflowFlow(period, anchor),
+    queryKey: ['budget', 'flow', period, rangeKey(period, anchor, range)],
+    queryFn: () => budgetApi.getCashflowFlow(period, anchor, range),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
+    enabled: isRangeReady(period, range),
   })
 }
 
 // ─── Spending breakdown & drill ──────────────────────────────────────────────
 
-export function useSpendingByCategory(period: CashflowPeriod, anchor?: string) {
+export function useSpendingByCategory(period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
   return useQuery({
-    queryKey: ['budget', 'spending', period, anchor ?? 'now'],
-    queryFn: () => budgetApi.getSpendingByCategory(period, anchor),
+    queryKey: ['budget', 'spending', period, rangeKey(period, anchor, range)],
+    queryFn: () => budgetApi.getSpendingByCategory(period, anchor, range),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
+    enabled: isRangeReady(period, range),
   })
 }
 
-export function useCategoryDetail(categoryId: number, period: CashflowPeriod, anchor?: string) {
+export function useCategoryDetail(categoryId: number, period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
   return useQuery({
-    queryKey: ['budget', 'spending', 'category', categoryId, period, anchor ?? 'now'],
-    queryFn: () => budgetApi.getCategoryDetail(categoryId, period, anchor),
+    queryKey: ['budget', 'spending', 'category', categoryId, period, rangeKey(period, anchor, range)],
+    queryFn: () => budgetApi.getCategoryDetail(categoryId, period, anchor, range),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
-    enabled: Number.isFinite(categoryId) && categoryId > 0,
+    enabled: Number.isFinite(categoryId) && categoryId > 0 && isRangeReady(period, range),
   })
 }
 

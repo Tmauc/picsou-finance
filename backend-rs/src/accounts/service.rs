@@ -1045,6 +1045,7 @@ pub async fn get_transactions(
     let ids: Vec<i64> = rows.iter().map(|t| t.id).collect();
     let links = peer_loan_links(&mut conn, &ids).await?;
     let names = category_names(&mut conn, &rows).await?;
+    let kb = state.ledger.knowledge_base(&state.db).await?;
     Ok(axum::Json(
         rows.iter()
             .map(|t| {
@@ -1054,6 +1055,7 @@ pub async fn get_transactions(
                     t.category_id.and_then(|c| names.get(&c).cloned()),
                     links.get(&t.id).cloned(),
                 )
+                .with_resolved_brand(&kb)
             })
             .collect(),
     ))

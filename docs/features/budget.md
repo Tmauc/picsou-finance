@@ -356,14 +356,18 @@ label and step size from them rather than recomputing on the client.
 
 **Shared period state across tabs**
 
-Previously each budget page held its own local `useState` for the anchor, lost on tab switch (Outlet
-unmount). Since M6 the anchor is **shared and persisted**:
+Previously each budget page held its own local `useState` for the period mode, anchor, and custom
+date range, lost on tab switch or category drill-down (`Outlet` remount). The full period selection
+is **shared and persisted**:
 
 - `BudgetPeriodProvider` (mounted in `BudgetLayout`,
   `frontend/src/pages/budget/BudgetPeriodContext.tsx`) exposes `useBudgetPeriod()` —
-  `{ anchor, setAnchor }` — consumed by every nested route page.
-- The anchor is backed by `sessionStorage` (key `picsou_budget_anchor`), so it survives tab
-  switches within the same browser session and is restored on reload.
+  `{ period, setPeriod, anchor, setAnchor, customFrom, setCustomFrom, customTo, setCustomTo, customRange }`
+  — consumed by every period-aware nested route page (`OverviewTab`, `SpendingPage`,
+  `CategoryDetailPage`, `AllocationTab`).
+- All four fields are backed by `sessionStorage` (`picsou_budget_period`, `picsou_budget_anchor`,
+  `picsou_budget_custom_from`, `picsou_budget_custom_to`), so the active filter survives category
+  drill-downs, tab switches within the same browser session, and page reloads.
 - URL `?anchor=` query-param sync is a future enhancement (out of scope).
 
 ### Sub-categories (the category tree)
@@ -537,7 +541,7 @@ overlap guard added in M4): `Budget.java` + `BudgetService` + `BudgetController`
 
 **Frontend:** `pages/budget/BudgetLayout.tsx` (mounts `BudgetPeriodProvider`) +
 `pages/budget/BudgetPeriodContext.tsx` (`BudgetPeriodProvider` / `useBudgetPeriod()`,
-`sessionStorage`-backed anchor, key `picsou_budget_anchor`) + `budget-nav.ts` + the nested pages above;
+`sessionStorage`-backed period mode, anchor, and custom range) + `budget-nav.ts` + the nested pages above;
 `pages/budget/{RecurringTab,SubscriptionCard,ActivityFeed}.tsx` + `recurring-summary.ts` (KPI strip) +
 `budget-meta.ts` (runtime/activity lookups); `lib/bank-label.ts` (display-only label cleanup);
 `features/budget/{api,hooks}.ts` (TanStack Query, cascade invalidations rooted at `['budget']`);
