@@ -156,6 +156,15 @@
     "monthlyPayment": "Mensualité totale",
     "perMonthSuffix": "/mois",
     "loanParamsUnconfigured": "Paramètres non renseignés",
+    "loanBreakdown": {
+      "paidPrincipal": "Capital remboursé",
+      "paidCost": "Intérêts & assurance versés",
+      "principal": "Capital",
+      "interest": "Intérêts",
+      "insurance": "Assurance",
+      "barLabel": "Répartition de la mensualité",
+      "repaidOf": "sur"
+    },
     "amountDue": "Montant à régler",
     "dueOn": "Prélevé le {{date}}",
     "lastStatement": "Dernier relevé",

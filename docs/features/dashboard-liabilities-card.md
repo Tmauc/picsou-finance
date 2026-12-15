@@ -1,6 +1,6 @@
 # Feature: Dashboard Liabilities Card
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-15
 
 ## Context
 
@@ -44,7 +44,18 @@ Double percentPaid         // null if no Debt row or borrowedAmount <= 0 — (bo
                            // both unweighted: the loan's own progress, whatever the member's share (even 0)
 BigDecimal paymentDueAmountEur  // CREDIT_CARD only: account.paymentDueAmount in EUR, weighted by the member's share
 LocalDate paymentDueDate        // CREDIT_CARD only: account.paymentDueDate
+LoanBreakdown breakdown         // LOAN with a start and an end date only, see below
 ```
+
+**`LoanBreakdown`** (`backend-rs/src/accounts/dashboard.rs`) says where the installments go, in euros
+and for the member's share. The root DTO carries the sum over the loans as `loanBreakdown`.
+
+| Field | Meaning |
+|---|---|
+| `monthlyPrincipal`, `monthlyInterest`, `monthlyInsurance` | The latest installment paid, or the first one before any; 0 once the loan is paid off |
+| `principalSharePercent` | The principal's part of that installment, insurance included |
+| `paidPrincipalTotal`, `paidInterestTotal`, `paidInsuranceTotal` | Paid so far, from the amortization schedule |
+| `initialPrincipal` | The amount borrowed |
 
 **`DashboardService` changes:**
 1. After building the liabilities list, collect `accountId`s.
@@ -54,7 +65,8 @@ LocalDate paymentDueDate        // CREDIT_CARD only: account.paymentDueDate
    - If absent: both fields stay null.
 4. Sum the share-weighed `monthlyPayment` values into `totalMonthlyPayment`.
 
-No `LoanAmortizationService.compute()` call — full schedule computation is too expensive for a dashboard load.
+The amortization schedule (`loans::compute`) is computed once per loan: both `percentPaid` and
+`breakdown` read its summary.
 
 ### 3. Frontend — `LiabilitiesCard` component
 
@@ -86,7 +98,12 @@ No `LoanAmortizationService.compute()` call — full schedule computation is too
   Amount due 912,40 € · Due 5 November 2026
   ```
   Each half renders only when known; with neither, the row is the name and balance alone.
-- Anything else → `LoanProgress`.
+- Anything else → `LoanProgress`, then `LoanSplit` when the loan has a `breakdown`: a stacked bar of
+  the installment (principal, interest, insurance), the three amounts, and the principal repaid
+  against what the loan has cost so far.
+
+Every row is a link to its account, and the header adds the principal repaid and the cost over all
+the loans.
 - Configured loan (`percentPaid != null`):
   ```
   [dot] Name                          −X €

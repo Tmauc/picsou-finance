@@ -909,6 +909,20 @@ export interface GoalMonthEntry {
  * The backend serialises with `default-property-inclusion: non_null`, so a null field is
  * omitted from the JSON rather than sent as null. Optional + nullable is the honest type.
  */
+/** Where a loan's installments go, in euros and for the viewer's share. */
+export interface LoanBreakdown {
+  /** The latest installment paid, or the first one before any. */
+  monthlyPrincipal: number
+  monthlyInterest: number
+  monthlyInsurance: number
+  principalSharePercent: number
+  /** Paid so far. */
+  paidPrincipalTotal: number
+  paidInterestTotal: number
+  paidInsuranceTotal: number
+  initialPrincipal: number
+}
+
 export interface DashboardLiability {
   accountId: number
   name: string
@@ -921,6 +935,8 @@ export interface DashboardLiability {
   monthlyPayment?: number | null
   /** Loans with a borrowed amount only. */
   percentPaid?: number | null
+  /** Loans with a start and an end date only. */
+  breakdown?: LoanBreakdown | null
   /** Credit cards only, when the statement is known. */
   paymentDueAmountEur?: number | null
   /** Credit cards only, `yyyy-MM-dd`. */
@@ -949,6 +965,8 @@ export interface DashboardData {
   /** Every asset, receivables included: the wealth modes and history build on it. */
   assets: DashboardDistributionItem[]
   liabilities: DashboardLiability[]
+  /** The loans of `liabilities` added up; absent when none has a schedule. */
+  loanBreakdown?: LoanBreakdown | null
   goalSummaries: GoalProgress[]
 }
 

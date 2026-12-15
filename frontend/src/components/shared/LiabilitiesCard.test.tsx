@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render as renderBare, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { LiabilitiesCard } from './LiabilitiesCard'
 import type { DashboardData } from '@/types/api'
 
@@ -21,6 +22,8 @@ vi.mock('@/lib/utils', async (importOriginal) => ({
   // A fixed "today": the statements below are due after it unless a test says otherwise.
   toLocalIsoDate: () => '2026-11-01',
 }))
+
+const render = (ui: React.ReactElement) => renderBare(ui, { wrapper: MemoryRouter })
 
 const baseLoan = {
   accountId: 1,
@@ -174,5 +177,32 @@ describe('LiabilitiesCard', () => {
       />
     )
     expect(screen.getByText(/dashboard\.monthlyPayment/)).toBeInTheDocument()
+  })
+
+  it('opens the account of a row, and splits a loan between principal, interest and insurance', () => {
+    const breakdown = {
+      monthlyPrincipal: 700, monthlyInterest: 280, monthlyInsurance: 20, principalSharePercent: 70,
+      paidPrincipalTotal: 8000, paidInterestTotal: 3000, paidInsuranceTotal: 240, initialPrincipal: 120000,
+    }
+    const { container, rerender } = render(
+      <LiabilitiesCard
+        liabilities={[{ ...baseLoan, monthlyPayment: 1000, percentPaid: 7, breakdown }]}
+        loanBreakdown={breakdown}
+      />
+    )
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/accounts/1')
+    expect(container).toHaveTextContent('dashboard.loanBreakdown.principal 700 (70%)')
+    expect(container).toHaveTextContent('dashboard.loanBreakdown.interest 280')
+    expect(container).toHaveTextContent('dashboard.loanBreakdown.insurance 20')
+    expect(screen.getByRole('img').children).toHaveLength(3)
+    // Once in the header for every loan, once under the row.
+    expect(screen.getAllByText('3240')).toHaveLength(2)
+
+    // Nothing of an absent insurance, neither in the text nor in the bar.
+    rerender(
+      <LiabilitiesCard liabilities={[{ ...baseLoan, percentPaid: 7, breakdown: { ...breakdown, monthlyInsurance: 0 } }]} />
+    )
+    expect(container).not.toHaveTextContent('dashboard.loanBreakdown.insurance')
+    expect(screen.getByRole('img').children).toHaveLength(2)
   })
 })

@@ -156,6 +156,15 @@
     "monthlyPayment": "Monthly payment",
     "perMonthSuffix": "/mo",
     "loanParamsUnconfigured": "Parameters not configured",
+    "loanBreakdown": {
+      "paidPrincipal": "Principal repaid",
+      "paidCost": "Interest & insurance paid",
+      "principal": "Principal",
+      "interest": "Interest",
+      "insurance": "Insurance",
+      "barLabel": "Split of the monthly payment",
+      "repaidOf": "of"
+    },
     "amountDue": "Amount due",
     "dueOn": "Due {{date}}",
     "lastStatement": "Last statement",

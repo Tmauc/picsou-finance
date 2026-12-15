@@ -31,6 +31,8 @@ pub struct DashboardResponse {
     total_liabilities: Decimal,
     #[serde(with = "jdecimal::option")]
     total_monthly_payment: Option<Decimal>,
+    /// The loans of the liabilities added up; absent when none has a schedule.
+    loan_breakdown: Option<LoanBreakdown>,
     net_worth_history: Vec<NetWorthPoint>,
     distribution: Vec<DistributionItem>,
     assets: Vec<DistributionItem>,
@@ -73,9 +75,82 @@ pub struct LiabilityEntry {
     #[serde(with = "jdecimal::option")]
     payment_due_amount_eur: Option<Decimal>,
     payment_due_date: Option<NaiveDate>,
+    /// A loan with a schedule only.
+    breakdown: Option<LoanBreakdown>,
     /// A card's nature: the liabilities card reads a past due date as the last statement only
     /// for a deferred-debit card.
     card_nature: Option<CardNature>,
+}
+
+/// Where a loan's installments go, in euros and for the viewer's share: the latest installment paid
+/// (the first one before any), and everything paid so far.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoanBreakdown {
+    #[serde(with = "jdecimal")]
+    monthly_principal: Decimal,
+    #[serde(with = "jdecimal")]
+    monthly_interest: Decimal,
+    #[serde(with = "jdecimal")]
+    monthly_insurance: Decimal,
+    /// The principal's part of the installment, insurance included.
+    #[serde(with = "jdecimal::double")]
+    principal_share_percent: Decimal,
+    #[serde(with = "jdecimal")]
+    paid_principal_total: Decimal,
+    #[serde(with = "jdecimal")]
+    paid_interest_total: Decimal,
+    #[serde(with = "jdecimal")]
+    paid_insurance_total: Decimal,
+    #[serde(with = "jdecimal")]
+    initial_principal: Decimal,
+}
+
+/// The amounts of a [`LoanBreakdown`], in its field order without the percentage.
+type LoanAmounts = [Decimal; 7];
+
+fn loan_amounts(summary: &loans::LoanSummary) -> LoanAmounts {
+    // A loan paid off has no installment any more.
+    let monthly = |amount| {
+        if summary.remaining_installments == 0 {
+            Decimal::ZERO
+        } else {
+            amount
+        }
+    };
+    [
+        monthly(summary.monthly_capital),
+        monthly(summary.monthly_interest),
+        monthly(summary.monthly_insurance),
+        summary.capital_repaid,
+        summary.interest_repaid,
+        summary.insurance_repaid,
+        summary.total_capital_cost,
+    ]
+}
+
+impl From<LoanAmounts> for LoanBreakdown {
+    fn from(amounts: LoanAmounts) -> Self {
+        let [
+            principal,
+            interest,
+            insurance,
+            paid_principal,
+            paid_interest,
+            paid_insurance,
+            initial,
+        ] = amounts;
+        Self {
+            monthly_principal: principal,
+            monthly_interest: interest,
+            monthly_insurance: insurance,
+            principal_share_percent: percentage(principal, principal + interest + insurance),
+            paid_principal_total: paid_principal,
+            paid_interest_total: paid_interest,
+            paid_insurance_total: paid_insurance,
+            initial_principal: initial,
+        }
+    }
 }
 
 /// The months of history a dashboard range shows; the range never filters the totals.
@@ -239,6 +314,7 @@ pub async fn get_dashboard(
     let debts = &batch.debts;
     let by_id: HashMap<i64, &Account> = visible.iter().map(|a| (a.id, a)).collect();
     let mut total_monthly: Option<Decimal> = None;
+    let mut total_loans: Option<LoanAmounts> = None;
     let mut entries = Vec::with_capacity(raw_liabilities.len());
     for item in raw_liabilities {
         let a = by_id[&item.account_id];
@@ -255,8 +331,24 @@ pub async fn get_dashboard(
             }
             due_date = a.payment_due_date;
         }
-        let (mut monthly, mut percent_paid) = (None, None);
+        let (mut monthly, mut percent_paid, mut breakdown) = (None, None, None);
         if let Some(debt) = debts.get(&a.id) {
+            let schedule = (a.account_type == AccountType::Loan && loans::has_schedule(debt))
+                .then(|| loans::compute(debt, today).summary);
+            if let Some(summary) = &schedule {
+                let mut amounts = loan_amounts(summary);
+                for amount in &mut amounts {
+                    let eur = prices
+                        .to_eur(Some(*amount), &a.currency, a.ticker.as_deref(), today)
+                        .await;
+                    *amount = access::weigh(eur, share);
+                }
+                let total = total_loans.get_or_insert_default();
+                for (sum, amount) in total.iter_mut().zip(amounts) {
+                    *sum += amount;
+                }
+                breakdown = Some(LoanBreakdown::from(amounts));
+            }
             if let Some(m) = loans::resolve_monthly_payment(debt) {
                 let monthly_eur = prices
                     .to_eur(Some(m), &a.currency, a.ticker.as_deref(), today)
@@ -264,12 +356,8 @@ pub async fn get_dashboard(
                 monthly = Some(access::weigh(monthly_eur, share));
             }
             if debt.borrowed_amount > Decimal::ZERO {
-                let remaining_native =
-                    if a.account_type == AccountType::Loan && loans::has_schedule(debt) {
-                        loans::compute_remaining_balance(debt, today)
-                    } else {
-                        a.current_balance
-                    }
+                let remaining_native = schedule
+                    .map_or(a.current_balance, |summary| summary.remaining_balance)
                     .abs();
                 let repaid = sub(debt.borrowed_amount, remaining_native);
                 let paid = divide(
@@ -296,6 +384,7 @@ pub async fn get_dashboard(
             percent_paid,
             payment_due_amount_eur: due_amount,
             payment_due_date: due_date,
+            breakdown,
             card_nature: a
                 .card_nature
                 .filter(|_| a.account_type == AccountType::CreditCard),
@@ -311,6 +400,7 @@ pub async fn get_dashboard(
         total_net_worth,
         total_liabilities,
         total_monthly_payment: total_monthly,
+        loan_breakdown: total_loans.map(LoanBreakdown::from),
         net_worth_history: history,
         distribution: distribution_items,
         assets,

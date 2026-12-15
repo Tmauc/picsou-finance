@@ -161,6 +161,15 @@
     "monthlyPayment": "Cuota mensual",
     "perMonthSuffix": "/mes",
     "loanParamsUnconfigured": "Parámetros no configurados",
+    "loanBreakdown": {
+      "paidPrincipal": "Capital amortizado",
+      "paidCost": "Intereses y seguro pagados",
+      "principal": "Capital",
+      "interest": "Intereses",
+      "insurance": "Seguro",
+      "barLabel": "Desglose de la cuota mensual",
+      "repaidOf": "de"
+    },
     "amountDue": "Importe a pagar",
     "dueOn": "Vence el {{date}}",
     "lastStatement": "Último extracto",

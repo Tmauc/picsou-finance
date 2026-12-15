@@ -161,6 +161,15 @@
     "monthlyPayment": "Monatliche Rate",
     "perMonthSuffix": "/Monat",
     "loanParamsUnconfigured": "Parameter nicht konfiguriert",
+    "loanBreakdown": {
+      "paidPrincipal": "Getilgtes Kapital",
+      "paidCost": "Gezahlte Zinsen & Versicherung",
+      "principal": "Kapital",
+      "interest": "Zinsen",
+      "insurance": "Versicherung",
+      "barLabel": "Aufteilung der Monatsrate",
+      "repaidOf": "von"
+    },
     "amountDue": "Fälliger Betrag",
     "dueOn": "Fällig am {{date}}",
     "lastStatement": "Letzte Abrechnung",

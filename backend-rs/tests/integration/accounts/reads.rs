@@ -136,6 +136,70 @@ async fn a_co_owned_loan_weighs_its_payment_but_reports_its_own_progress() {
 }
 
 #[tokio::test]
+async fn the_liabilities_split_each_installment_into_principal_interest_and_insurance() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    let home = account(&app, me, "Maison", "LOAN", "0").await;
+    let car = account(&app, me, "Auto", "LOAN", "0").await;
+    let bare = account(&app, me, "Finary", "LOAN", "5000").await;
+    share(&app, home, me, "50").await;
+    share(&app, home, bob, "50").await;
+    // 12 % a year: 1 % of what is left each month. Two installments are paid on 2026-01-15.
+    exec(&app, &format!(
+        "INSERT INTO debt (account_id, member_id, borrowed_amount, interest_rate, monthly_payment, insurance_monthly, start_date, end_date) VALUES \
+         ({home}, {me}, 10000, 0.12, 1120, 20, '2025-11-10', '2027-11-10'), \
+         ({car}, {me}, 1200, 0, 100, NULL, '2025-11-10', '2026-11-10'), \
+         ({bare}, {me}, 5000, NULL, NULL, NULL, NULL, NULL)"
+    )).await;
+    let body = app
+        .login_admin()
+        .await
+        .get("/api/dashboard")
+        .send()
+        .await
+        .json();
+    let check = |breakdown: &serde_json::Value, expected: [(&str, &str); 8]| {
+        for (field, value) in expected {
+            let found = d(&num(&breakdown[field]));
+            assert_eq!(found, d(value), "{field}: {breakdown}");
+        }
+    };
+    // Paid: 1000 then 1010 of principal, 100 then 90 of interest; half of it is the viewer's.
+    check(
+        &by_account(&body["liabilities"], home)["breakdown"],
+        [
+            ("monthlyPrincipal", "505"),
+            ("monthlyInterest", "45"),
+            ("monthlyInsurance", "10"),
+            ("principalSharePercent", "90.18"),
+            ("paidPrincipalTotal", "1005"),
+            ("paidInterestTotal", "95"),
+            ("paidInsuranceTotal", "20"),
+            ("initialPrincipal", "5000"),
+        ],
+    );
+    check(
+        &body["loanBreakdown"],
+        [
+            ("monthlyPrincipal", "605"),
+            ("monthlyInterest", "45"),
+            ("monthlyInsurance", "10"),
+            ("principalSharePercent", "91.67"),
+            ("paidPrincipalTotal", "1205"),
+            ("paidInterestTotal", "95"),
+            ("paidInsuranceTotal", "20"),
+            ("initialPrincipal", "6200"),
+        ],
+    );
+    assert!(
+        by_account(&body["liabilities"], bare)
+            .get("breakdown")
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn history_carries_in_only_insurer_statements_and_replaces_todays_rows_with_live_values() {
     let app = TestApp::with_admin().await;
     let me = admin_member(&app).await;

@@ -467,6 +467,7 @@ export function DashboardPage() {
         <LiabilitiesCard
           liabilities={data.liabilities}
           totalMonthlyPayment={data.totalMonthlyPayment ?? null}
+          loanBreakdown={data.loanBreakdown}
         />
       )}
 

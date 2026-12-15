@@ -1,15 +1,48 @@
-import type { Account, DashboardData } from '@/types/api'
+import type { Account, DashboardData, LoanBreakdown } from '@/types/api'
 import { LIABILITY_ACCOUNT_TYPES } from '@/lib/constants'
+import { isLiveAccount } from '@/features/accounts/status'
 import { mockGoals } from './goals'
+import { demoLoanSchedule } from './loans'
 import { netWorthHistory } from './history'
 
 const round2 = (n: number) => Math.round(n * 100) / 100
+
+function withShare(amounts: Omit<LoanBreakdown, 'principalSharePercent'>): LoanBreakdown {
+  const monthly = amounts.monthlyPrincipal + amounts.monthlyInterest + amounts.monthlyInsurance
+  return { ...amounts, principalSharePercent: monthly > 0 ? round2((amounts.monthlyPrincipal / monthly) * 100) : 0 }
+}
+
+function loanBreakdown({ debt }: Account): LoanBreakdown {
+  const { summary } = demoLoanSchedule(debt)
+  return withShare({
+    monthlyPrincipal: summary.monthlyCapital,
+    monthlyInterest: summary.monthlyInterest,
+    monthlyInsurance: summary.monthlyInsurance,
+    paidPrincipalTotal: summary.capitalRepaid,
+    paidInterestTotal: summary.interestRepaid,
+    paidInsuranceTotal: summary.insuranceRepaid,
+    initialPrincipal: summary.totalCapitalCost,
+  })
+}
+
+function sumBreakdowns(parts: LoanBreakdown[]): LoanBreakdown | undefined {
+  const sum = (field: keyof LoanBreakdown) => round2(parts.reduce((total, part) => total + part[field], 0))
+  return parts.length === 0 ? undefined : withShare({
+    monthlyPrincipal: sum('monthlyPrincipal'),
+    monthlyInterest: sum('monthlyInterest'),
+    monthlyInsurance: sum('monthlyInsurance'),
+    paidPrincipalTotal: sum('paidPrincipalTotal'),
+    paidInterestTotal: sum('paidInterestTotal'),
+    paidInsuranceTotal: sum('paidInsuranceTotal'),
+    initialPrincipal: sum('initialPrincipal'),
+  })
+}
 
 export function mockDashboard(accounts: Account[]): DashboardData {
   // Derived from the accounts with DashboardService's rule, so the dashboard and the Accounts page
   // report one net worth: pockets are skipped (their wallet already counts them), and a liability
   // is the positive amount owed.
-  const topLevel = accounts.filter(a => a.parentAccountId == null)
+  const topLevel = accounts.filter(a => a.parentAccountId == null && isLiveAccount(a))
   const assets = topLevel.filter(a => !LIABILITY_ACCOUNT_TYPES.includes(a.type))
   const liabilities = topLevel.filter(a => LIABILITY_ACCOUNT_TYPES.includes(a.type))
 
@@ -35,6 +68,7 @@ export function mockDashboard(accounts: Account[]): DashboardData {
     totalNetWorth: round2(totalAssets - totalLiabilities),
     totalLiabilities,
     totalMonthlyPayment: liabilities.reduce((sum, a) => sum + (a.debt?.monthlyPayment ?? 0), 0),
+    loanBreakdown: sumBreakdowns(liabilities.filter(a => a.debt).map(loanBreakdown)),
     netWorthHistory: netWorthHistory(topLevel.map(a => a.id), 12, false, accounts),
     distribution: distributable.map(a => toItem(a, distributableTotal)),
     assets: assets.map(a => toItem(a, totalAssets)),
@@ -55,6 +89,7 @@ export function mockDashboard(accounts: Account[]): DashboardData {
         return {
           ...row,
           monthlyPayment: a.debt.monthlyPayment ?? undefined,
+          breakdown: loanBreakdown(a),
           percentPaid: Math.round(((a.debt.borrowedAmount - owed) / a.debt.borrowedAmount) * 100),
         }
       }
