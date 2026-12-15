@@ -5,6 +5,7 @@ import { TricountTab } from './TricountTab'
 import type {
   TricountConnection,
   TricountEntriesResponse,
+  TricountEntryDetail,
   TricountEntryStatusFilter,
   TricountReviewCandidate,
   TricountSettlementBreakdown,
@@ -27,6 +28,8 @@ beforeAll(() => {
   })
 })
 
+vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+
 const mocks = vi.hoisted(() => ({
   connections: [] as TricountConnection[],
   entriesByStatus: {} as Partial<Record<TricountEntryStatusFilter, TricountEntriesResponse>>,
@@ -46,7 +49,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
-      opts?.count != null ? `${key}:${opts.count}` : key,
+      opts?.count != null
+        ? `${key}:${opts.count}`
+        : key.startsWith('sync.tricount.gaps.line')
+          ? `${key} ${Object.values(opts ?? {}).join(' ')}`
+          : key,
     i18n: { language: 'en', resolvedLanguage: 'en' },
   }),
 }))
@@ -188,6 +195,7 @@ describe('TricountTab', () => {
       coPayerImported: 1,
       settlement: 0,
       ignored: 1,
+      gaps: 0,
     }
     mocks.connections = [
       {
@@ -208,6 +216,7 @@ describe('TricountTab', () => {
     mocks.entriesByStatus = {
       NEEDS_REVIEW: {
         counts,
+        gapSummary: { amount: 0, balanceImpact: 0 },
         entries: [
           {
             id: 42,
@@ -240,6 +249,7 @@ describe('TricountTab', () => {
       },
       MATCHED: {
         counts,
+        gapSummary: { amount: 0, balanceImpact: 0 },
         entries: [
           {
             id: 55,
@@ -280,6 +290,7 @@ describe('TricountTab', () => {
       },
       IGNORED: {
         counts,
+        gapSummary: { amount: 0, balanceImpact: 0 },
         entries: [
           {
             id: 66,
@@ -356,6 +367,60 @@ describe('TricountTab', () => {
     await waitFor(() => expect(mocks.unlinkMutateAsync).toHaveBeenCalledWith(66))
   })
 
+  it('lists the amount gaps with what they change for the balance', () => {
+    const counts = {
+      all: 1, needsReview: 0, matched: 1, coPayerImported: 0, settlement: 0, ignored: 0, gaps: 1,
+    }
+    const entry: TricountEntryDetail = {
+      id: 55,
+      externalUuid: 'entry-gap-1',
+      entryDate: '2026-01-10',
+      entryType: 'NORMAL',
+      description: 'Bakery',
+      payerName: 'Alice',
+      totalAmount: 11.9,
+      currency: 'EUR',
+      selfShare: 5.95,
+      otherShare: 5.95,
+      matchStatus: 'MATCHED_MANUAL',
+      gap: { bankAmount: 11.19, amount: 0.71, balanceImpact: 0.36 },
+      candidates: [],
+    }
+    mocks.connections = [
+      {
+        id: 7,
+        publicKey: 'SyntheticKey12345',
+        title: 'Shared Household',
+        currency: 'EUR',
+        selfAlias: 'Alice',
+        autoNeutralizeSettlements: true,
+        matchedCount: 1,
+        coPayerImportedCount: 0,
+        needsReviewCount: 0,
+        settlementCount: 0,
+        ignoredCount: 0,
+      },
+    ]
+    const gapSummary = { amount: 0.71, balanceImpact: 0.36 }
+    mocks.entriesByStatus = {
+      MATCHED: { counts, gapSummary, entries: [entry] },
+      GAP: { counts, gapSummary, entries: [entry] },
+    }
+    render(<TricountTab />)
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.toggle:1' }))
+    expect(screen.queryByText('sync.tricount.gaps.total')).not.toBeInTheDocument()
+
+    const tab = screen.getByRole('tab', { name: 'sync.tricount.entries.tabGaps:1' })
+    fireEvent.mouseDown(tab)
+    fireEvent.click(tab)
+    expect(mocks.lastEntriesCall.status).toBe('GAP')
+    expect(screen.getByText(/^\+\D0\.71$/)).toBeInTheDocument()
+    expect(screen.getByText(/^\+\D0\.36$/)).toBeInTheDocument()
+    expect(screen.getByText('sync.tricount.gaps.inYourFavour')).toBeInTheDocument()
+    expect(screen.getByText(/gaps\.line \D11\.90 \D11\.19/)).toBeInTheDocument()
+    expect(screen.getByText(/gaps\.lineGap \+\D0\.71 \+\D0\.36/)).toBeInTheDocument()
+  })
+
   it('opens the settlement breakdown modal from the Settlements tab and displays summary and items', async () => {
     const counts = {
       all: 1,
@@ -364,6 +429,7 @@ describe('TricountTab', () => {
       coPayerImported: 0,
       settlement: 1,
       ignored: 0,
+      gaps: 0,
     }
     mocks.connections = [
       {
@@ -384,6 +450,7 @@ describe('TricountTab', () => {
     mocks.entriesByStatus = {
       SETTLEMENT: {
         counts,
+        gapSummary: { amount: 0, balanceImpact: 0 },
         entries: [
           {
             id: 901,

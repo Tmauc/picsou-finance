@@ -27,15 +27,19 @@ export interface BudgetNavItem {
   badge?: boolean
   /** Whether the Me / Joint / Household selector applies to this surface. */
   scoped?: boolean
+  /** Whether its figures follow the period selector. */
+  periodic?: boolean
+  /** Collapsed in the "More" menu, so the bar keeps to one line. */
+  secondary?: boolean
 }
 
 export const BUDGET_NAV: BudgetNavItem[] = [
-  { section: 'overview', to: '', end: true, labelKey: 'budget.tab.overview', scoped: true },
-  { section: 'spending', to: 'spending', labelKey: 'budget.tab.cashflow', scoped: true },
+  { section: 'overview', to: '', end: true, labelKey: 'budget.tab.overview', scoped: true, periodic: true },
+  { section: 'spending', to: 'spending', labelKey: 'budget.tab.cashflow', scoped: true, periodic: true },
   { section: 'subscriptions', to: 'subscriptions', labelKey: 'budget.tab.recurring', scoped: true },
-  { section: 'envelopes', to: 'envelopes', labelKey: 'budget.tab.envelopes', scoped: true },
+  { section: 'envelopes', to: 'envelopes', labelKey: 'budget.tab.envelopes', scoped: true, periodic: true },
   { section: 'couple', to: 'couple', labelKey: 'budget.tab.couple' },
   { section: 'review', to: 'review', labelKey: 'budget.tab.categorize', badge: true },
-  { section: 'transactions', to: 'transactions', labelKey: 'budget.tab.transactions' },
-  { section: 'settings', to: 'settings', labelKey: 'budget.tab.manage' },
+  { section: 'transactions', to: 'transactions', labelKey: 'budget.tab.transactions', secondary: true },
+  { section: 'settings', to: 'settings', labelKey: 'budget.tab.manage', secondary: true },
 ]

@@ -12,8 +12,6 @@ import { flowWithoutTransfers, hasTransferMovements } from '@/components/shared/
 import { useCashflowFlow, useSpendingByCategory } from '@/features/budget/hooks'
 import type { CategorySpend } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
-import { CustomRangeInputs, PeriodToggle } from './budget-utils'
-import { PeriodNavigator } from './PeriodNavigator'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
 /**
@@ -179,17 +177,7 @@ function ParentGroupRows({ group, total }: { group: ParentGroup; total: number }
 
 export function SpendingPage() {
   const { t } = useTranslation()
-  const {
-    period,
-    setPeriod,
-    anchor,
-    setAnchor,
-    customFrom,
-    setCustomFrom,
-    customTo,
-    setCustomTo,
-    customRange,
-  } = useBudgetPeriod()
+  const { period, anchor, customRange } = useBudgetPeriod()
   const [includeTransfers, setIncludeTransfers] = useState(true)
   const flow = useCashflowFlow(period, anchor, customRange)
   const breakdown = useSpendingByCategory(period, anchor, customRange)
@@ -206,24 +194,6 @@ export function SpendingPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <PeriodNavigator
-          period={period}
-          from={flow.data?.from}
-          to={flow.data?.to}
-          onAnchorChange={setAnchor}
-        />
-        {period === 'CUSTOM' && (
-          <CustomRangeInputs
-            from={customFrom}
-            to={customTo}
-            onFromChange={setCustomFrom}
-            onToChange={setCustomTo}
-          />
-        )}
-        <PeriodToggle value={period} onChange={(p) => { setPeriod(p); setAnchor(undefined) }} />
-      </div>
-
       {isError && (
         <ErrorState
           message={t('budget.flow.error')}

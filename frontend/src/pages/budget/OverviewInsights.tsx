@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Info } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
@@ -10,6 +11,19 @@ import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent } from '@/lib/utils'
 import type { BudgetInsights } from '@/types/api'
 import { useBudgetPeriod } from './BudgetPeriodContext'
+
+function InfoTip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" aria-label={label} className="text-muted-foreground hover:text-foreground">
+          <Info className="size-3.5" aria-hidden="true" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{children}</TooltipContent>
+    </Tooltip>
+  )
+}
 
 function SafeToSpendCard({ safe }: { safe: BudgetInsights['safeToSpend'] }) {
   const { t } = useTranslation()
@@ -39,6 +53,14 @@ function SafeToSpendCard({ safe }: { safe: BudgetInsights['safeToSpend'] }) {
   )
 }
 
+/**
+ * Before the pay day a cycle has spending and hardly any income: past twice the income, the exact
+ * rate says nothing, so it goes to the tooltip.
+ */
+function rateLabel(rate: number): string {
+  return rate < -1 ? `< ${formatPercent(-100, { fractionDigits: 0 })}` : formatPercent(rate * 100)
+}
+
 function SavingsRateCard({ savings }: { savings: BudgetInsights['savings'] }) {
   const { t } = useTranslation()
   const money = useMoney()
@@ -50,25 +72,21 @@ function SavingsRateCard({ savings }: { savings: BudgetInsights['savings'] }) {
         {liquidSavingsRate == null ? (
           <p className="mt-1.5 text-sm text-muted-foreground">{t('budget.insights.noIncome')}</p>
         ) : (
-          <p className="mt-1.5 text-2xl font-bold tabular-nums">{formatPercent(liquidSavingsRate * 100)}</p>
+          <p className="mt-1.5 flex items-center gap-1.5 text-2xl font-bold tabular-nums">
+            {rateLabel(liquidSavingsRate)}
+            {liquidSavingsRate < -1 && (
+              <InfoTip label={t('budget.insights.savingsRateLabel')}>
+                {t('budget.insights.savingsRateCapped', { rate: formatPercent(liquidSavingsRate * 100) })}
+              </InfoTip>
+            )}
+          </p>
         )}
         {savings.hasMortgage && patrimonialSavingsRate != null && (
           <p className="mt-1 flex items-center gap-1.5 text-sm">
-            {t('budget.insights.patrimonialRate', { rate: formatPercent(patrimonialSavingsRate * 100) })}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={t('budget.insights.patrimonialLabel')}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  <Info className="size-3.5" aria-hidden="true" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent className="max-w-xs">
-                {t('budget.insights.patrimonialHint', { amount: money.amount(savings.mortgagePrincipalAmortized) })}
-              </TooltipContent>
-            </Tooltip>
+            {t('budget.insights.patrimonialRate', { rate: rateLabel(patrimonialSavingsRate) })}
+            <InfoTip label={t('budget.insights.patrimonialLabel')}>
+              {t('budget.insights.patrimonialHint', { amount: money.amount(savings.mortgagePrincipalAmortized) })}
+            </InfoTip>
           </p>
         )}
       </CardContent>

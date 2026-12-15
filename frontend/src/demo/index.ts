@@ -1450,7 +1450,8 @@ handlers.set(key('POST', '/swile/connect/verify'), () => ({
 handlers.set(key('GET', '/tricount/connections'), () => [])
 handlers.set(key('GET', '/tricount/connections/:id/review'), () => [])
 handlers.set(key('GET', '/tricount/connections/:id/entries'), () => ({
-  counts: { all: 0, needsReview: 0, matched: 0, coPayerImported: 0, settlement: 0, ignored: 0 },
+  counts: { all: 0, needsReview: 0, matched: 0, coPayerImported: 0, settlement: 0, ignored: 0, gaps: 0 },
+  gapSummary: { amount: 0, balanceImpact: 0 },
   entries: [],
 }))
 handlers.set(key('GET', '/tricount/entries/:id/candidates'), () => [])
@@ -2324,7 +2325,9 @@ handlers.set(key('GET', '/transactions/categorize-ai/status'), () => ({
 }))
 
 // Envelopes
-handlers.set(key('GET', '/budgets'), () => mockBudgetSummaries())
+// The demo envelopes are the member's own: the two other scopes start empty.
+handlers.set(key('GET', '/budgets'), (config) =>
+  (config.params?.scope ?? 'me') === 'me' ? mockBudgetSummaries() : [])
 handlers.set(key('POST', '/budgets'), (config) => {
   const body = JSON.parse(config.data || '{}')
   const cat = mockCategories.find((c) => c.id === body.categoryId)
@@ -2334,6 +2337,7 @@ handlers.set(key('POST', '/budgets'), (config) => {
     categoryKind: cat?.kind ?? 'EXPENSE', categoryColor: cat?.color ?? null, categoryIcon: null,
     monthlyLimit: limit, spent: 0, remaining: limit, percent: 0, overBudget: false, rollup: false,
     cycleStart: mockBudgetSettings.currentCycleStart, cycleEnd: mockBudgetSettings.currentCycleEnd,
+    scope: body.scope ?? 'me',
   }
 })
 for (const b of mockBudgets) {

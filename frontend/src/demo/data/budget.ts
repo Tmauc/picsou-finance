@@ -143,6 +143,7 @@ function envelope(id: number, cat: Category, limit: number, spent: number, rollu
     percent,
     overBudget: spent > limit,
     rollup,
+    scope: 'me',
     cycleStart: isoDate(CYCLE_START),
     cycleEnd: isoDate(CYCLE_END),
   }

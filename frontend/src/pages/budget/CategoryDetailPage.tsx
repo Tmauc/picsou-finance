@@ -16,8 +16,6 @@ import {
 } from '@/features/budget/hooks'
 import type { ChildSpend } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
-import { CustomRangeInputs, PeriodToggle } from './budget-utils'
-import { PeriodNavigator } from './PeriodNavigator'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
 /**
@@ -55,17 +53,7 @@ function SubcategoryRow({ child }: { child: ChildSpend }) {
 export function CategoryDetailPage() {
   const { t } = useTranslation()
   const { categoryId } = useParams()
-  const {
-    period,
-    setPeriod,
-    anchor,
-    setAnchor,
-    customFrom,
-    setCustomFrom,
-    customTo,
-    setCustomTo,
-    customRange,
-  } = useBudgetPeriod()
+  const { period, anchor, customRange } = useBudgetPeriod()
   const id = Number(categoryId)
   const { data, isLoading, isError, refetch } = useCategoryDetail(id, period, anchor, customRange)
   const logoUrlFor = useMerchantLogoUrl()
@@ -94,26 +82,7 @@ export function CategoryDetailPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {backLink}
-        <div className="flex flex-wrap items-center gap-2">
-          <PeriodNavigator
-            period={period}
-            from={data?.from}
-            to={data?.to}
-            onAnchorChange={setAnchor}
-          />
-          {period === 'CUSTOM' && (
-            <CustomRangeInputs
-              from={customFrom}
-              to={customTo}
-              onFromChange={setCustomFrom}
-              onToChange={setCustomTo}
-            />
-          )}
-          <PeriodToggle value={period} onChange={(p) => { setPeriod(p); setAnchor(undefined) }} />
-        </div>
-      </div>
+      {backLink}
 
       {isError && (
         <ErrorState message={t('budget.detail.error')} onRetry={() => refetch()} />

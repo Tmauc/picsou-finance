@@ -15,8 +15,7 @@ import { ErrorState } from '@/components/shared/ErrorState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PiggyBank } from '@phosphor-icons/react'
 import { useAllocation } from '@/features/budget/hooks'
-import { ColorDot, CustomRangeInputs, PeriodToggle } from './budget-utils'
-import { PeriodNavigator } from './PeriodNavigator'
+import { ColorDot } from './budget-utils'
 import { ASSET_CLASS_COLOR, ASSET_CLASS_LABEL_KEY } from './budget-meta'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
@@ -25,17 +24,7 @@ const chartConfig = { amount: { label: 'Amount' } } satisfies ChartConfig
 export function AllocationTab() {
   const { t } = useTranslation()
   const money = useMoney()
-  const {
-    period,
-    setPeriod,
-    anchor,
-    setAnchor,
-    customFrom,
-    setCustomFrom,
-    customTo,
-    setCustomTo,
-    customRange,
-  } = useBudgetPeriod()
+  const { period, anchor, customRange } = useBudgetPeriod()
   const { data, isLoading, isError, refetch } = useAllocation(period, anchor, customRange)
 
   const stockData = (data?.stock ?? []).map((s) => ({
@@ -46,26 +35,6 @@ export function AllocationTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <PeriodNavigator
-            period={period}
-            from={data?.from}
-            to={data?.to}
-            onAnchorChange={setAnchor}
-          />
-          {period === 'CUSTOM' && (
-            <CustomRangeInputs
-              from={customFrom}
-              to={customTo}
-              onFromChange={setCustomFrom}
-              onToChange={setCustomTo}
-            />
-          )}
-          <PeriodToggle value={period} onChange={(p) => { setPeriod(p); setAnchor(undefined) }} />
-        </div>
-      </div>
-
       {isError && <ErrorState message={t('budget.allocation.error')} onRetry={() => refetch()} />}
 
       {isLoading && (

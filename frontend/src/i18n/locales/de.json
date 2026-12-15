@@ -1587,7 +1587,7 @@
         "tabSettlement": "Ausgleiche ({{count}})",
         "tabIgnored": "Ignoriert ({{count}})",
         "searchLabel": "Tricount-Einträge filtern",
-        "searchPlaceholder": "Tricount- oder Bankbeschreibung suchen...",
+        "searchPlaceholder": "Tricount- oder Banktext",
         "empty": "Keine Einträge für diesen Filter.",
         "tricountSide": "Tricount-Eintrag",
         "bankSide": "Verknüpfte Bankbuchung",
@@ -1606,7 +1606,8 @@
           "exact": "Exakt",
           "fuzzy": "Ähnlich",
           "manual": "Manuell"
-        }
+        },
+        "tabGaps": "Abweichungen ({{count}})"
       },
       "breakdown": {
         "viewAction": "Aufteilung ansehen",
@@ -1629,6 +1630,16 @@
         "badgeIncomeCredited": "{{percent}} Einnahme erhalten von {{payer}}",
         "badgeIncomeDeducted": "{{percent}} Einnahme weiterzugeben",
         "error": "Aufteilung des Ausgleichs konnte nicht geladen werden."
+      },
+      "gaps": {
+        "total": "Gesamtabweichung (Tricount minus Bank)",
+        "impact": "Vermutete Auswirkung auf den Saldo",
+        "inYourFavour": "zu Ihren Gunsten",
+        "inCopayerFavour": "zugunsten der anderen Person",
+        "hint": "Korrigieren Sie den Betrag in Tricount und synchronisieren Sie: der Eintrag und Ihr Anteil folgen.",
+        "empty": "Jeder verknüpfte Eintrag hat den Betrag der Bank.",
+        "line": "Tricount ({{tricount}}) vs. Bank ({{bank}})",
+        "lineGap": "Abweichung ({{gap}}, Anteil der anderen Person {{impact}})"
       }
     },
     "swile": {
@@ -3980,7 +3991,8 @@
       "categorize": "To categorize",
       "transactions": "Transactions",
       "manage": "Manage",
-      "couple": "Paar"
+      "couple": "Paar",
+      "more": "Mehr"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -4390,7 +4402,9 @@
       "topMerchants": "Wichtigste Händler",
       "visits_one": "{{count}} Einkauf",
       "visits_other": "{{count}} Einkäufe",
-      "vsPrevious": "{{delta}} gegenüber dem vorherigen Zeitraum"
+      "vsPrevious": "{{delta}} gegenüber dem vorherigen Zeitraum",
+      "savingsRateCapped": "Die Ausgaben sind mehr als doppelt so hoch wie die im Zeitraum erhaltenen Einnahmen: Einnahmen stehen womöglich noch aus. Genaue Quote: {{rate}}.",
+      "savingsRateLabel": "Über die Sparquote"
     },
     "forecast": {
       "title": "Saldoprognose für 12 Monate",

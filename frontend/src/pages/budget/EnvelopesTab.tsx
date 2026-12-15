@@ -23,6 +23,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -34,6 +35,7 @@ import {
   useDeleteBudget,
   useUpdateBudget,
 } from '@/features/budget/hooks'
+import { useBudgetLens } from '@/features/budget/lens'
 import { buildBackState } from '@/lib/back-navigation'
 import { formatApiError } from '@/lib/errors'
 import { cn, formatPercent, parseAmount } from '@/lib/utils'
@@ -53,6 +55,8 @@ function EnvelopeForm({
   const { t } = useTranslation()
   const { data: categories } = useCategories()
   const { data: budgets } = useBudgets()
+  const { scope: activeScope } = useBudgetLens()
+  const scope = editing?.scope ?? activeScope
   const createBudget = useCreateBudget()
   const updateBudget = useUpdateBudget()
 
@@ -74,7 +78,7 @@ function EnvelopeForm({
 
   function submit() {
     if (categoryId === '' || !limitValid) return
-    const payload = { categoryId: Number(categoryId), monthlyLimit: parsedLimit }
+    const payload = { categoryId: Number(categoryId), monthlyLimit: parsedLimit, scope }
     const onDone = { onSuccess: () => onOpenChange(false) }
     if (editing) updateBudget.mutate({ id: editing.id, data: payload }, onDone)
     else createBudget.mutate(payload, onDone)
@@ -82,11 +86,14 @@ function EnvelopeForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="sm" aria-describedby={undefined}>
+      <DialogContent size="sm">
         <DialogHeader>
           <DialogTitle>
             {editing ? t('budget.envelope.edit') : t('budget.envelope.add')}
           </DialogTitle>
+          <DialogDescription>
+            {t('common.labelColon', { label: t('budget.scope.label') })} {t(`budget.scope.${scope}`)}
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-2">

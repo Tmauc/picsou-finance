@@ -45,12 +45,12 @@ export function PeriodNavigator({
   const effective = from ?? todayIso
 
   // ─── Label ─────────────────────────────────────────────────────────────────
-  const label: string = (() => {
+  const labelWith = (month: 'long' | 'short'): string => {
     if (period === 'CYCLE') {
       const [ey, em, ed] = effective.split('-').map(Number)
       return capitalizeFirst(
         new Intl.DateTimeFormat(locale, {
-          month: 'long',
+          month,
           year: 'numeric',
           timeZone: 'UTC',
         }).format(new Date(Date.UTC(ey, em - 1, ed))),
@@ -58,7 +58,8 @@ export function PeriodNavigator({
       )
     }
     return effective.slice(0, 4)
-  })()
+  }
+  const label = labelWith('long')
 
   // ─── Next disabled: at or beyond the current period (or not yet resolved) ──
   const nextDisabled = !to || to >= todayIso
@@ -108,11 +109,11 @@ export function PeriodNavigator({
         })
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center">
       {/* Prev */}
       <Button
         variant="ghost"
-        size="icon-lg"
+        size="icon-xs"
         aria-label={t('budget.period.prev')}
         onClick={handlePrev}
       >
@@ -122,9 +123,14 @@ export function PeriodNavigator({
       {/* Jump dropdown — the label doubles as the trigger */}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="h-8 gap-1 px-2 text-sm font-medium">
-            {label}
-            <CaretDown className="size-3.5" />
+          <Button
+            variant="ghost"
+            aria-label={label}
+            className="h-8 gap-1 px-1 text-xs font-medium xl:px-2 xl:text-sm"
+          >
+            <span className="xl:hidden">{labelWith('short')}</span>
+            <span className="max-xl:hidden">{label}</span>
+            <CaretDown className="size-3.5 max-xl:hidden" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-44 max-h-72 overflow-y-auto">
@@ -139,7 +145,7 @@ export function PeriodNavigator({
       {/* Next */}
       <Button
         variant="ghost"
-        size="icon-lg"
+        size="icon-xs"
         aria-label={t('budget.period.next')}
         onClick={handleNext}
         disabled={nextDisabled}

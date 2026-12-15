@@ -72,3 +72,6 @@ export const ASSET_CLASS_COLOR: Record<AssetClass, string> = {
   INVESTMENT: '#8b5cf6',
   OTHER: '#94a3b8',
 }
+
+/** The tabs of the budget toolbar: small enough for its two rows on a phone and its one at 1024px. */
+export const COMPACT_TAB = 'min-w-0 flex-none whitespace-nowrap px-1.5 text-xs xl:px-2.5 xl:text-sm'

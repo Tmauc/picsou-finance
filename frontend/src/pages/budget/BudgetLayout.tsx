@@ -1,13 +1,35 @@
 import { useTranslation } from 'react-i18next'
-import { NavLink, Outlet, useLocation } from 'react-router'
+import { Link, NavLink, Outlet, useLocation } from 'react-router'
+import { CaretDown, Check } from '@phosphor-icons/react'
 import { PageHeader } from '@/components/shared/PageHeader'
+import { ScrollStrip } from '@/components/shared/ScrollStrip'
 import { Badge } from '@/components/ui/badge'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { prefetchRoute } from '@/app/route-prefetch'
 import { useUncategorized } from '@/features/budget/hooks'
 import { BUDGET_NAV } from './budget-nav'
 import { BudgetPeriodProvider } from './BudgetPeriodContext'
-import { ScopeBar } from './ScopeBar'
+import { BudgetToolbar } from './BudgetToolbar'
+
+const PRIMARY = BUDGET_NAV.filter((item) => !item.secondary)
+const SECONDARY = BUDGET_NAV.filter((item) => item.secondary)
+
+const tabClass = (active: boolean) =>
+  cn(
+    'inline-flex h-8 flex-auto items-center justify-center gap-2 rounded-md px-2.5 xl:px-3 text-sm font-medium whitespace-nowrap transition-[background-color,color]',
+    active ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground',
+  )
+
+function prefetchOn(to: string) {
+  const prefetch = () => prefetchRoute(to ? `/budget/${to}` : '/budget')
+  return { onMouseEnter: prefetch, onFocus: prefetch, onTouchStart: prefetch }
+}
 
 /**
  * Shell for the whole Budget section. Uses nested routes (`/budget`, `/budget/spending`, …)
@@ -18,35 +40,25 @@ export function BudgetLayout() {
   const location = useLocation()
   const { data: uncategorized } = useUncategorized()
   const section = location.pathname.split('/')[2] ?? ''
-  const scoped = BUDGET_NAV.some(item => item.scoped && item.to === section)
+  const current = BUDGET_NAV.find((item) => item.to === section)
   const toReview = uncategorized?.length ?? 0
 
   return (
     <div className="space-y-6">
       <PageHeader title={t('budget.title')} />
 
-      <nav
-        aria-label={t('budget.title')}
-        className="flex w-full flex-wrap items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
-      >
-        {BUDGET_NAV.map(({ section, to, end, labelKey, badge }) => {
-          const prefetchPath = to ? `/budget/${to}` : '/budget'
-          return (
+      <ScrollStrip activeKey={section}>
+        <nav
+          aria-label={t('budget.title')}
+          className="flex w-max min-w-full items-center gap-1 rounded-lg border border-border/60 bg-background/80 p-1"
+        >
+          {PRIMARY.map(({ section: id, to, end, labelKey, badge }) => (
             <NavLink
-              key={section}
+              key={id}
               to={to}
               end={end}
-              onMouseEnter={() => prefetchRoute(prefetchPath)}
-              onFocus={() => prefetchRoute(prefetchPath)}
-              onTouchStart={() => prefetchRoute(prefetchPath)}
-              className={({ isActive }) =>
-                cn(
-                  'inline-flex h-8 flex-auto items-center justify-center gap-2 rounded-md px-3.5 text-sm font-medium whitespace-nowrap transition-[background-color,color]',
-                  isActive
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )
-              }
+              {...prefetchOn(to)}
+              className={({ isActive }) => tabClass(isActive)}
             >
               {({ isActive }) => (
                 <>
@@ -65,16 +77,38 @@ export function BudgetLayout() {
                 </>
               )}
             </NavLink>
-          )
-        })}
-      </nav>
+          ))}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-current={current?.secondary ? 'page' : undefined}
+                className={cn(tabClass(!!current?.secondary), 'gap-1.5')}
+              >
+                <span>{t(current?.secondary ? current.labelKey : 'budget.tab.more')}</span>
+                <CaretDown className="size-3.5 opacity-75" aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-44">
+              {SECONDARY.map(({ section: id, to, labelKey }) => (
+                <DropdownMenuItem key={id} asChild className="justify-between gap-2">
+                  <Link to={to} {...prefetchOn(to)}>
+                    <span>{t(labelKey)}</span>
+                    {section === to && <Check className="size-4 text-primary" aria-hidden="true" />}
+                  </Link>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </nav>
+      </ScrollStrip>
 
       {/* Provider mounts outside the keyed div so the active period filter (mode, anchor,
           custom range) survives tab switches and category drill-downs. The keyed div still
           remounts per path (entrance animation, local page state reset) while
           BudgetPeriodProvider stays alive for the whole /budget section. */}
       <BudgetPeriodProvider>
-        {scoped && <ScopeBar />}
+        {current?.scoped && <BudgetToolbar periodic={!!current.periodic} />}
         <div key={location.pathname} className="animate-in fade-in-0 slide-in-from-bottom-1 duration-300">
           <Outlet />
         </div>

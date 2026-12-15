@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
+import type { BudgetScope } from '@/types/api'
 
-export type BudgetScope = 'me' | 'joint' | 'household'
+export type { BudgetScope }
 
 /** The perimeter the budget figures read: whose part counts, and which accounts. */
 export interface BudgetLens {

@@ -19,6 +19,7 @@ import {
 import { AlertBanner } from '@/components/shared/AlertBanner'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { ErrorState } from '@/components/shared/ErrorState'
+import { ScrollStrip } from '@/components/shared/ScrollStrip'
 import { NativeSelect } from '@/components/shared/NativeSelect'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -49,10 +50,13 @@ import {
   useTricountSettlementBreakdown,
   useUnlinkTricountEntry,
 } from '@/features/tricount/hooks'
+import { useMoney } from '@/hooks/use-money'
 import { formatApiError } from '@/lib/errors'
 import { formatDate, formatPercent } from '@/lib/utils'
 import type {
+  TricountAmountGap,
   TricountConnection,
+  TricountEntriesResponse,
   TricountEntryDetail,
   TricountEntryStatusFilter,
   TricountMatchStatus,
@@ -455,6 +459,60 @@ function RemapDialog({
   )
 }
 
+/** Gross gap over every linked entry, and what it does to the couple balance. */
+function GapSummary({ summary }: { summary: TricountEntriesResponse['gapSummary'] }) {
+  const { t } = useTranslation()
+  return (
+    <div className="space-y-2 rounded-xl border border-border/60 bg-muted/20 p-3">
+      <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <dt className="text-sm text-muted-foreground">{t('sync.tricount.gaps.total')}</dt>
+          <dd className="text-lg font-semibold">
+            <CurrencyDisplay value={summary.amount} currency="EUR" showSign />
+          </dd>
+        </div>
+        <div>
+          <dt className="text-sm text-muted-foreground">{t('sync.tricount.gaps.impact')}</dt>
+          <dd className="text-lg font-semibold">
+            <CurrencyDisplay value={summary.balanceImpact} currency="EUR" showSign />{' '}
+            {summary.balanceImpact !== 0 && (
+              <span className="text-sm font-normal text-muted-foreground">
+                {t(
+                  summary.balanceImpact > 0
+                    ? 'sync.tricount.gaps.inYourFavour'
+                    : 'sync.tricount.gaps.inCopayerFavour',
+                )}
+              </span>
+            )}
+          </dd>
+        </div>
+      </dl>
+      <p className="text-sm text-muted-foreground">{t('sync.tricount.gaps.hint')}</p>
+    </div>
+  )
+}
+
+function GapLine({ entry, gap }: { entry: TricountEntryDetail; gap: TricountAmountGap }) {
+  const { t } = useTranslation()
+  const money = useMoney()
+  const signed = (value: number) => `${value > 0 ? '+' : ''}${money.amount(value, 'EUR')}`
+  return (
+    <p className="text-sm tabular-nums">
+      {t('sync.tricount.gaps.line', {
+        tricount: money.amount(entry.totalAmount, entry.currency),
+        bank: money.amount(gap.bankAmount, 'EUR'),
+      })}{' '}
+      →{' '}
+      <span className="font-semibold">
+        {t('sync.tricount.gaps.lineGap', {
+          gap: signed(gap.amount),
+          impact: signed(gap.balanceImpact),
+        })}
+      </span>
+    </p>
+  )
+}
+
 function EntriesInspector({
   conn,
   statusFilter,
@@ -469,12 +527,13 @@ function EntriesInspector({
   const [remapEntry, setRemapEntry] = useState<TricountEntryDetail | null>(null)
   const [breakdownEntry, setBreakdownEntry] = useState<TricountEntryDetail | null>(null)
 
-  const { data, isLoading, isError, refetch } = useTricountEntries(
+  const { data, isPending, isPlaceholderData, isError, refetch } = useTricountEntries(
     conn.id,
     statusFilter,
     searchQuery,
     true,
   )
+  const isLoading = isPending || isPlaceholderData
   const matchMutation = useMatchTricountEntry()
   const unlinkMutation = useUnlinkTricountEntry()
   const ignoreMutation = useIgnoreTricountEntry()
@@ -492,6 +551,7 @@ function EntriesInspector({
     coPayerImported: conn.coPayerImportedCount,
     settlement: conn.settlementCount,
     ignored: conn.ignoredCount,
+    gaps: 0,
   }
   const entries = data?.entries ?? []
 
@@ -528,34 +588,39 @@ function EntriesInspector({
   return (
     <div className="space-y-3 pt-2">
       {/* Filter tabs + search */}
-      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-        <Tabs
-          value={statusFilter}
-          onValueChange={(v) => onStatusFilterChange(v as TricountEntryStatusFilter)}
-        >
-          <TabsList className="max-w-full flex-wrap">
-            <TabsTrigger value="NEEDS_REVIEW" className="min-w-0 flex-none whitespace-nowrap px-2.5">
-              {t('sync.tricount.entries.tabNeedsReview', { count: counts.needsReview })}
-            </TabsTrigger>
-            <TabsTrigger value="MATCHED" className="min-w-0 flex-none whitespace-nowrap px-2.5">
-              {t('sync.tricount.entries.tabMatched', { count: counts.matched })}
-            </TabsTrigger>
-            <TabsTrigger
-              value="IMPORTED_CO_PAYER"
-              className="min-w-0 flex-none whitespace-nowrap px-2.5"
-            >
-              {t('sync.tricount.entries.tabCoPayer', { count: counts.coPayerImported })}
-            </TabsTrigger>
-            <TabsTrigger value="SETTLEMENT" className="min-w-0 flex-none whitespace-nowrap px-2.5">
-              {t('sync.tricount.entries.tabSettlement', { count: counts.settlement })}
-            </TabsTrigger>
-            <TabsTrigger value="IGNORED" className="min-w-0 flex-none whitespace-nowrap px-2.5">
-              {t('sync.tricount.entries.tabIgnored', { count: counts.ignored })}
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+      <div className="space-y-2.5">
+        <ScrollStrip activeKey={statusFilter}>
+          <Tabs
+            value={statusFilter}
+            onValueChange={(v) => onStatusFilterChange(v as TricountEntryStatusFilter)}
+          >
+            <TabsList className="w-max flex-nowrap">
+              <TabsTrigger value="NEEDS_REVIEW" className="min-w-0 flex-none whitespace-nowrap px-2.5">
+                {t('sync.tricount.entries.tabNeedsReview', { count: counts.needsReview })}
+              </TabsTrigger>
+              <TabsTrigger value="MATCHED" className="min-w-0 flex-none whitespace-nowrap px-2.5">
+                {t('sync.tricount.entries.tabMatched', { count: counts.matched })}
+              </TabsTrigger>
+              <TabsTrigger value="GAP" className="min-w-0 flex-none whitespace-nowrap px-2.5">
+                {t('sync.tricount.entries.tabGaps', { count: counts.gaps })}
+              </TabsTrigger>
+              <TabsTrigger
+                value="IMPORTED_CO_PAYER"
+                className="min-w-0 flex-none whitespace-nowrap px-2.5"
+              >
+                {t('sync.tricount.entries.tabCoPayer', { count: counts.coPayerImported })}
+              </TabsTrigger>
+              <TabsTrigger value="SETTLEMENT" className="min-w-0 flex-none whitespace-nowrap px-2.5">
+                {t('sync.tricount.entries.tabSettlement', { count: counts.settlement })}
+              </TabsTrigger>
+              <TabsTrigger value="IGNORED" className="min-w-0 flex-none whitespace-nowrap px-2.5">
+                {t('sync.tricount.entries.tabIgnored', { count: counts.ignored })}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </ScrollStrip>
 
-        <div className="relative w-full lg:w-64">
+        <div className="relative w-full">
           <MagnifyingGlass
             className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
             aria-hidden="true"
@@ -575,7 +640,16 @@ function EntriesInspector({
         <ErrorState message={t('sync.tricount.review.error')} onRetry={() => void refetch()} />
       )}
       {!isLoading && !isError && entries.length === 0 && (
-        <p className="py-3 text-sm text-muted-foreground">{t('sync.tricount.entries.empty')}</p>
+        <p className="py-3 text-sm text-muted-foreground">
+          {t(
+            statusFilter === 'GAP' && counts.gaps === 0
+              ? 'sync.tricount.gaps.empty'
+              : 'sync.tricount.entries.empty',
+          )}
+        </p>
+      )}
+      {!isLoading && !isError && data && statusFilter === 'GAP' && counts.gaps > 0 && (
+        <GapSummary summary={data.gapSummary} />
       )}
 
       {!isLoading && !isError && entries.length > 0 && (
@@ -675,6 +749,8 @@ function EntriesInspector({
                       )}
                     </div>
                   </div>
+
+                  {statusFilter === 'GAP' && entry.gap && <GapLine entry={entry} gap={entry.gap} />}
 
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     <Button

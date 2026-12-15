@@ -118,7 +118,7 @@ when there are items to correct; in the ideal "grandmother" case there is nothin
 
 `/api/cashflow`, `/cashflow/flow`, `/spending/*`, `/allocation`, `/budgets`, `/recurring`,
 `/recurring/calendar` and `/recurring/activity` take two optional parameters, kept for the browser
-session with the period and offered by `ScopeBar` on the overview, cashflow, subscriptions and
+session with the period and offered by `BudgetToolbar` on the overview, cashflow, subscriptions and
 envelopes tabs:
 
 | Parameter | Value | What counts |
@@ -149,6 +149,8 @@ envelopes tabs:
   charges due until the cycle ends, over the days left, today included. A detected charge whose date
   passed without showing up on the account still counts; one entered by hand does not, since its
   date never moves.
+- A savings rate under -100% shows as `< -100 %`, the exact one in a tooltip: before the pay day the
+  cycle has spending and hardly any income, and the figure means nothing.
 - **Savings rates** are fractions of the period's income. The second one adds the principal of the
   loan installments due so far, from the amortization schedule of every `LOAN` account in scope,
   weighted by share. It assumes the installment is booked as an expense: filed under a transfer, it
@@ -426,8 +428,15 @@ after every member sync (`MemberSyncService`) and at the end of each Fortuneo an
 ### Period navigation
 
 All five period-aware budget views — Overview (cycle only), Cashflow/Spending flow, Allocation,
-Spending breakdown, and the per-category drill — expose a **`PeriodNavigator`** component. It sits
+Spending breakdown, and the per-category drill — follow one **`PeriodNavigator`**. It sits
 next to the Cycle / Year toggle and lets the user step through past periods without leaving the page.
+
+Both are part of `BudgetToolbar`, the one toolbar `BudgetLayout` puts above the figures: scope and
+off-net-worth switch on the left, period on the right. It takes one row from 1024px and two below.
+`budget-nav.ts` says which tabs show it (`scoped`) and which show its period part (`periodic`), so
+a page only reads `useBudgetPeriod()`. The period's bounds come from the overview's own cashflow
+query. The tabs marked `secondary` collapse in the "More" menu of the tab bar, which scrolls on one
+line on a phone.
 
 **Backend: optional `anchor` query parameter**
 

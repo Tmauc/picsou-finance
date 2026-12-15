@@ -62,16 +62,28 @@ full amount back, the one created on the budget account is deleted, and the entr
 a new one. A registry that comes back empty undoes nothing, because it is more likely a failure than
 a cleared Tricount.
 
+An amount or a split corrected in Tricount updates the linked entry, and its share is computed
+again on the bank transactions, unless the member typed that share (`personal_share_manual`).
+
 ### Links made by hand
 
 Only an entry the member paid can be linked, unlinked or ignored. A link is refused with a 400 when
-the transaction goes the wrong way or already explains another entry.
+the transaction goes the wrong way or already explains another entry. Choosing the transaction is
+not typing a share: it stays computed, and follows later corrections.
+
+### Amount gaps
+
+`GET /api/tricount/connections/{id}/entries?status=GAP` lists the linked entries whose amount is
+0.05 EUR or more away from their bank transactions (both legs of a split payment), and every answer
+carries the total in `gapSummary`. `balanceImpact` is the gap times the co-payer's part: what it
+adds to the couple balance, above zero in the member's favour. It changes sign on an `INCOME`.
+A partial receipt on a larger bank debit is a gap too, since nothing tells it from a typing mistake.
 
 ## Gotchas / Pitfalls
 
 - The sharing key is part of the registry URL. Log a `reqwest` error with `without_url()` only.
-- A share set by a link made by hand stays as it is when the split changes later in Tricount. Unlink
-  and link the entry again.
+- Links made by hand before mid-December 2026 marked their share as typed, so it does not follow a
+  correction. Unlink and link the entry again.
 - Deleting the connection keeps the shares already set on the bank transactions.
 
 - If the bank leg is deleted while the voucher stays, the entry keeps the voucher alone and its

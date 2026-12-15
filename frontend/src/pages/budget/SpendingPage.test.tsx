@@ -6,6 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CashflowFlowResponse, CashflowPeriod } from '@/types/api'
 import { useAppStore } from '@/stores/app-store'
 import { BudgetPeriodProvider } from './BudgetPeriodContext'
+import { BudgetToolbar } from './BudgetToolbar'
 
 const LABELS: Record<string, string> = {
   'budget.flow.diagram': 'Flux du cycle',
@@ -47,6 +48,7 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('@/features/budget/hooks', () => ({
+  useCashflow: () => ({ data: undefined }),
   useCashflowFlow: hooks.useCashflowFlow,
   useSpendingByCategory: hooks.useSpendingByCategory,
   useCategoryDetail: hooks.useCategoryDetail,
@@ -297,6 +299,7 @@ function renderBudgetDrillApp() {
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={['/budget/spending']}>
         <BudgetPeriodProvider>
+          <BudgetToolbar periodic />
           <KeyedBudgetRoutes />
         </BudgetPeriodProvider>
       </MemoryRouter>

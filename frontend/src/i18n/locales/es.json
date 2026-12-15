@@ -1587,7 +1587,7 @@
         "tabSettlement": "Reembolsos ({{count}})",
         "tabIgnored": "Ignorados ({{count}})",
         "searchLabel": "Filtrar entradas de Tricount",
-        "searchPlaceholder": "Buscar descripción Tricount o bancaria...",
+        "searchPlaceholder": "Texto de Tricount o del banco",
         "empty": "Ninguna entrada coincide con este filtro.",
         "tricountSide": "Entrada Tricount",
         "bankSide": "Transacción bancaria vinculada",
@@ -1606,7 +1606,8 @@
           "exact": "Exacto",
           "fuzzy": "Aproximado",
           "manual": "Manual"
-        }
+        },
+        "tabGaps": "Diferencias ({{count}})"
       },
       "breakdown": {
         "viewAction": "Ver desglose",
@@ -1629,6 +1630,16 @@
         "badgeIncomeCredited": "{{percent}} de ingreso recibido por {{payer}}",
         "badgeIncomeDeducted": "{{percent}} de ingreso a devolver",
         "error": "No se pudo cargar el desglose de este reembolso."
+      },
+      "gaps": {
+        "total": "Diferencia total (Tricount menos banco)",
+        "impact": "Impacto supuesto en el saldo",
+        "inYourFavour": "a su favor",
+        "inCopayerFavour": "a favor de la otra persona",
+        "hint": "Corrija el importe en Tricount y sincronice: la entrada y su parte se actualizan.",
+        "empty": "Cada entrada vinculada tiene el importe que muestra el banco.",
+        "line": "Tricount ({{tricount}}) vs. banco ({{bank}})",
+        "lineGap": "Diferencia ({{gap}}, impacto de la otra persona {{impact}})"
       }
     },
     "swile": {
@@ -3980,7 +3991,8 @@
       "categorize": "To categorize",
       "transactions": "Transactions",
       "manage": "Manage",
-      "couple": "Pareja"
+      "couple": "Pareja",
+      "more": "Más"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -4390,7 +4402,9 @@
       "topMerchants": "Principales comercios",
       "visits_one": "{{count}} compra",
       "visits_other": "{{count}} compras",
-      "vsPrevious": "{{delta}} respecto al período anterior"
+      "vsPrevious": "{{delta}} respecto al período anterior",
+      "savingsRateCapped": "Los gastos superan el doble de los ingresos recibidos en el período: puede que falten ingresos por llegar. Tasa exacta: {{rate}}.",
+      "savingsRateLabel": "Acerca de la tasa de ahorro"
     },
     "forecast": {
       "title": "Previsión de saldo a 12 meses",

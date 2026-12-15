@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { DateInput } from '@/components/shared/DateInput'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { CashflowPeriod } from '@/types/api'
-import { FALLBACK_COLOR } from './budget-meta'
+import { COMPACT_TAB, FALLBACK_COLOR } from './budget-meta'
 
 /**
  * Shared presentational helpers for the Budget module. Static lookup tables live in
@@ -32,23 +32,23 @@ export function PeriodToggle({
   return (
     <Tabs value={value} onValueChange={(v) => onChange(v as CashflowPeriod)}>
       <TabsList className="max-w-full">
-        <TabsTrigger value="CYCLE" className="min-w-0 flex-none whitespace-nowrap px-3">
+        <TabsTrigger value="CYCLE" className={COMPACT_TAB}>
           {t('budget.period.cycle')}
         </TabsTrigger>
-        <TabsTrigger value="YTD" className="min-w-0 flex-none whitespace-nowrap px-3">
+        <TabsTrigger value="YTD" className={COMPACT_TAB}>
           {t('budget.period.ytd')}
         </TabsTrigger>
         <TabsTrigger
           value="ALL"
           title={t('budget.period.allTooltip')}
-          className="min-w-0 flex-none whitespace-nowrap px-3"
+          className={COMPACT_TAB}
         >
           {t('budget.period.all')}
         </TabsTrigger>
         <TabsTrigger
           value="CUSTOM"
           title={t('budget.period.customTooltip')}
-          className="min-w-0 flex-none whitespace-nowrap px-3"
+          className={COMPACT_TAB}
         >
           {t('budget.period.custom')}
         </TabsTrigger>

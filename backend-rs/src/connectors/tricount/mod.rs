@@ -275,6 +275,30 @@ struct EntryCountsDto {
     co_payer_imported: i64,
     settlement: i64,
     ignored: i64,
+    gaps: i64,
+}
+
+/// What a linked entry says was paid, against what its bank transactions say. In euros.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AmountGapDto {
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    bank_amount: Decimal,
+    /// Tricount less bank.
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    amount: Decimal,
+    /// What the gap adds to the couple balance: above zero in the member's favour.
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    balance_impact: Decimal,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GapSummaryDto {
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    amount: Decimal,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    balance_impact: Decimal,
 }
 
 #[serde_with::skip_serializing_none]
@@ -299,6 +323,8 @@ struct EntryDetailDto {
     matched_transaction: Option<MatchedTransactionDto>,
     /// The bank leg of an expense paid partly by meal voucher (`matched_transaction`).
     split_transaction: Option<MatchedTransactionDto>,
+    /// Present on a linked entry whose amount is not the one the bank shows.
+    gap: Option<AmountGapDto>,
     candidates: Vec<ReviewCandidateDto>,
 }
 
@@ -306,6 +332,7 @@ struct EntryDetailDto {
 #[serde(rename_all = "camelCase")]
 struct EntriesListResponse {
     counts: EntryCountsDto,
+    gap_summary: GapSummaryDto,
     entries: Vec<EntryDetailDto>,
 }
 
@@ -1404,27 +1431,10 @@ async fn apply_registry_sync(
         }
 
         // 4. Paid by the member.
-        // Preserve MATCHED_MANUAL and IGNORED decisions across re-syncs.
-        if let Some(prev) = existing
-            && (prev.match_status == "MATCHED_MANUAL" || prev.match_status == "IGNORED")
-        {
-            upsert_entry(
-                &mut tx,
-                conn_row.id,
-                entry,
-                &prev.match_status,
-                prev.matched_transaction_id,
-                prev.match_score,
-                now,
-            )
-            .await?;
-            continue;
-        }
-
-        // If already auto-matched to a still-existing transaction, keep the link and refresh
+        // If already linked to a still-existing transaction, keep the link and refresh
         // personal_share_percent only if not manually overridden.
         if let Some(prev) = existing
-            && (prev.match_status == "MATCHED_EXACT" || prev.match_status == "MATCHED_FUZZY")
+            && Role::of_status(&prev.match_status) == Role::SelfPaid
             && let Some(prev_tx_id) = prev.matched_transaction_id
         {
             let legs: Vec<(i64, Decimal, String, bool)> = db::query_as(
@@ -1454,13 +1464,30 @@ async fn apply_registry_sync(
                     now,
                 )
                 .await?;
-                if prev.match_status == "MATCHED_EXACT" {
-                    matched_exact += 1;
-                } else {
-                    matched_fuzzy += 1;
+                match prev.match_status.as_str() {
+                    "MATCHED_EXACT" => matched_exact += 1,
+                    "MATCHED_FUZZY" => matched_fuzzy += 1,
+                    _ => {}
                 }
                 continue;
             }
+        }
+
+        // Preserve IGNORED, and a manual link whose transaction is gone, across re-syncs.
+        if let Some(prev) = existing
+            && (prev.match_status == "MATCHED_MANUAL" || prev.match_status == "IGNORED")
+        {
+            upsert_entry(
+                &mut tx,
+                conn_row.id,
+                entry,
+                &prev.match_status,
+                prev.matched_transaction_id,
+                prev.match_score,
+                now,
+            )
+            .await?;
+            continue;
         }
 
         // The voucher leg of a split payment is gone: its bank leg is free again from the next sync.
@@ -1796,6 +1823,35 @@ async fn clear_orphan_transaction_share<'e>(
     Ok(())
 }
 
+/// Under five cents, a gap is a rounding and not a typing mistake.
+const GAP_THRESHOLD: Decimal = Decimal::from_parts(5, 0, 0, false, 2);
+
+/// `bank_eur` is everything the bank shows for the entry, both legs of a split payment included.
+/// The co-payer's part of an expense is what they owe the member; of an income, what the member
+/// owes them.
+fn amount_gap(
+    entry_type: &str,
+    total_eur: Decimal,
+    other_share_eur: Decimal,
+    bank_eur: Decimal,
+) -> Option<AmountGapDto> {
+    let bank_eur = set_scale(bank_eur, 2, HALF_UP);
+    let gap = set_scale(total_eur, 2, HALF_UP) - bank_eur;
+    if gap.abs() < GAP_THRESHOLD || total_eur.is_zero() {
+        return None;
+    }
+    let part = set_scale(gap * other_share_eur / total_eur, 2, HALF_UP);
+    Some(AmountGapDto {
+        bank_amount: bank_eur,
+        amount: gap,
+        balance_impact: if entry_type.eq_ignore_ascii_case("INCOME") {
+            -part
+        } else {
+            part
+        },
+    })
+}
+
 async fn list_entries(
     State(state): State<AppState>,
     auth: Auth,
@@ -1837,6 +1893,7 @@ async fn list_entries(
         co_payer_imported: 0,
         settlement: 0,
         ignored: 0,
+        gaps: 0,
     };
     for r in &all_rows {
         match r.match_status.as_str() {
@@ -1849,13 +1906,8 @@ async fn list_entries(
         }
     }
 
-    let status_rows: Vec<EntryDetailRow> = all_rows
-        .into_iter()
-        .filter(|r| matches_status_filter(&r.match_status, &status_filter))
-        .collect();
-
-    // Load linked transactions for all filtered entries in one query.
-    let linked_ids: Vec<i64> = status_rows
+    // Every linked transaction in one query: the gaps are counted whatever the filter.
+    let linked_ids: Vec<i64> = all_rows
         .iter()
         .flat_map(|r| [r.matched_transaction_id, r.split_transaction_id])
         .flatten()
@@ -1876,6 +1928,42 @@ async fn list_entries(
         .await?;
         rows.into_iter().map(|r| (r.id, r)).collect()
     };
+
+    let mut gaps: HashMap<i64, AmountGapDto> = HashMap::new();
+    let mut gap_summary = GapSummaryDto::default();
+    for r in &all_rows {
+        let Some(matched) = r
+            .matched_transaction_id
+            .filter(|_| Role::of_status(&r.match_status) == Role::SelfPaid)
+            .and_then(|id| linked_map.get(&id))
+        else {
+            continue;
+        };
+        let split = r.split_transaction_id.and_then(|id| linked_map.get(&id));
+        let mut bank_eur = Decimal::ZERO;
+        for leg in std::iter::once(matched).chain(split) {
+            bank_eur += to_eur(prices, today, leg.amount.abs(), &leg.native_currency).await;
+        }
+        let total_eur = to_eur(prices, today, r.total_amount, &r.currency).await;
+        let other_eur = to_eur(prices, today, r.other_share, &r.currency).await;
+        if let Some(gap) = amount_gap(&r.entry_type, total_eur, other_eur, bank_eur) {
+            counts.gaps += 1;
+            gap_summary.amount += gap.amount;
+            gap_summary.balance_impact += gap.balance_impact;
+            gaps.insert(r.id, gap);
+        }
+    }
+
+    let status_rows: Vec<EntryDetailRow> = all_rows
+        .into_iter()
+        .filter(|r| {
+            if status_filter == "GAP" {
+                gaps.contains_key(&r.id)
+            } else {
+                matches_status_filter(&r.match_status, &status_filter)
+            }
+        })
+        .collect();
 
     // Load candidate bank transactions only if any returned row is NEEDS_REVIEW.
     let has_pending = status_rows.iter().any(|r| r.match_status == "NEEDS_REVIEW");
@@ -1955,11 +2043,16 @@ async fn list_entries(
             match_score: entry.match_score,
             matched_transaction: matched_tx,
             split_transaction: split_tx,
+            gap: gaps.remove(&entry.id),
             candidates: entry_cands,
         });
     }
 
-    Ok(axum::Json(EntriesListResponse { counts, entries }))
+    Ok(axum::Json(EntriesListResponse {
+        counts,
+        gap_summary,
+        entries,
+    }))
 }
 
 /// Computes `clamp((impact_abs / total_amount) * 100, 0, 100)` rounded to 2 decimal places.
@@ -2493,7 +2586,7 @@ async fn manual_match_entry(
     }
 
     db::query(
-        "UPDATE \"transaction\" SET personal_share_percent = $2, personal_share_manual = true \
+        "UPDATE \"transaction\" SET personal_share_percent = $2, personal_share_manual = false \
          WHERE id = $1",
     )
     .bind(bank_tx.id)

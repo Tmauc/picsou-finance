@@ -17,10 +17,9 @@ import {
 import { useUpcomingDividends } from '@/features/dividends/hooks'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent } from '@/lib/utils'
-import { ColorDot, CustomRangeInputs, PeriodToggle } from './budget-utils'
+import { ColorDot } from './budget-utils'
 import { CashflowForecastCard } from './CashflowForecastCard'
 import { OverviewInsights } from './OverviewInsights'
-import { PeriodNavigator } from './PeriodNavigator'
 import { useBudgetPeriod } from './BudgetPeriodContext'
 
 function RecapCard({ label, children, onClick, index = 0 }: {
@@ -141,17 +140,7 @@ export function OverviewTab() {
   // Recap cards deep-link into the nested budget routes (relative to `/budget`).
   const navigate = useNavigate()
   const money = useMoney()
-  const {
-    period,
-    setPeriod,
-    anchor,
-    setAnchor,
-    customFrom,
-    setCustomFrom,
-    customTo,
-    setCustomTo,
-    customRange,
-  } = useBudgetPeriod()
+  const { period, anchor, customRange } = useBudgetPeriod()
   const cashflowQ = useCashflow(period, anchor, customRange)
   const budgetsQ = useBudgets()
   const upcomingQ = useRecurringCalendar(30)
@@ -185,23 +174,6 @@ export function OverviewTab() {
 
   return (
     <div className="@container space-y-4">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <PeriodNavigator
-          period={period}
-          from={cashflowQ.data?.from}
-          to={cashflowQ.data?.to}
-          onAnchorChange={setAnchor}
-        />
-        {period === 'CUSTOM' && (
-          <CustomRangeInputs
-            from={customFrom}
-            to={customTo}
-            onFromChange={setCustomFrom}
-            onToChange={setCustomTo}
-          />
-        )}
-        <PeriodToggle value={period} onChange={(p) => { setPeriod(p); setAnchor(undefined) }} />
-      </div>
       {viewingPast && (
         <p className="text-sm text-muted-foreground">{t('budget.overview.pastPeriodNote')}</p>
       )}

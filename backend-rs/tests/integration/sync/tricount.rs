@@ -1951,3 +1951,147 @@ async fn a_bank_transaction_explains_one_tricount_entry() {
     assert_eq!(taken.status, 400, "{}", taken.text());
     assert_eq!(shares(&app, &ids).await, [Some("50".to_owned())]);
 }
+
+#[tokio::test]
+async fn tricount_lists_amount_gaps_and_follows_a_correction() {
+    let entry = |uuid, day, total: &str, half: &str| {
+        shared_entry([uuid, "NORMAL", "Alice", day], total, [half, half])
+    };
+    let refund = || {
+        shared_entry(
+            ["refund", "INCOME", "Alice", "2026-01-08"],
+            "10.00",
+            ["5.00", "5.00"],
+        )
+    };
+    let server = MockServer::start().await;
+    mount_tricount_mocks(
+        &server,
+        registry_of(vec![
+            entry("mistyped", "2026-01-05", "-11.90", "-5.95"),
+            entry("typed", "2026-01-06", "-20.00", "-10.00"),
+            entry("exact", "2026-01-07", "-31.00", "-15.50"),
+            refund(),
+        ]),
+    )
+    .await;
+    let app = TestApp::builder()
+        .env("TRICOUNT_API_URL", server.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    app.clock.set(epoch());
+    let (_, alice_id) = app.create_member("alice", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+    app.create_member("bob", "password-1234").await;
+    let bob = app.login("bob", "password-1234").await;
+    let ids = insert_bank_account(
+        &app,
+        alice_id,
+        &[
+            ("2026-01-05", "CB 1", "-11.19"),
+            ("2026-01-06", "CB 2", "-18.00"),
+            ("2026-01-07", "CB 3", "-31.00"),
+            ("2026-01-08", "VIR 4", "8.00"),
+        ],
+    )
+    .await;
+    let created = alice
+        .post("/api/tricount/connections")
+        .json(&json!({ "urlOrKey": PUBLIC_KEY, "selfAlias": "Alice" }))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let conn_id = created.json()["connection"]["id"].as_i64().unwrap();
+    let path = format!("/api/tricount/connections/{conn_id}/entries?status=GAP");
+    assert_eq!(bob.get(&path).send().await.status, 404);
+
+    for (uuid, tx) in [("mistyped", ids[0]), ("typed", ids[1]), ("refund", ids[3])] {
+        let entry: i64 = db::query_scalar("SELECT id FROM tricount_entry WHERE external_uuid = $1")
+            .bind(uuid)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+        let linked = alice
+            .post(&format!("/api/tricount/entries/{entry}/match"))
+            .json(&json!({ "transactionId": tx }))
+            .send()
+            .await;
+        assert_eq!(linked.status, 204, "{uuid}: {}", linked.text());
+    }
+    let typed = alice
+        .patch(&format!("/api/transactions/{}", ids[1]))
+        .json(&json!({ "personalSharePercent": 80 }))
+        .send()
+        .await;
+    assert_eq!(typed.status, 200, "{}", typed.text());
+
+    let gaps = alice.get(&path).send().await.json();
+    let rows: Vec<[String; 4]> = gaps["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            let gap = &e["gap"];
+            [
+                e["externalUuid"].as_str().unwrap().to_owned(),
+                num(&gap["bankAmount"]),
+                num(&gap["amount"]),
+                num(&gap["balanceImpact"]),
+            ]
+        })
+        .collect();
+    // An income recorded too high is owed to the co-payer: the impact changes sign.
+    assert_eq!(
+        rows,
+        [
+            ["refund", "8.00", "2.00", "-1.00"],
+            ["typed", "18.00", "2.00", "1.00"],
+            ["mistyped", "11.19", "0.71", "0.36"],
+        ]
+    );
+    assert_eq!(gaps["counts"]["gaps"], 3);
+    assert_eq!(gaps["counts"]["matched"], 4);
+    assert_eq!(num(&gaps["gapSummary"]["amount"]), "4.71");
+    assert_eq!(num(&gaps["gapSummary"]["balanceImpact"]), "0.36");
+
+    // Corrected in Tricount: the amounts follow, and the share too unless the member typed it.
+    server.reset().await;
+    mount_tricount_mocks(
+        &server,
+        registry_of(vec![
+            entry("mistyped", "2026-01-05", "-11.20", "-5.60"),
+            entry("typed", "2026-01-06", "-18.00", "-9.00"),
+            entry("exact", "2026-01-07", "-31.00", "-15.50"),
+            refund(),
+        ]),
+    )
+    .await;
+    let synced = alice
+        .post(&format!("/api/tricount/connections/{conn_id}/sync"))
+        .send()
+        .await;
+    assert_eq!(synced.status, 200, "{}", synced.text());
+    let share = |s: &str| Some(s.to_owned());
+    assert_eq!(
+        shares(&app, &ids[..3]).await,
+        [share("49.9553"), share("80"), share("50")]
+    );
+    let gaps = alice.get(&path).send().await.json();
+    assert_eq!(gaps["counts"]["gaps"], 1);
+    assert_eq!(gaps["entries"][0]["externalUuid"], "refund");
+    let all = alice
+        .get(&path.replace("GAP", "MATCHED"))
+        .send()
+        .await
+        .json();
+    let mistyped = all["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["externalUuid"] == "mistyped")
+        .unwrap();
+    assert_eq!(d(&num(&mistyped["totalAmount"])), d("11.20"));
+    assert_eq!(d(&num(&mistyped["selfShare"])), d("5.60"));
+    assert!(mistyped.get("gap").is_none());
+}

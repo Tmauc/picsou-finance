@@ -2,9 +2,11 @@ import '@testing-library/jest-dom/vitest'
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
+import { BudgetLensContext } from '@/features/budget/lens'
 import type { Budget } from '@/types/api'
 
 const deleteMutateAsync = vi.fn()
+const createMutate = vi.fn()
 const budgetsData: Budget[] = [
   {
     id: 1,
@@ -19,6 +21,7 @@ const budgetsData: Budget[] = [
     percent: 120,
     overBudget: true,
     rollup: false,
+    scope: 'me',
     cycleStart: '2026-11-01',
     cycleEnd: '2026-11-30',
   },
@@ -43,9 +46,12 @@ vi.mock('@/components/shared/CurrencyDisplay', () => ({
 vi.mock('@/features/budget/hooks', () => ({
   useBudgets: () => ({ data: budgetsData, isLoading: false, isError: false, refetch: vi.fn() }),
   useCategories: () => ({
-    data: [{ id: 10, name: 'Abonnements', kind: 'EXPENSE', archived: false }],
+    data: [
+      { id: 10, name: 'Abonnements', kind: 'EXPENSE', archived: false },
+      { id: 11, name: 'Courses', kind: 'EXPENSE', archived: false },
+    ],
   }),
-  useCreateBudget: () => ({ mutate: vi.fn(), isPending: false }),
+  useCreateBudget: () => ({ mutate: createMutate, isPending: false }),
   useUpdateBudget: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteBudget: () => ({ mutateAsync: deleteMutateAsync, isPending: false }),
 }))
@@ -67,7 +73,32 @@ function openActionsMenu() {
   )
 }
 
+vi.mock('@/components/budget/CategorySelect', () => ({
+  CategorySelect: ({ onChange }: { onChange: (id: number) => void }) => (
+    <button type="button" onClick={() => onChange(11)}>pick Courses</button>
+  ),
+}))
+
 describe('EnvelopesTab', () => {
+  it('creates the envelope in the scope on screen', () => {
+    render(
+      <MemoryRouter>
+        <BudgetLensContext.Provider value={{ scope: 'joint', includeOffNetWorth: true }}>
+          <EnvelopesTab />
+        </BudgetLensContext.Provider>
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'budget.envelope.add' }))
+    expect(screen.getByText(/budget\.scope\.joint/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'pick Courses' }))
+    fireEvent.change(screen.getByLabelText('budget.envelope.monthlyLimit'), { target: { value: '300' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(createMutate).toHaveBeenCalledWith(
+      { categoryId: 11, monthlyLimit: 300, scope: 'joint' },
+      expect.anything(),
+    )
+  })
+
   it('links each envelope card to category spending and exposes Edit / Delete in its actions menu', async () => {
     deleteMutateAsync.mockReset().mockResolvedValue(undefined)
     renderTab()

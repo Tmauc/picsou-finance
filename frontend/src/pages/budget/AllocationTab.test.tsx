@@ -12,19 +12,8 @@ import es from '@/i18n/locales/es.json'
 
 const state = vi.hoisted(() => ({ totalStock: 12_500 }))
 
-vi.mock('./PeriodNavigator', () => ({ PeriodNavigator: () => null }))
 vi.mock('./BudgetPeriodContext', () => ({
-  useBudgetPeriod: () => ({
-    period: 'CYCLE',
-    setPeriod: vi.fn(),
-    anchor: undefined,
-    setAnchor: vi.fn(),
-    customFrom: '2026-01-01',
-    setCustomFrom: vi.fn(),
-    customTo: '2026-01-31',
-    setCustomTo: vi.fn(),
-    customRange: undefined,
-  }),
+  useBudgetPeriod: () => ({ period: 'CYCLE', anchor: undefined, customRange: undefined }),
 }))
 vi.mock('@/features/budget/hooks', () => ({
   useAllocation: () => ({

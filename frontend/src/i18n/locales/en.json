@@ -1141,7 +1141,8 @@
       "categorize": "To categorize",
       "transactions": "Transactions",
       "manage": "Manage",
-      "couple": "Couple"
+      "couple": "Couple",
+      "more": "More"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -1551,7 +1552,9 @@
       "topMerchants": "Top merchants",
       "visits_one": "{{count}} purchase",
       "visits_other": "{{count}} purchases",
-      "vsPrevious": "{{delta}} vs the previous period"
+      "vsPrevious": "{{delta}} vs the previous period",
+      "savingsRateCapped": "Spending is more than twice the income received over the period: some income may still be due. Exact rate: {{rate}}.",
+      "savingsRateLabel": "About the savings rate"
     },
     "forecast": {
       "title": "12-month balance forecast",
@@ -2089,7 +2092,7 @@
         "tabSettlement": "Settlements ({{count}})",
         "tabIgnored": "Ignored ({{count}})",
         "searchLabel": "Filter Tricount entries",
-        "searchPlaceholder": "Search Tricount or bank description...",
+        "searchPlaceholder": "Tricount or bank label",
         "empty": "No entries match this filter.",
         "tricountSide": "Tricount entry",
         "bankSide": "Linked bank transaction",
@@ -2108,7 +2111,8 @@
           "exact": "Exact",
           "fuzzy": "Fuzzy",
           "manual": "Manual"
-        }
+        },
+        "tabGaps": "Gaps ({{count}})"
       },
       "breakdown": {
         "viewAction": "View breakdown",
@@ -2131,6 +2135,16 @@
         "badgeIncomeCredited": "{{percent}} income received by {{payer}}",
         "badgeIncomeDeducted": "{{percent}} income owed back",
         "error": "Could not load the settlement breakdown."
+      },
+      "gaps": {
+        "total": "Total gap (Tricount less bank)",
+        "impact": "Assumed impact on the balance",
+        "inYourFavour": "in your favour",
+        "inCopayerFavour": "in the co-payer’s favour",
+        "hint": "Correct the amount in Tricount, then sync: the entry and your share follow.",
+        "empty": "Every linked entry has the amount the bank shows.",
+        "line": "Tricount ({{tricount}}) vs bank ({{bank}})",
+        "lineGap": "Gap ({{gap}}, co-payer impact {{impact}})"
       }
     },
     "swile": {

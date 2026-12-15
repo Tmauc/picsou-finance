@@ -2097,11 +2097,16 @@ export interface Budget {
   rollup: boolean
   cycleStart: string
   cycleEnd: string
+  scope: BudgetScope
 }
+
+export type BudgetScope = 'me' | 'joint' | 'household'
 
 export interface BudgetRequest {
   categoryId: number
   monthlyLimit: number
+  /** Read on creation only: an envelope keeps its scope. */
+  scope: BudgetScope
 }
 
 /** How an AI category suggestion is applied. Mirrors the backend AiCategorizationMode enum. */
@@ -2980,6 +2985,7 @@ export type TricountEntryStatusFilter =
   | 'ALL'
   | 'NEEDS_REVIEW'
   | 'MATCHED'
+  | 'GAP'
   | 'IMPORTED_CO_PAYER'
   | 'SETTLEMENT'
   | 'IGNORED'
@@ -3012,6 +3018,16 @@ export interface TricountEntryCounts {
   coPayerImported: number
   settlement: number
   ignored: number
+  gaps: number
+}
+
+/** What a linked entry says was paid, against what its bank transactions say. In euros. */
+export interface TricountAmountGap {
+  bankAmount: number
+  /** Tricount less bank. */
+  amount: number
+  /** What the gap adds to the couple balance: above zero in the member's favour. */
+  balanceImpact: number
 }
 
 export interface TricountEntryDetail {
@@ -3030,11 +3046,13 @@ export interface TricountEntryDetail {
   matchedTransaction?: TricountMatchedTransaction | null
   /** Bank card leg of a purchase paid partly by meal voucher; absent for a single payment. */
   splitTransaction?: TricountMatchedTransaction | null
+  gap?: TricountAmountGap | null
   candidates: TricountReviewCandidate[]
 }
 
 export interface TricountEntriesResponse {
   counts: TricountEntryCounts
+  gapSummary: Omit<TricountAmountGap, 'bankAmount'>
   entries: TricountEntryDetail[]
 }
 

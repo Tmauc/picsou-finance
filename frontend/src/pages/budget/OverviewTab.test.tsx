@@ -29,19 +29,8 @@ vi.mock('react-i18next', () => ({
 vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }))
 vi.mock('./CashflowForecastCard', () => ({ CashflowForecastCard: () => null }))
 vi.mock('./OverviewInsights', () => ({ OverviewInsights: () => null }))
-vi.mock('./PeriodNavigator', () => ({ PeriodNavigator: () => null }))
 vi.mock('./BudgetPeriodContext', () => ({
-  useBudgetPeriod: () => ({
-    period: 'CYCLE',
-    setPeriod: vi.fn(),
-    anchor: undefined,
-    setAnchor: vi.fn(),
-    customFrom: '2026-01-01',
-    setCustomFrom: vi.fn(),
-    customTo: '2026-01-31',
-    setCustomTo: vi.fn(),
-    customRange: undefined,
-  }),
+  useBudgetPeriod: () => ({ period: 'CYCLE', anchor: undefined, customRange: undefined }),
 }))
 vi.mock('@/components/shared/CurrencyDisplay', async () => {
   const money = await import('@/lib/money')

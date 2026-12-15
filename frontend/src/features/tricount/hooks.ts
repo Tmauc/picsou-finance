@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import type { TricountCreateRequest, TricountEntryStatusFilter } from '@/types/api'
 import { tricountApi } from './api'
@@ -51,6 +51,8 @@ export function useTricountEntries(
   return useQuery({
     queryKey: tricountKeys.entries(connectionId, status, q),
     queryFn: () => tricountApi.listEntries(connectionId, status, q),
+    // Keeps the tab counts while another tab loads.
+    placeholderData: keepPreviousData,
     enabled,
   })
 }

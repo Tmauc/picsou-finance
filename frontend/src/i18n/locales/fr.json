@@ -1141,7 +1141,8 @@
       "categorize": "À catégoriser",
       "transactions": "Transactions",
       "manage": "Gérer",
-      "couple": "Couple"
+      "couple": "Couple",
+      "more": "Plus"
     },
     "a11y": {
       "edit": "Modifier {{name}}",
@@ -1551,7 +1552,9 @@
       "topMerchants": "Principaux marchands",
       "visits_one": "{{count}} achat",
       "visits_other": "{{count}} achats",
-      "vsPrevious": "{{delta}} par rapport à la période précédente"
+      "vsPrevious": "{{delta}} par rapport à la période précédente",
+      "savingsRateCapped": "Les dépenses dépassent le double des revenus reçus sur la période : des revenus sont peut-être encore attendus. Taux exact : {{rate}}.",
+      "savingsRateLabel": "À propos du taux d’épargne"
     },
     "forecast": {
       "title": "Prévision de solde sur 12 mois",
@@ -2089,7 +2092,7 @@
         "tabSettlement": "Remboursements ({{count}})",
         "tabIgnored": "Ignorés ({{count}})",
         "searchLabel": "Filtrer les entrées Tricount",
-        "searchPlaceholder": "Rechercher un libellé Tricount ou bancaire...",
+        "searchPlaceholder": "Libellé Tricount ou bancaire",
         "empty": "Aucune entrée ne correspond à ce filtre.",
         "tricountSide": "Entrée Tricount",
         "bankSide": "Transaction bancaire liée",
@@ -2108,7 +2111,8 @@
           "exact": "Exact",
           "fuzzy": "Approché",
           "manual": "Manuel"
-        }
+        },
+        "tabGaps": "Écarts ({{count}})"
       },
       "breakdown": {
         "viewAction": "Voir la répartition",
@@ -2131,6 +2135,16 @@
         "badgeIncomeCredited": "{{percent}} de revenu reçu par {{payer}}",
         "badgeIncomeDeducted": "{{percent}} de revenu à reverser",
         "error": "Impossible de charger la répartition de ce remboursement."
+      },
+      "gaps": {
+        "total": "Écart total (Tricount moins banque)",
+        "impact": "Impact supposé sur le solde",
+        "inYourFavour": "en votre faveur",
+        "inCopayerFavour": "en faveur du co-payeur",
+        "hint": "Corrigez le montant dans Tricount puis synchronisez : l’entrée et votre part suivront.",
+        "empty": "Chaque entrée rapprochée a le montant affiché par la banque.",
+        "line": "Tricount ({{tricount}}) vs Banque ({{bank}})",
+        "lineGap": "Écart ({{gap}}, impact co-payeur {{impact}})"
       }
     },
     "swile": {

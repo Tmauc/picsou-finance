@@ -68,6 +68,18 @@ describe('OverviewInsights', () => {
     expect(screen.getByText('80.0%')).toBeInTheDocument()
   })
 
+  it('caps a rate the missing income makes meaningless', () => {
+    state.data = { ...insights, savings: { ...insights.savings, liquidSavingsRate: -37.4 } }
+    const page = renderInsights()
+    expect(screen.getByText('< -100%')).toBeInTheDocument()
+    expect(screen.queryByText(/3,?740/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'budget.insights.savingsRateLabel' })).toBeInTheDocument()
+    page.unmount()
+    state.data = { ...insights, savings: { ...insights.savings, liquidSavingsRate: -1 } }
+    renderInsights()
+    expect(screen.getByText('-100.0%')).toBeInTheDocument()
+  })
+
   it('adds the second rate only when a loan is paid back', () => {
     const page = renderInsights()
     expect(screen.getByText(/patrimonialRate 85\.0%/)).toBeInTheDocument()
