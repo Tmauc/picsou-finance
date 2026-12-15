@@ -2255,6 +2255,22 @@
         "token": "Jeton de session",
         "credentials": "Identifiants",
         "import": "Import fichier"
+      },
+      "wallets": {
+        "title": "Wallets Swile",
+        "mealVoucher": "Titres-restaurant",
+        "other": "Cagnotte cadeau",
+        "availableToday": "Dispo aujourd'hui",
+        "expiresOn": "Expire le {{date}}",
+        "gift": {
+          "christmas": "Cagnotte de Noël",
+          "holiday": "Cagnotte vacances",
+          "culture": "Cagnotte culture",
+          "wedding": "Cagnotte mariage",
+          "birth": "Cagnotte naissance",
+          "mother_day": "Cagnotte fête des mères",
+          "father_day": "Cagnotte fête des pères"
+        }
       }
     },
     "homebank": {

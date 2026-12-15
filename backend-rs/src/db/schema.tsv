@@ -124,8 +124,10 @@ column	balance_snapshot	statement_entered_at	timestamptz
 column	budget	category_id	int8
 column	budget	created_at	timestamptz
 column	budget	id	int8
+column	budget	kind	varchar
 column	budget	member_id	int8
 column	budget	monthly_limit	numeric
+column	budget	rollover_enabled	bool
 column	budget	scope	varchar
 column	budget	updated_at	timestamptz
 column	budget_settings	ai_categorization_enabled	bool
@@ -681,6 +683,7 @@ column	swile_connection	last_error	text
 column	swile_connection	last_synced_at	timestamptz
 column	swile_connection	member_id	int8
 column	swile_connection	updated_at	timestamptz
+column	swile_connection	wallets_json	text
 column	transaction	account_id	int8
 column	transaction	ai_confidence	int4
 column	transaction	ai_suggested_category_id	int8

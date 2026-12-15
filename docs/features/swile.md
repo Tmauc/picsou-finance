@@ -62,6 +62,21 @@ expiredAt }] }`.
   `Swile wallets response` gives the status, the number and kinds of wallets and the JSON keys, never an
   amount.
 
+### Wallets
+
+The same answer feeds `swile_connection.wallets_json` (`V9179`, SQLite `V9025`), which
+`GET /api/swile/status` returns as `wallets`: `{ id, label, kind, giftType, balanceEur, currency,
+dailyAvailableEur, expireOn }`. The stored amounts are decimal strings, and nothing about the
+holder is kept.
+
+- Only the wallets of the balance are listed, so the tiles add up to it: the meal voucher wallet even
+  when empty, and each gift wallet that still holds something.
+- `dailyAvailableEur` is Swile's `dailyAvailableBalance`, `expireOn` the day part of its date.
+- An answer that cannot be read, or an import, keeps the wallets of before. They are empty until the
+  first sync after the update.
+- `SwileWallets.tsx` shows them in the Swile tab and on the account's page. A wallet that expires in
+  less than 60 days has a red badge: the design guard refuses amber.
+
 ### Limits
 
 - The tests run against a mock. If a live login fails, the log line `Swile auth response` gives the

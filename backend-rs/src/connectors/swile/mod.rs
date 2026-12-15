@@ -37,7 +37,7 @@ use crate::routes::Routes;
 
 use self::client::{
     LoginOutcome, SwileClient, SwileClientError, SwileFetchResult, SwileOperation,
-    SwileStoredSession, parse_import_payload,
+    SwileStoredSession, SwileWalletSummary, parse_import_payload, stored_wallets,
 };
 
 pub const SOURCE: &str = "swile";
@@ -66,6 +66,17 @@ struct SwileConnectionRow {
     last_balance_eur: Option<Decimal>,
     last_synced_at: Option<DateTime<Utc>>,
     last_error: Option<String>,
+    wallets_json: Option<String>,
+}
+
+impl SwileConnectionRow {
+    /// The wallets of the last sync that could read them; none before it.
+    fn wallets(&self) -> Vec<SwileWalletSummary> {
+        self.wallets_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default()
+    }
 }
 
 #[serde_with::skip_serializing_none]
@@ -84,6 +95,8 @@ pub struct SwileStatusResponse {
     pub last_synced_at: Option<DateTime<Utc>>,
     pub last_error: Option<String>,
     pub has_stored_token: bool,
+    /// What makes the balance, one entry per wallet; empty until a sync reads them.
+    pub wallets: Vec<SwileWalletSummary>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -277,7 +290,7 @@ async fn find_connection(
 ) -> AppResult<Option<SwileConnectionRow>> {
     let row = db::query_as::<SwileConnectionRow>(
         "SELECT id, account_id, auth_mode, email, encrypted_session, \
-         last_balance_eur, last_synced_at, last_error \
+         last_balance_eur, last_synced_at, last_error, wallets_json \
          FROM swile_connection WHERE member_id = $1",
     )
     .bind(member_id)
@@ -334,6 +347,8 @@ struct UpsertConnectionParams<'a> {
     last_balance_eur: Option<Decimal>,
     last_synced_at: Option<DateTime<Utc>>,
     last_error: Option<&'a str>,
+    /// None keeps the stored ones.
+    wallets: Option<&'a [SwileWalletSummary]>,
     now: DateTime<Utc>,
 }
 
@@ -341,11 +356,17 @@ async fn upsert_connection(
     state: &AppState,
     params: UpsertConnectionParams<'_>,
 ) -> AppResult<SwileConnectionRow> {
+    let wallets_json = params
+        .wallets
+        .map(stored_wallets)
+        .transpose()
+        .map_err(|e| AppError::Internal(format!("Failed to serialize Swile wallets: {e}")))?;
     if let Some(existing) = find_connection(state, params.member_id).await? {
         db::query(
             "UPDATE swile_connection \
              SET account_id = $2, auth_mode = $3, email = $4, encrypted_session = $5, \
-                 last_balance_eur = $6, last_synced_at = $7, last_error = $8, updated_at = $9 \
+                 last_balance_eur = $6, last_synced_at = $7, last_error = $8, updated_at = $9, \
+                 wallets_json = COALESCE($10, wallets_json) \
              WHERE id = $1",
         )
         .bind(existing.id)
@@ -357,14 +378,15 @@ async fn upsert_connection(
         .bind(params.last_synced_at)
         .bind(params.last_error)
         .bind(params.now)
+        .bind(&wallets_json)
         .execute(&state.db)
         .await?;
     } else {
         db::query(
             "INSERT INTO swile_connection \
              (member_id, account_id, auth_mode, email, encrypted_session, last_balance_eur, \
-              last_synced_at, last_error, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)",
+              last_synced_at, last_error, created_at, updated_at, wallets_json) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)",
         )
         .bind(params.member_id)
         .bind(params.account_id)
@@ -375,6 +397,7 @@ async fn upsert_connection(
         .bind(params.last_synced_at)
         .bind(params.last_error)
         .bind(params.now)
+        .bind(&wallets_json)
         .execute(&state.db)
         .await?;
     }
@@ -401,6 +424,7 @@ async fn build_status(
             last_synced_at: None,
             last_error: None,
             has_stored_token: false,
+            wallets: Vec::new(),
         });
     };
 
@@ -453,6 +477,7 @@ async fn build_status(
             .encrypted_session
             .as_deref()
             .is_some_and(|s| !s.is_empty()),
+        wallets: row.wallets(),
     })
 }
 
@@ -826,6 +851,7 @@ async fn save_session(
             last_balance_eur: balance,
             last_synced_at: Some(now),
             last_error: None,
+            wallets: fetched.wallets.as_deref(),
             now,
         },
     )
@@ -945,6 +971,7 @@ async fn sync_stored(
             last_balance_eur: balance,
             last_synced_at: Some(now),
             last_error: None,
+            wallets: fetched.wallets.as_deref(),
             now,
         },
     )
@@ -1004,6 +1031,7 @@ async fn import_operations(
             last_balance_eur: balance,
             last_synced_at: Some(now),
             last_error: None,
+            wallets: None,
             now,
         },
     )

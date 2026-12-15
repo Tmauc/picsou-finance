@@ -3143,6 +3143,18 @@ export interface TricountSettlementBreakdown {
 
 // ─── Swile ────────────────────────────────────────────────────────────────────
 
+/** One wallet of the Swile balance. */
+export interface SwileWallet {
+  id: string
+  label?: string | null
+  kind: string
+  giftType?: string | null
+  balanceEur: number
+  currency: string
+  dailyAvailableEur?: number | null
+  expireOn?: string | null
+}
+
 export interface SwileStatusResponse {
   connected: boolean
   authMode?: 'CREDENTIALS' | 'TOKEN' | 'IMPORT' | null
@@ -3155,6 +3167,8 @@ export interface SwileStatusResponse {
   lastSyncedAt?: string | null
   lastError?: string | null
   hasStoredToken: boolean
+  /** Empty until a sync reads them. */
+  wallets: SwileWallet[]
 }
 
 export interface SwileConnectRequest {

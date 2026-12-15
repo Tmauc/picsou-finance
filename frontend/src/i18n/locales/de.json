@@ -1744,6 +1744,22 @@
         "token": "Sitzungs-Token",
         "credentials": "Zugangsdaten",
         "import": "Dateiimport"
+      },
+      "wallets": {
+        "title": "Swile-Guthaben",
+        "mealVoucher": "Essensgutscheine",
+        "other": "Geschenkguthaben",
+        "availableToday": "Heute verfügbar",
+        "expiresOn": "Läuft am {{date}} ab",
+        "gift": {
+          "christmas": "Weihnachtsguthaben",
+          "holiday": "Urlaubsguthaben",
+          "culture": "Kulturguthaben",
+          "wedding": "Hochzeitsguthaben",
+          "birth": "Geburtsguthaben",
+          "mother_day": "Muttertagsguthaben",
+          "father_day": "Vatertagsguthaben"
+        }
       }
     },
     "homebank": {

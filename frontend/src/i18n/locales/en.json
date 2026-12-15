@@ -2255,6 +2255,22 @@
         "token": "Session token",
         "credentials": "Credentials",
         "import": "File import"
+      },
+      "wallets": {
+        "title": "Swile wallets",
+        "mealVoucher": "Meal vouchers",
+        "other": "Gift wallet",
+        "availableToday": "Available today",
+        "expiresOn": "Expires on {{date}}",
+        "gift": {
+          "christmas": "Christmas allowance",
+          "holiday": "Holiday allowance",
+          "culture": "Culture allowance",
+          "wedding": "Wedding allowance",
+          "birth": "Birth allowance",
+          "mother_day": "Mother's Day allowance",
+          "father_day": "Father's Day allowance"
+        }
       }
     },
     "homebank": {

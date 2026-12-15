@@ -369,13 +369,19 @@ async fn swile_v3_paginates_with_per_50_and_before_splits_card_and_autocorrects_
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({ "wallets": [
             {
+                "id": "w-meal",
+                "label": "Titres-resto",
                 "type": "meal_voucher",
                 "balance": { "value": 910.32, "currency": { "iso3": "EUR" } },
+                "dailyAvailableBalance": { "value": 25, "currency": { "iso3": "EUR" } },
                 "archivedAt": null,
                 "expiredAt": null
             },
             {
+                "id": "w-gift",
                 "type": "gift",
+                "giftType": "christmas",
+                "expireOn": "2026-01-31",
                 "balance": { "value": 75, "currency": { "iso3": "EUR" } },
                 "archivedAt": null,
                 "expiredAt": null
@@ -409,6 +415,33 @@ async fn swile_v3_paginates_with_per_50_and_before_splits_card_and_autocorrects_
     assert_eq!(body["skippedDuplicates"], 0);
     assert_eq!(body["status"]["transactionCount"], 4);
     assert_eq!(d(&num(&body["status"]["currentBalance"])), d("985.32"));
+
+    let wallets = json!([
+        {
+            "id": "w-meal", "label": "Titres-resto", "kind": "meal_voucher",
+            "balanceEur": 910.32, "currency": "EUR", "dailyAvailableEur": 25
+        },
+        {
+            "id": "w-gift", "kind": "gift", "giftType": "christmas",
+            "balanceEur": 75, "currency": "EUR", "expireOn": "2026-01-31"
+        }
+    ]);
+    assert_eq!(body["status"]["wallets"], wallets);
+    // An import brings no wallet, and forgets none.
+    let import = alice
+        .post("/api/swile/import")
+        .json(&json!({ "format": "json", "content": "[]" }))
+        .send()
+        .await;
+    assert_eq!(import.status, 200, "{}", import.text());
+    let status = alice.get("/api/swile/status").send().await.json();
+    assert_eq!(status["wallets"], wallets);
+    let (_, _) = app.create_member("bob", "password-1234").await;
+    let bob = app.login("bob", "password-1234").await;
+    assert_eq!(
+        bob.get("/api/swile/status").send().await.json()["wallets"],
+        json!([])
+    );
 
     let account_id = body["status"]["accountId"].as_i64().unwrap();
     let snapshots = || async {

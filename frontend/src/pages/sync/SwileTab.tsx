@@ -37,6 +37,7 @@ import {
   useSyncSwile,
   useVerifySwileLogin,
 } from "@/features/swile/hooks"
+import { SwileWallets } from "@/features/swile/SwileWallets"
 import { formatApiError } from "@/lib/errors"
 import { formatDate, parseAmount } from "@/lib/utils"
 import type { SwileSyncResponse } from "@/types/api"
@@ -315,6 +316,8 @@ export function SwileTab() {
                   </div>
                 )}
               </div>
+
+              <SwileWallets wallets={status.wallets} />
 
               {status.lastError && (
                 <AlertBanner variant="bordered" role="alert">

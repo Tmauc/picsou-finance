@@ -1435,6 +1435,7 @@ handlers.set(key('GET', '/swile/status'), () => ({
   excludeFromNetWorth: true,
   transactionCount: 0,
   hasStoredToken: false,
+  wallets: [],
 }))
 handlers.set(key('POST', '/swile/connect/start'), () => ({
   status: 'otp_required',
@@ -1445,7 +1446,7 @@ handlers.set(key('POST', '/swile/connect/verify'), () => ({
   imported: 0,
   skippedDuplicates: 0,
   totalParsed: 0,
-  status: { connected: false, excludeFromNetWorth: true, transactionCount: 0, hasStoredToken: false },
+  status: { connected: false, excludeFromNetWorth: true, transactionCount: 0, hasStoredToken: false, wallets: [] },
 }))
 handlers.set(key('GET', '/tricount/connections'), () => [])
 handlers.set(key('GET', '/tricount/connections/:id/review'), () => [])

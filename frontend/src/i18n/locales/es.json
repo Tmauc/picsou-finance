@@ -1744,6 +1744,22 @@
         "token": "Token de sesión",
         "credentials": "Credenciales",
         "import": "Importación de archivo"
+      },
+      "wallets": {
+        "title": "Saldos de Swile",
+        "mealVoucher": "Vales de comida",
+        "other": "Saldo de regalo",
+        "availableToday": "Disponible hoy",
+        "expiresOn": "Caduca el {{date}}",
+        "gift": {
+          "christmas": "Saldo de Navidad",
+          "holiday": "Saldo de vacaciones",
+          "culture": "Saldo de cultura",
+          "wedding": "Saldo de boda",
+          "birth": "Saldo de nacimiento",
+          "mother_day": "Saldo del Día de la Madre",
+          "father_day": "Saldo del Día del Padre"
+        }
       }
     },
     "homebank": {

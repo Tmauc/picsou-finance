@@ -10,7 +10,7 @@ production database.
 | Upstream base of the fork | `3faa5222`, release 1.3.12 |
 | Delivered branch | `mauc` |
 | Images | `ghcr.io/tmauc/picsou-finance:mauc`, `ghcr.io/tmauc/picsou-finance/amundi-auth:mauc` |
-| Added migrations | PostgreSQL `V9171` to `V9178`, SQLite `V9018` to `V9024` |
+| Added migrations | PostgreSQL `V9171` to `V9179`, SQLite `V9018` to `V9025` |
 | New dependencies | none, neither Cargo nor npm |
 | Sent upstream | never: no push, no pull request |
 
@@ -85,8 +85,8 @@ Code: `backend-rs/src/connectors/tricount/`, `frontend/src/pages/sync/TricountTa
 
 ## 3. Swile connector
 
-Code: `backend-rs/src/connectors/swile/`, `frontend/src/pages/sync/SwileTab.tsx`. Migration `V9175`.
-Note: [docs/features/swile.md](docs/features/swile.md).
+Code: `backend-rs/src/connectors/swile/`, `frontend/src/pages/sync/SwileTab.tsx`. Migrations
+`V9175` and `V9179`. Note: [docs/features/swile.md](docs/features/swile.md).
 
 - **Meal voucher account, budget only** (`exclude_from_net_worth`).
 - **Three ways in**: e-mail and password then the e-mailed code (2 steps), a pasted session token, or
@@ -95,6 +95,8 @@ Note: [docs/features/swile.md](docs/features/swile.md).
 - **Swile API v3**: amounts in cents, pagination to the end of the history.
 - **Real balance**: meal vouchers plus gift wallets, read where Swile's own web app reads them, and kept in
   the snapshot of the day.
+- **Each wallet on its own** (`V9179`, `swile_connection.wallets_json`): what it holds, what can be spent
+  today and the day it expires, in the Swile tab and on the account's page.
 - **Card part left out**: when the bank card completes a payment, only the voucher part goes on the
   account. The bank debit already exists elsewhere.
 
@@ -155,9 +157,9 @@ but only to an image that knows every migration already applied.
 
 ### Migration inventory
 
-`V9171` to `V9176` are **deployed in production**, under their former numbers `V171` to `V176`, and
-`V9177` and `V9178` ship with the next images: never change their content, not even a comment, because the checksum
-is verified at startup.
+`V9171` to `V9178` are **deployed in production**, the first six under their former numbers `V171` to
+`V176`, and `V9179` ships with the next image: never change their content, not even a comment, because
+the checksum is verified at startup.
 
 | PostgreSQL | SQLite | Content | Flyway checksum |
 |---|---|---|---|
@@ -169,6 +171,7 @@ is verified at startup.
 | `V9176__add_tricount_split_transaction` | `V9022` | `tricount_entry.split_transaction_id` | `-233450575` |
 | `V9177__account_status_and_envelope_scope` | `V9023` | `account.status`, `account.closed_at`, `budget.scope` | `741542862` |
 | `V9178__tricount_multi_links` | `V9024` | `tricount_entry_transaction` (filled from the existing links), `tricount_entry_rejection` | `-937031009` |
+| `V9179__swile_wallets_and_envelope_kind` | `V9025` | `swile_connection.wallets_json`, `budget.kind`, `budget.rollover_enabled` | `987830529` |
 
 ### The V171 collision, solved
 
@@ -204,7 +207,7 @@ know the new numbers.
 5. **Publish**: a rebased branch needs `git push --force-with-lease origin mauc`.
 
 There is nothing left to renumber. A new migration of the fork takes the next number of the range:
-`V9179` for PostgreSQL, `V9025` for SQLite, which `make new-migration NAME=…` picks by itself.
+`V9180` for PostgreSQL, `V9026` for SQLite, which `make new-migration NAME=…` picks by itself.
 
 ### Where the fork meets upstream 1.3.12
 

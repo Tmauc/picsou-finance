@@ -49,6 +49,7 @@ import {
 import { extractErrorMessage, formatApiError, getErrorCode } from '@/lib/errors'
 import { OwnershipEditor } from '@/components/property/OwnershipEditor'
 import { SavingsConfigSection } from '@/features/savings/SavingsConfigSection'
+import { SwileAccountWallets } from '@/features/swile/SwileWallets'
 import { useSavingsSuggestions } from '@/features/savings/hooks'
 import { PropertyDetailSection } from '@/components/property/PropertyDetailSection'
 import { ScpiDetailSection } from '@/components/scpi/ScpiDetailSection'
@@ -623,6 +624,8 @@ export function AccountDetailPage() {
       {isRealEstate && account && <PropertyDetailSection key={`property-${account.id}`} account={account} />}
 
       {isScpi && account && <ScpiDetailSection key={`scpi-${account.id}`} account={account} />}
+
+      {account?.provider === 'swile' && <SwileAccountWallets accountId={account.id} />}
 
       {/* Contract figures the insurer reports (a synced assurance-vie). */}
       {account?.type === 'ASSURANCE_VIE' && account.contract && <LifeContractSection account={account} />}

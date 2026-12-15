@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
     excludeFromNetWorth: true,
     transactionCount: 0,
     hasStoredToken: false,
+    wallets: [],
   } as SwileStatusResponse,
   connectMutateAsync: vi.fn(),
   startMutateAsync: vi.fn(),
@@ -95,6 +96,7 @@ describe("SwileTab", () => {
       excludeFromNetWorth: true,
       transactionCount: 0,
       hasStoredToken: false,
+      wallets: [],
     }
     mocks.connectMutateAsync.mockReset().mockResolvedValue({
       imported: 3,
@@ -115,6 +117,51 @@ describe("SwileTab", () => {
       status: mocks.status,
     })
     mocks.disconnectMutateAsync.mockReset().mockResolvedValue(undefined)
+  })
+
+  it("lists the wallets, and points out the ones that expire soon", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T12:00:00") })
+    mocks.status = {
+      ...mocks.status,
+      connected: true,
+      wallets: [
+        {
+          id: "w-meal",
+          kind: "meal_voucher",
+          balanceEur: 910.32,
+          currency: "EUR",
+          dailyAvailableEur: 25,
+          expireOn: "2027-02-28",
+        },
+        {
+          id: "w-gift",
+          label: "Noël 2026",
+          kind: "gift",
+          giftType: "christmas",
+          balanceEur: 75,
+          currency: "EUR",
+          expireOn: "2027-01-31",
+        },
+      ],
+    }
+    render(<SwileTab />)
+    vi.useRealTimers()
+
+    const [meal, gift] = screen.getAllByRole("listitem")
+    expect(meal).toHaveTextContent("sync.swile.wallets.mealVoucher")
+    expect(meal).toHaveTextContent("910.32 EUR")
+    expect(meal).toHaveTextContent("25 EUR")
+    expect(gift).toHaveTextContent("Noël 2026")
+    expect(gift).not.toHaveTextContent("25 EUR")
+    const badge = (tile: HTMLElement) => tile.querySelector("[data-slot=badge]")
+    expect(badge(meal)).toHaveAttribute("data-variant", "secondary")
+    expect(badge(gift)).toHaveAttribute("data-variant", "destructive")
+  })
+
+  it("shows no wallet before a sync has read them", () => {
+    mocks.status = { ...mocks.status, connected: true, wallets: [] }
+    render(<SwileTab />)
+    expect(screen.queryByText("sync.swile.wallets.title")).not.toBeInTheDocument()
   })
 
   it("renders budget-only badge and connects via Bearer session token", async () => {
@@ -325,6 +372,7 @@ describe("SwileTab", () => {
       transactionCount: 12,
       lastSyncedAt: "2026-12-14T10:00:00Z",
       hasStoredToken: true,
+      wallets: [],
     }
     render(<SwileTab />)
 

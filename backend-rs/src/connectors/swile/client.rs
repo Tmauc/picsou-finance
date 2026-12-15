@@ -35,6 +35,40 @@ pub struct SwileOperation {
 pub struct SwileFetchResult {
     pub operations: Vec<SwileOperation>,
     pub balance_eur: Option<Decimal>,
+    /// The wallets behind the balance; None when they could not be read.
+    pub wallets: Option<Vec<SwileWalletSummary>>,
+}
+
+/// One wallet of the balance.
+#[serde_with::skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwileWalletSummary {
+    pub id: String,
+    pub label: Option<String>,
+    /// Swile's own `type`: `meal_voucher`, `gift`…
+    pub kind: String,
+    pub gift_type: Option<String>,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    pub balance_eur: Decimal,
+    pub currency: String,
+    #[serde(default, with = "rust_decimal::serde::arbitrary_precision_option")]
+    pub daily_available_eur: Option<Decimal>,
+    pub expire_on: Option<NaiveDate>,
+}
+
+/// The wallets as `swile_connection.wallets_json` keeps them: amounts are strings there, so that no
+/// reader takes one for a float.
+pub fn stored_wallets(wallets: &[SwileWalletSummary]) -> serde_json::Result<String> {
+    let mut rows = serde_json::to_value(wallets)?;
+    for row in rows.as_array_mut().into_iter().flatten() {
+        for key in ["balanceEur", "dailyAvailableEur"] {
+            if let Some(amount) = row.get_mut(key) {
+                *amount = Value::String(amount.to_string());
+            }
+        }
+    }
+    serde_json::to_string(&rows)
 }
 
 /// Session credentials serialized as JSON and encrypted with AES-256-GCM before DB storage.
@@ -352,7 +386,9 @@ impl SwileClient {
         }
 
         // The wallets are what Swile's own app shows. Without them the operations are still kept.
-        let balance_eur = self.fetch_wallet_balance(session).await.or(balance_eur);
+        let wallets = self.fetch_wallets(session).await;
+        let (wallets_balance, wallets) = wallets.unzip();
+        let balance_eur = wallets_balance.or(balance_eur);
 
         tracing::info!(
             pages = pages_fetched,
@@ -363,11 +399,15 @@ impl SwileClient {
         Ok(SwileFetchResult {
             operations: all_ops,
             balance_eur,
+            wallets,
         })
     }
 
-    /// The request the web app makes for its list of wallets.
-    async fn fetch_wallet_balance(&self, session: &SwileStoredSession) -> Option<Decimal> {
+    /// The request the web app makes for its list of wallets: their sum, and what each holds.
+    async fn fetch_wallets(
+        &self,
+        session: &SwileStoredSession,
+    ) -> Option<(Decimal, Vec<SwileWalletSummary>)> {
         let url = format!("{}/api/wallets/get-wallets", self.wallets_base);
         let mut req = self
             .http
@@ -390,10 +430,10 @@ impl SwileClient {
         };
         let status = resp.status();
         let body: Option<Value> = resp.json().await.ok();
-        let balance = body
+        let read = body
             .as_ref()
             .filter(|_| status.is_success())
-            .and_then(wallets_balance_eur);
+            .and_then(read_wallets);
 
         // Names and kinds only, never an amount or a label.
         let wallets = body.as_ref().and_then(wallets_array).unwrap_or_default();
@@ -401,11 +441,11 @@ impl SwileClient {
             status = status.as_u16(),
             count = wallets.len(),
             kinds = ?wallets.iter().map(|w| short_code(w, "type")).collect::<Vec<_>>(),
-            balance_read = balance.is_some(),
+            balance_read = read.is_some(),
             json_keys = ?body.as_ref().map(json_keys),
             "Swile wallets response"
         );
-        balance
+        read
     }
 }
 
@@ -814,6 +854,7 @@ fn parse_operations_value(value: &Value) -> Result<SwileFetchResult, SwileClient
     Ok(SwileFetchResult {
         operations,
         balance_eur,
+        wallets: None,
     })
 }
 
@@ -974,6 +1015,7 @@ pub fn parse_operations_csv(raw: &str) -> Result<SwileFetchResult, SwileClientEr
     Ok(SwileFetchResult {
         operations,
         balance_eur: None,
+        wallets: None,
     })
 }
 
@@ -1121,22 +1163,32 @@ fn wallets_array(value: &Value) -> Option<&[Value]> {
         .map(Vec::as_slice)
 }
 
-/// What the meal voucher and gift wallets hold together. Unlike an operation, a wallet states its
-/// `balance.value` in euros: `910.32`, and `75` for seventy-five euros. None when there is no such
-/// wallet, or when one cannot be read: a partial sum would pass for the balance.
-fn wallets_balance_eur(value: &Value) -> Option<Decimal> {
+/// What the meal voucher and gift wallets hold together, and each of them that holds something or is
+/// the meal voucher one. Unlike an operation, a wallet states its `balance.value` in euros: `910.32`,
+/// and `75` for seventy-five euros. None when there is no such wallet, or when one cannot be read: a
+/// partial sum would pass for the balance.
+fn read_wallets(value: &Value) -> Option<(Decimal, Vec<SwileWalletSummary>)> {
     fn field<'a>(object: &'a Value, names: &[&str]) -> Option<&'a Value> {
         names
             .iter()
             .find_map(|name| object.get(*name).filter(|v| !v.is_null()))
     }
+    fn euros(money: &Value) -> Option<Decimal> {
+        match money.get("value")? {
+            Value::Number(n) => n.to_string().parse().ok(),
+            Value::String(s) => parse_decimal_str(s),
+            _ => None,
+        }
+    }
     let mut total = None;
+    let mut wallets = Vec::new();
     for wallet in wallets_array(value)? {
         let kind = field(
             wallet,
             &["type", "walletDisplayType", "wallet_display_type"],
         )?;
-        if !is_supported_wallet_kind(&kind.as_str()?.to_ascii_lowercase()) {
+        let kind = kind.as_str()?.to_ascii_lowercase();
+        if !is_supported_wallet_kind(&kind) {
             continue;
         }
         let total = total.get_or_insert(Decimal::ZERO);
@@ -1151,13 +1203,31 @@ fn wallets_balance_eur(value: &Value) -> Option<Decimal> {
         if currency.is_some_and(|c| c != "EUR") {
             continue;
         }
-        *total += match balance.get("value")? {
-            Value::Number(n) => n.to_string().parse().ok()?,
-            Value::String(s) => parse_decimal_str(s)?,
-            _ => return None,
-        };
+        let balance_eur = euros(balance)?;
+        *total += balance_eur;
+        if balance_eur <= Decimal::ZERO && !kind.contains("meal") {
+            continue;
+        }
+        wallets.push(SwileWalletSummary {
+            id: field(wallet, &["id", "uuid"])
+                .and_then(value_as_nonempty_string)
+                .unwrap_or_default(),
+            label: non_blank(wallet, "label"),
+            kind,
+            gift_type: non_blank(wallet, "giftType").or_else(|| non_blank(wallet, "gift_type")),
+            balance_eur,
+            currency: "EUR".to_owned(),
+            daily_available_eur: field(
+                wallet,
+                &["dailyAvailableBalance", "daily_available_balance"],
+            )
+            .and_then(euros),
+            expire_on: field(wallet, &["expireOn", "expire_on"])
+                .and_then(Value::as_str)
+                .and_then(parse_flexible_date),
+        });
     }
-    total
+    Some((total?, wallets))
 }
 
 enum ExtractedOperationAmount {
@@ -1740,8 +1810,9 @@ mod tests {
         let mut foreign = eur("gift", serde_json::json!(20));
         foreign["balance"]["currency"]["iso3"] = "BRL".into();
         let personal = eur("currency", serde_json::json!(999));
-        let sum =
-            |wallets: &[&Value]| wallets_balance_eur(&serde_json::json!({"wallets": wallets}));
+        let sum = |wallets: &[&Value]| {
+            read_wallets(&serde_json::json!({"wallets": wallets})).map(|r| r.0)
+        };
         assert_eq!(
             sum(&[&meal, &gift, &expired, &archived, &foreign, &personal]),
             Some(d("985.32"))
@@ -1751,10 +1822,7 @@ mod tests {
         assert_eq!(sum(&[]), None);
         let unreadable = eur("gift", Value::Null);
         assert_eq!(sum(&[&meal, &unreadable]), None);
-        assert_eq!(
-            wallets_balance_eur(&serde_json::json!({"error": "x"})),
-            None
-        );
+        assert_eq!(read_wallets(&serde_json::json!({"error": "x"})), None);
 
         // A root array of operations is not a list of wallets.
         let ops = parse_operations_json(
@@ -1762,6 +1830,46 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ops.balance_eur, None);
+    }
+
+    #[test]
+    fn each_open_wallet_keeps_what_the_member_sees_and_nothing_personal() {
+        let money =
+            |value: Value| serde_json::json!({ "value": value, "currency": { "iso3": "EUR" } });
+        let body = serde_json::json!([
+            {
+                "id": "w-meal", "label": "Titres-resto", "type": "meal_voucher", "giftType": null,
+                "balance": money(serde_json::json!(0)),
+                "dailyAvailableBalance": money(serde_json::json!(25)),
+                "owner": { "email": "doe@example.com" }
+            },
+            {
+                "id": 42, "label": " ", "type": "gift", "giftType": "christmas",
+                "balance": money(serde_json::json!(75.1)), "expireOn": "2026-12-31T23:59:59Z"
+            },
+            { "id": "w-spent", "type": "gift", "balance": money(serde_json::json!(0)) }
+        ]);
+        let (total, wallets) = read_wallets(&body).unwrap();
+        assert_eq!(total, d("75.1"));
+        // An empty gift wallet is gone; the meal voucher one stays, even empty.
+        let stored = stored_wallets(&wallets).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&stored).unwrap(),
+            serde_json::json!([
+                {
+                    "id": "w-meal", "label": "Titres-resto", "kind": "meal_voucher",
+                    "balanceEur": "0", "currency": "EUR", "dailyAvailableEur": "25"
+                },
+                {
+                    "id": "42", "kind": "gift", "giftType": "christmas",
+                    "balanceEur": "75.1", "currency": "EUR", "expireOn": "2026-12-31"
+                }
+            ])
+        );
+        assert_eq!(
+            serde_json::from_str::<Vec<SwileWalletSummary>>(&stored).unwrap(),
+            wallets
+        );
     }
 
     #[test]
