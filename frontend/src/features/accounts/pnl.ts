@@ -9,8 +9,8 @@ import type { Account } from '@/types/api'
  * value *and* from the basis (see {@code AccountService.valuation}). Those pass straight
  * through.
  *
- * <p>A property is the exception. It holds nothing, so `AccountService.valuation` falls back
- * to `invested = currentBalance` and its PnL is structurally 0 — yet its real basis (purchase
+ * <p>A property is the exception. Its snapshots recorded `invested = balance` until the backend
+ * learnt its cost, so its past PnL is structurally 0 — yet its real basis (purchase
  * price plus every acquisition fee) is right there on the account as
  * `realEstate.costBasis`, and is what `RealEstateSummaryCard` and the property valuation chart
  * already measure against. These helpers substitute it so the accounts page reports the same

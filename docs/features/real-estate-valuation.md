@@ -44,9 +44,10 @@ Estimate (manual button, or monthly job)
         │                           applied to the estimate *and* to the q25/q75 bounds
         ├─ InseeBdmIndexProvider    carry the DVF vintage forward to today
         ├─ upsert property_valuation on (account_id, today)
-        └─ valuation_mode == ESTIMATED ? write account.currentBalance : leave it alone
+        └─ valuation_mode == ESTIMATED ? write account.currentBalance, and today's snapshot when
+                                         the value moved : leave both alone
 
-Daily snapshot job (unchanged) picks up the new balance -> gain curve for free
+Daily snapshot job records the balance on the other days
 ```
 
 ### Key files
@@ -171,6 +172,12 @@ account card (see [accounts-overview.md](./accounts-overview.md#account-card-ana
   seeds the balance in `MANUAL` mode too, on the monthly job as well as a manual refresh. It is
   intentional — the lock protects a figure the user gave, and a zero is the absence of one —
   and it only ever lifts a zero. See `ValuationMode`'s javadoc.
+- **A snapshot keeps what the property cost.** `ledger::valuation` values a `REAL_ESTATE` account at
+  its balance and gives as invested the purchase price plus the agency fees, notary fees and works,
+  whatever writes the snapshot. Without a price both are the balance, so no gain shows. Rows written
+  before keep `invested = balance`; the accounts page replaces it (`features/accounts/pnl.ts`).
+- **The monthly job only values `ACTIVE` properties.** One that is paused, closed or archived keeps
+  its last value. Running the job twice a day writes one valuation and one snapshot.
 - **`lastValuedAt` is a valuation date, not a sync date.** Nothing writes `lastSyncedAt` on a
   property account — a property described but never valued has neither, and its card renders
   without a freshness line, like any other manual account.

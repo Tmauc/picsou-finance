@@ -350,8 +350,8 @@ async fn property_valuation_adjusts_reindexes_geocodes_and_respects_manual_lock(
     est_acc.current_balance = d("300000");
     let est_id = account(&app, est_acc).await.id;
     picsou::db::query(
-        "INSERT INTO real_estate_metadata (account_id, member_id, purchase_price, property_type, address, city, surface_area, valuation_mode) \
-         VALUES ($1, $2, 300000, 'HOUSE', '10 Rue Test', 'Bordeaux', 100, 'ESTIMATED')",
+        "INSERT INTO real_estate_metadata (account_id, member_id, purchase_price, notary_fees, works_cost, property_type, address, city, surface_area, valuation_mode) \
+         VALUES ($1, $2, 300000, 24000, 6000, 'HOUSE', '10 Rue Test', 'Bordeaux', 100, 'ESTIMATED')",
     )
     .bind(est_id)
     .bind(member)
@@ -403,6 +403,18 @@ async fn property_valuation_adjusts_reindexes_geocodes_and_respects_manual_lock(
             .unwrap();
     assert_eq!(new_bal.to_string(), "420000.00000000");
 
+    // The day the value moves gets its snapshot, and the cost stays what was paid.
+    let snapshots = async || -> Vec<(rust_decimal::Decimal, rust_decimal::Decimal)> {
+        picsou::db::query_as(
+            "SELECT balance, invested_amount FROM balance_snapshot WHERE account_id = $1 ORDER BY date",
+        )
+        .bind(est_id)
+        .fetch_all(&app.state.db)
+        .await
+        .unwrap()
+    };
+    assert_eq!(snapshots().await, [(d("420000"), d("330000"))]);
+
     let man_resp = estimate(&app.state, man_id, member).await.unwrap();
     assert_eq!(man_resp.status, ValuationStatus::Ok);
     assert!(!man_resp.applied_to_balance);
@@ -425,7 +437,38 @@ async fn property_valuation_adjusts_reindexes_geocodes_and_respects_manual_lock(
     assert_eq!(floor_bal.to_string(), "215000.00000000");
 
     // Scheduled refresh handles all 3 independently and returns 2 OK (Maison + Manuel).
-    assert_eq!(refresh_all_for_member(&app.state, member).await, 2);
+    // Run twice, the monthly job changes nothing more: one valuation and one snapshot a day.
+    for _ in 0..2 {
+        assert_eq!(refresh_all_for_member(&app.state, member).await, 2);
+    }
+    assert_eq!(snapshots().await, [(d("420000"), d("330000"))]);
+    let valuations: i64 =
+        picsou::db::query_scalar("SELECT count(*) FROM property_valuation WHERE account_id = $1")
+            .bind(est_id)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(valuations, 1);
+
+    // The daily job keeps the cost too, and a closed property is not valued any more.
+    picsou::jobs::scheduler::daily_snapshots(&app.state)
+        .await
+        .unwrap();
+    assert_eq!(snapshots().await, [(d("420000"), d("330000"))]);
+    let floor: rust_decimal::Decimal = picsou::db::query_scalar(
+        "SELECT invested_amount FROM balance_snapshot WHERE account_id = $1",
+    )
+    .bind(alsace_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(floor, d("215000"));
+    picsou::db::query("UPDATE account SET status = 'CLOSED' WHERE id = $1")
+        .bind(man_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(refresh_all_for_member(&app.state, member).await, 1);
 }
 
 #[tokio::test]

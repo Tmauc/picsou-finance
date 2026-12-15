@@ -54,6 +54,67 @@ impl Valuation {
     }
 }
 
+/// What each property cost: its price plus the agency fees, the notary fees and the works. A
+/// property without a price is left out.
+async fn property_costs(
+    conn: &mut DbHandle<'_>,
+    account_ids: &[i64],
+) -> sqlx::Result<HashMap<i64, Decimal>> {
+    if account_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    type Row = (
+        i64,
+        Decimal,
+        Option<Decimal>,
+        Option<Decimal>,
+        Option<Decimal>,
+    );
+    let rows: Vec<Row> = crate::db::query_as(
+        "SELECT account_id, purchase_price, agency_fees, notary_fees, works_cost \
+         FROM real_estate_metadata WHERE account_id = ANY($1)",
+    )
+    .bind(account_ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, price, ..)| *price > Decimal::ZERO)
+        .map(|(id, price, agency, notary, works)| {
+            let fees: Decimal = [agency, notary, works].into_iter().flatten().sum();
+            (id, price + fees)
+        })
+        .collect())
+}
+
+/// A property is worth its balance, estimated or typed, and cost what was paid for it. Without a
+/// known cost it shows no gain.
+async fn property_valuation(
+    prices: &dyn PriceRead,
+    account: &Account,
+    cost: Option<Decimal>,
+    today: NaiveDate,
+) -> Valuation {
+    let ticker = account.ticker.as_deref();
+    let live = prices
+        .to_eur(
+            Some(account.current_balance),
+            &account.currency,
+            ticker,
+            today,
+        )
+        .await;
+    let invested = match cost {
+        Some(cost) => {
+            prices
+                .to_eur(Some(cost), &account.currency, ticker, today)
+                .await
+        }
+        None => live,
+    };
+    Valuation::plain(live, invested)
+}
+
 /// Batched database inputs for valuing a set of accounts without per-account queries.
 #[derive(Default)]
 pub struct ValuationBatch {
@@ -61,6 +122,7 @@ pub struct ValuationBatch {
     pub debts: HashMap<i64, Debt>,
     pub peer_terms: HashMap<i64, PeerLoanTerms>,
     pub peer_repayments: HashMap<i64, Vec<PeerLoanRepayment>>,
+    property_costs: HashMap<i64, Decimal>,
 }
 
 impl ValuationBatch {
@@ -71,12 +133,15 @@ impl ValuationBatch {
         let mut all_ids = Vec::with_capacity(accounts.len());
         let mut liability_ids = Vec::new();
         let mut peer_loan_ids = Vec::new();
+        let mut property_ids = Vec::new();
         for a in accounts {
             all_ids.push(a.id);
             if a.account_type.is_liability() {
                 liability_ids.push(a.id);
             } else if a.account_type == AccountType::PeerLoan {
                 peer_loan_ids.push(a.id);
+            } else if a.account_type == AccountType::RealEstate {
+                property_ids.push(a.id);
             }
         }
         let holdings = holdings::find_by_accounts(&mut *conn, &all_ids).await?;
@@ -99,6 +164,7 @@ impl ValuationBatch {
             debts,
             peer_terms,
             peer_repayments,
+            property_costs: property_costs(&mut *conn, &property_ids).await?,
         })
     }
 }
@@ -251,6 +317,10 @@ pub async fn valuation_from_batch(
             };
             return Valuation::plain(value, value);
         }
+        AccountType::RealEstate => {
+            let cost = batch.property_costs.get(&account.id).copied();
+            return property_valuation(prices, account, cost, today).await;
+        }
         _ => {}
     }
 
@@ -297,6 +367,11 @@ pub async fn valuation(
             };
             // Invested equals live so the receivable contributes nothing to the P&L series.
             return Ok(Valuation::plain(value, value));
+        }
+        AccountType::RealEstate => {
+            let costs = property_costs(&mut *conn, &[account.id]).await?;
+            let cost = costs.get(&account.id).copied();
+            return Ok(property_valuation(prices, account, cost, today).await);
         }
         _ => {}
     }

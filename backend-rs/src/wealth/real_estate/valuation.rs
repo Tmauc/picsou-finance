@@ -13,8 +13,9 @@ use crate::db::{AsDbHandle, DbExec, DbFromRow, DbHandle};
 use crate::error::{AppError, AppResult};
 use crate::ledger::decimal::{HALF_UP, divide, set_scale};
 use crate::ledger::model::{
-    Account, AccountType, ValuationConfidence, ValuationMode, ValuationStatus,
+    Account, AccountStatus, AccountType, ValuationConfidence, ValuationMode, ValuationStatus,
 };
+use crate::ledger::valuation::{SnapshotContext, upsert_snapshot_from_native};
 use crate::ledger::{access, accounts};
 use crate::market::cerema::{PropertyKind, ValuationInput, ValuationResult};
 use crate::market::geocoding;
@@ -434,7 +435,8 @@ pub async fn estimate(
 }
 
 /// PropertyValuationService.refreshAllForMember: values each REAL_ESTATE property of the member
-/// in its own isolated transaction; returns how many succeeded with status OK.
+/// in its own isolated transaction; returns how many succeeded with status OK. A property paused,
+/// closed or archived is left as it is.
 pub async fn refresh_all_for_member(state: &AppState, member_id: i64) -> usize {
     if !state.config.valuation_enabled {
         return 0;
@@ -450,7 +452,9 @@ pub async fn refresh_all_for_member(state: &AppState, member_id: i64) -> usize {
     };
     let mut refreshed = 0;
     for account in member_accounts {
-        if account.account_type != AccountType::RealEstate {
+        if account.account_type != AccountType::RealEstate
+            || account.status != AccountStatus::Active
+        {
             continue;
         }
         let outcome: AppResult<bool> = async {
@@ -652,6 +656,20 @@ async fn estimate_for(
             .bind(now)
             .execute(&mut tx)
             .await?;
+        // The curve moves on the day the value does, without waiting for the daily snapshots.
+        if final_value != account.current_balance {
+            let revalued = Account {
+                current_balance: final_value,
+                ..account.clone()
+            };
+            let ctx = SnapshotContext {
+                prices: &*state.ledger.prices,
+                today,
+                now,
+            };
+            upsert_snapshot_from_native(&mut tx.as_handle(), &ctx, &revalued, final_value, today)
+                .await?;
+        }
     }
     tx.commit().await?;
 
