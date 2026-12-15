@@ -76,9 +76,13 @@ scope and the Couple tab ([budget](budget.md)).
 - A non-admin owner cannot add a member, so they keep 50% and leave the rest unassigned. This is also
   the way to declare a partner who does not use Picsou.
 - A Tricount budget account already holds the member's part only, so it cannot be split.
-- Only the owner sees the transaction list on the account page. The co-owner gets the weighted
-  balance and the weighted rows of the budget.
-- Both partners must not sync the same bank account: each copy would count.
+- A co-owner with a share above 0% reads the transactions of a current or savings account
+  (`access::require_readable_transactions`), in their own categories and with no action. Every write
+  stays the owner's: a co-owner gets a 403, a stranger a 404. The rows of any other kind of account
+  are the owner's alone.
+- Both partners can connect the same bank. The sync leaves the account to the one who shares it
+  ([bank sync](bank-sync.md#account-a-partner-already-shares)).
+- The partners read the same `joint` envelopes ([budget](budget.md#shared-between-partners)).
 
 ## Gotchas / Pitfalls
 
@@ -135,6 +139,8 @@ scope and the Couple tab ([budget](budget.md)).
   how a co-owner ends up able to rewrite someone else's net worth.
 
 ## Tests
+
+- `backend-rs/tests/integration/couple.rs`: an owner, a co-owner and a stranger through the API.
 
 - `AccountAccessResolverTest` — the security-critical one: co-owned reads allowed, co-owned
   writes refused, non-holders 404'd, weighting arithmetic

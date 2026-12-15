@@ -21,6 +21,7 @@ use crate::AppState;
 use crate::connectors::sidecar::jobs::Pool;
 use crate::connectors::sidecar::{CallError, JobError, SidecarHttp, SyncError};
 use crate::error::{AppError, AppResult};
+use crate::ledger::access;
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::categorize::{self, CategorizationContext};
 use crate::ledger::members;
@@ -667,6 +668,19 @@ async fn upsert_account(
         Some(mut account) => {
             apply_existing_update(&mut account, data, &currency, parent_account_id, now);
             accounts::update(&mut *conn, &account, now).await?
+        }
+        None if access::is_iban_shared_with(
+            &mut *conn,
+            member_id,
+            data.iban.as_deref(),
+            &currency,
+        )
+        .await? =>
+        {
+            tracing::info!(
+                "Revolut: skipped an account already tracked via a shared one (member={member_id})"
+            );
+            return Ok(None);
         }
         None => {
             let deleted_by_iban = match &data.iban {

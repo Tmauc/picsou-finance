@@ -26,6 +26,7 @@ use crate::connectors::sidecar::{
     SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
+use crate::ledger::access;
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::categorize::{self, CategorizationContext};
 use crate::ledger::decimal::{HALF_UP, divide};
@@ -1291,6 +1292,14 @@ async fn upsert_account(
     }
     let mut account = match existing {
         Some(account) => account,
+        None if access::is_iban_shared_with(&mut *conn, member_id, data.iban.as_deref(), "EUR")
+            .await? =>
+        {
+            tracing::info!(
+                "BNP Paribas skipped an account already tracked via a shared one (member={member_id})"
+            );
+            return Ok(());
+        }
         None => {
             let deleted = accounts::exists_soft_deleted_by_external_id(
                 &mut *conn,

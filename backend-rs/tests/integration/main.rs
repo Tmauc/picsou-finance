@@ -8,6 +8,7 @@ mod archive;
 mod archive_api;
 mod budget;
 mod connectors;
+mod couple;
 mod db_dual_engine;
 mod family;
 mod foundation;

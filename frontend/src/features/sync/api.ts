@@ -1,4 +1,5 @@
 import { api } from '@/lib/api-client'
+import type { AxiosResponse } from 'axios'
 import { z } from 'zod'
 import type {
   Account,
@@ -82,6 +83,16 @@ import type {
 
 // --- Bank Sync (Enable Banking) ---
 
+export interface BankSyncResult {
+  accounts: Account[]
+  /** The accounts a partner already tracks and shares with the member: left out, not imported twice. */
+  skippedSharedAccounts: number
+}
+
+function toBankSyncResult({ data, headers }: AxiosResponse<Account[]>): BankSyncResult {
+  return { accounts: data, skippedSharedAccounts: Number(headers?.['x-skipped-shared-accounts'] ?? 0) }
+}
+
 export const bankSyncApi = {
   searchInstitutions: (query: string, country: string) =>
     api
@@ -98,7 +109,7 @@ export const bankSyncApi = {
   complete: (code: string, state?: string | null) =>
     api
       .post<Account[]>('/sync/complete', { code, state: state ?? undefined })
-      .then(r => r.data),
+      .then(toBankSyncResult),
 
   getStatus: () =>
     api
@@ -117,7 +128,7 @@ export const bankSyncApi = {
       .then(r => r.data),
 
   retry: (id: number) =>
-    api.post<Account[]>(`/sync/${id}/retry`).then(r => r.data),
+    api.post<Account[]>(`/sync/${id}/retry`).then(toBankSyncResult),
 
   reconnect: (id: number) =>
     api.post<{ requisitionId: string; authLink: string }>(`/sync/${id}/reconnect`).then(r => r.data),

@@ -19,6 +19,7 @@ use crate::auth::Auth;
 use crate::db::{self, AsDbHandle, DbExec, DbHandle};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate, null_as_false};
+use crate::ledger::category_bridge::CategoryBridge;
 use crate::ledger::instrument::normalize_isin;
 use crate::ledger::manual_transactions::{
     self, ManualEntryContext, PeerLoanLink, PeerLoanLinkKind, TransactionRequest,
@@ -515,8 +516,9 @@ pub async fn update(
     // Pre-read and resolve any external Enable Banking logo lookup BEFORE opening the write
     // transaction so we neither deadlock in-memory SQLite nor hold the SQLite writer gate across
     // an external HTTP request (matching `create()`).
-    let existing =
-        super::scale::fixed(accounts::get_or_throw(&state.db, id, auth.member_id).await?);
+    let existing = super::scale::fixed(
+        access::require_owner(&mut state.db.pool_handle(), id, auth.member_id).await?,
+    );
     if existing.account_type != AccountType::Scpi
         && kind == AccountType::Scpi
         && !holdings::find_by_account(&state.db, existing.id)
@@ -558,7 +560,7 @@ pub async fn update(
 
     let mut tx = state.db.begin().await?;
     let mut account =
-        super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+        super::scale::fixed(access::require_owner(&mut tx.as_handle(), id, auth.member_id).await?);
     let name_changed = req.name() != account.name;
     let previous_type = account.account_type;
     if previous_type != AccountType::Scpi
@@ -836,7 +838,7 @@ pub async fn set_hidden(
 ) -> AppResult<axum::Json<AccountResponse>> {
     let mut tx = state.db.begin().await?;
     let mut account =
-        super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+        super::scale::fixed(access::require_owner(&mut tx.as_handle(), id, auth.member_id).await?);
     account.hidden = req.hidden;
     let saved = accounts::update(&mut tx, &account, state.clock.now()).await?;
     account.updated_at = saved.updated_at;
@@ -861,7 +863,7 @@ pub async fn set_status(
 ) -> AppResult<axum::Json<AccountResponse>> {
     let mut tx = state.db.begin().await?;
     let mut account =
-        super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
+        super::scale::fixed(access::require_owner(&mut tx.as_handle(), id, auth.member_id).await?);
     apply_status(
         &mut account,
         req.status.unwrap_or(AccountStatus::Active),
@@ -1113,10 +1115,28 @@ pub async fn get_transactions(
     Path(id): Path<i64>,
 ) -> AppResult<axum::Json<Vec<TransactionResponse>>> {
     let mut conn = state.db.pool_handle();
-    let account = super::scale::fixed(accounts::get_or_throw(&mut conn, id, auth.member_id).await?);
-    let rows = transactions::find_by_account_newest_first(&mut conn, id).await?;
-    let ids: Vec<i64> = rows.iter().map(|t| t.id).collect();
-    let links = peer_loan_links(&mut conn, &ids).await?;
+    let account = super::scale::fixed(
+        access::require_readable_transactions(&mut conn, id, auth.member_id).await?,
+    );
+    let mut rows = transactions::find_by_account_newest_first(&mut conn, id).await?;
+    let links = if account.member_id == auth.member_id {
+        let ids: Vec<i64> = rows.iter().map(|t| t.id).collect();
+        peer_loan_links(&mut conn, &ids).await?
+    } else {
+        // A link names the owner's loan account, which is theirs alone.
+        let bridge = CategoryBridge::load(
+            &state.db,
+            auth.member_id,
+            [account.member_id],
+            state.clock.now(),
+        )
+        .await?;
+        for row in &mut rows {
+            row.category_id = row.category_id.map(|id| bridge.own(id));
+            row.ai_suggested_category_id = None;
+        }
+        HashMap::new()
+    };
     let names = category_names(&mut conn, &rows).await?;
     let kb = state.ledger.knowledge_base(&state.db).await?;
     Ok(axum::Json(

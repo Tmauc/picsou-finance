@@ -1274,7 +1274,9 @@
       "wiseJarsFailed": "Die letzte Synchronisierung Ihrer Wise Jars ist fehlgeschlagen.",
       "wiseJarsOpen": "Wise Jars öffnen",
       "proBadge": "Pro",
-      "proBadgeTitle": "Geschäftskonto — diese Bank richtet sich nur an Geschäftskunden"
+      "proBadgeTitle": "Geschäftskonto — diese Bank richtet sich nur an Geschäftskunden",
+      "alreadyShared_one": "{{count}} Konto wird bereits über ein gemeinsames Konto geführt und wurde nicht doppelt importiert.",
+      "alreadyShared_other": "{{count}} Konten werden bereits über ein gemeinsames Konto geführt und wurden nicht doppelt importiert."
     },
     "tr": {
       "title": "Trade Republic",

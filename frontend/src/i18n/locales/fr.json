@@ -1765,7 +1765,9 @@
       "wiseJarsFailed": "La dernière synchronisation de vos Jars Wise a échoué.",
       "wiseJarsOpen": "Ouvrir Wise Jars",
       "proBadge": "Pro",
-      "proBadgeTitle": "Compte professionnel : cette banque est réservée aux professionnels."
+      "proBadgeTitle": "Compte professionnel : cette banque est réservée aux professionnels.",
+      "alreadyShared_one": "{{count}} compte déjà suivi via un compte partagé : il n'a pas été importé une deuxième fois.",
+      "alreadyShared_other": "{{count}} comptes déjà suivis via un compte partagé : ils n'ont pas été importés une deuxième fois."
     },
     "tr": {
       "title": "Trade Republic",

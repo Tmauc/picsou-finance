@@ -1,9 +1,10 @@
 //! BudgetController and BudgetService: one monthly cap per category, scored against the active
 //! payday cycle. Spent is derived on read (outflows are negative, so spent = -sum), and a parent
-//! envelope covers its whole subtree. Each scope has its own envelopes. An envelope can carry what the
-//! cycle before left unspent.
+//! envelope covers its whole subtree. Each scope has its own envelopes; the joint ones belong to
+//! everybody who runs the shared bank accounts. An envelope can carry what the cycle before left
+//! unspent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -21,6 +22,8 @@ use crate::auth::Auth;
 use crate::db::DbFromRow;
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
+use crate::ledger::access;
+use crate::ledger::category_bridge::CategoryBridge;
 use crate::ledger::decimal::{HALF_UP, divide};
 use crate::ledger::model::{Category, CategoryKind};
 use crate::routes::Routes;
@@ -223,7 +226,7 @@ async fn response(
     member_id: i64,
 ) -> AppResult<BudgetResponse> {
     let cycle = current_cycle(state, member_id).await?;
-    let children = repo::children(&state.db, member_id, category.id).await?;
+    let children = repo::children(&state.db, category.member_id, category.id).await?;
     let rollup = !children.is_empty();
     let mut ids = vec![category.id];
     ids.extend(children.iter().map(|c| c.id));
@@ -256,6 +259,30 @@ async fn response(
     ))
 }
 
+/// The envelopes of a scope the member sees, each on a category of theirs. The joint ones are
+/// those of every member they share a bank account with, one per category: the oldest wins, so
+/// two partners who each made one before sharing read the same.
+async fn visible(state: &AppState, member_id: i64, scope: Scope) -> AppResult<Vec<BudgetRow>> {
+    let mut owners = vec![member_id];
+    if scope == Scope::Joint {
+        owners.extend(access::co_holders(&mut state.db.pool_handle(), member_id, true).await?);
+    }
+    let mut rows = crate::db::query_as::<BudgetRow>(&format!(
+        "SELECT {COLUMNS} FROM budget WHERE member_id = ANY($1) AND scope = $2 ORDER BY id"
+    ))
+    .bind(&owners)
+    .bind(scope.as_str())
+    .fetch_all(&state.db)
+    .await?;
+    let bridge = CategoryBridge::load(&state.db, member_id, owners, state.clock.now()).await?;
+    let mut seen = HashSet::new();
+    rows.retain_mut(|row| {
+        row.category_id = bridge.own(row.category_id);
+        seen.insert(row.category_id)
+    });
+    Ok(rows)
+}
+
 pub async fn find_all(
     State(state): State<AppState>,
     auth: Auth,
@@ -263,25 +290,17 @@ pub async fn find_all(
 ) -> AppResult<axum::Json<Vec<BudgetResponse>>> {
     let cycle = current_cycle(&state, auth.member_id).await?;
     let lens = params.lens()?;
-    let rows: Vec<BudgetRow> = crate::db::query_as::<BudgetRow>(&format!(
-        "SELECT {COLUMNS} FROM budget WHERE member_id = $1 AND scope = $2 ORDER BY id"
-    ))
-    .bind(auth.member_id)
-    .bind(lens.scope.as_str())
-    .fetch_all(&state.db)
-    .await?;
+    let rows = visible(&state, auth.member_id, lens.scope).await?;
     if rows.is_empty() {
         return Ok(axum::Json(Vec::new()));
     }
     let category_ids: Vec<i64> = rows.iter().map(|r| r.category_id).collect();
     let categories = repo::categories_by_ids(&state.db, &category_ids).await?;
-    let child_rows: Vec<(i64, i64)> = crate::db::query_as(
-        "SELECT parent_id, id FROM category WHERE member_id = $1 AND parent_id = ANY($2)",
-    )
-    .bind(auth.member_id)
-    .bind(&category_ids)
-    .fetch_all(&state.db)
-    .await?;
+    let child_rows: Vec<(i64, i64)> =
+        crate::db::query_as("SELECT parent_id, id FROM category WHERE parent_id = ANY($1)")
+            .bind(&category_ids)
+            .fetch_all(&state.db)
+            .await?;
     let mut children_by_parent: HashMap<i64, Vec<i64>> = HashMap::new();
     for (parent_id, child_id) in child_rows {
         children_by_parent
@@ -382,22 +401,6 @@ pub async fn covering(
     Ok(Some(response(state, &row, &owner, member_id).await?))
 }
 
-async fn exists_for_category(
-    state: &AppState,
-    member_id: i64,
-    category_id: i64,
-    scope: Scope,
-) -> AppResult<bool> {
-    Ok(crate::db::query_scalar::<bool>(
-        "SELECT EXISTS(SELECT 1 FROM budget WHERE member_id = $1 AND category_id = $2 AND scope = $3)",
-    )
-    .bind(member_id)
-    .bind(category_id)
-    .bind(scope.as_str())
-    .fetch_one(&state.db)
-    .await?)
-}
-
 /// One budget per category and scope, and never both a parent and one of its children (the child's spend
 /// would count twice across the two cards).
 async fn assert_assignable(
@@ -406,20 +409,25 @@ async fn assert_assignable(
     member_id: i64,
     scope: Scope,
 ) -> AppResult<()> {
-    if exists_for_category(state, member_id, category.id, scope).await? {
+    let taken: HashSet<i64> = visible(state, member_id, scope)
+        .await?
+        .iter()
+        .map(|row| row.category_id)
+        .collect();
+    if taken.contains(&category.id) {
         return Err(AppError::BadRequest(
             "A budget already exists for this category".into(),
         ));
     }
     if let Some(parent_id) = category.parent_id
-        && exists_for_category(state, member_id, parent_id, scope).await?
+        && taken.contains(&parent_id)
     {
         return Err(AppError::BadRequest(
             "This category's parent already has a budget".into(),
         ));
     }
     for child in repo::children(&state.db, member_id, category.id).await? {
-        if exists_for_category(state, member_id, child.id, scope).await? {
+        if taken.contains(&child.id) {
             return Err(AppError::BadRequest(
                 "A sub-category of this category already has a budget".into(),
             ));
@@ -471,15 +479,23 @@ fn budget_not_found() -> AppError {
     AppError::NotFound("Budget not found".into())
 }
 
+/// The member's own envelope, or a joint one of the members they share a bank account with.
 async fn get_or_throw(state: &AppState, id: i64, member_id: i64) -> AppResult<BudgetRow> {
-    crate::db::query_as::<BudgetRow>(&format!(
+    let own = crate::db::query_as::<BudgetRow>(&format!(
         "SELECT {COLUMNS} FROM budget WHERE id = $1 AND member_id = $2"
     ))
     .bind(id)
     .bind(member_id)
     .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(budget_not_found)
+    .await?;
+    if let Some(own) = own {
+        return Ok(own);
+    }
+    visible(state, member_id, Scope::Joint)
+        .await?
+        .into_iter()
+        .find(|row| row.id == id)
+        .ok_or_else(budget_not_found)
 }
 
 pub async fn update(
@@ -491,7 +507,8 @@ pub async fn update(
     let member_id = auth.member_id;
     let mut budget = get_or_throw(&state, id, member_id).await?;
     let requested = req.category_id.unwrap_or_default();
-    let category = if budget.category_id == requested {
+    let moved = budget.category_id != requested;
+    let category = if !moved {
         repo::categories_by_ids(&state.db, &[budget.category_id])
             .await?
             .remove(&budget.category_id)
@@ -506,11 +523,14 @@ pub async fn update(
     budget.kind = req.kind.unwrap_or(budget.kind()).as_str().to_owned();
     budget.rollover_enabled = req.rollover_enabled.unwrap_or(budget.rollover_enabled);
     crate::db::query(
-        "UPDATE budget SET category_id = $2, monthly_limit = $3, kind = $4, rollover_enabled = $5, \
-         updated_at = $6 WHERE id = $1",
+        "UPDATE budget SET member_id = COALESCE($2, member_id), \
+         category_id = COALESCE($3, category_id), monthly_limit = $4, kind = $5, \
+         rollover_enabled = $6, updated_at = $7 WHERE id = $1",
     )
     .bind(id)
-    .bind(budget.category_id)
+    // An envelope belongs to the member its category is of.
+    .bind(moved.then_some(member_id))
+    .bind(moved.then_some(budget.category_id))
     .bind(budget.monthly_limit)
     .bind(&budget.kind)
     .bind(budget.rollover_enabled)

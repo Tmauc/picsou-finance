@@ -2,14 +2,14 @@
 //! for how much of them. Reading is broader than writing (co-owners read, owners write), and
 //! shares weight reads only: stored balances and snapshots are always at 100%.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::db::DbHandle;
 use rust_decimal::Decimal;
 
 use super::accounts;
 use super::decimal::{HALF_UP, divide};
-use super::model::{Account, AccountOwnership};
+use super::model::{Account, AccountOwnership, AssetClass};
 use crate::db::DbExec;
 use crate::error::{AppError, AppResult};
 
@@ -169,6 +169,105 @@ fn share_from(rows: &[AccountOwnership], account: &Account, member_id: i64) -> D
         .map_or(Decimal::ZERO, |r| r.share_percent)
 }
 
+/// The live accounts the member holds a share of, and the ownership rows of each, when somebody
+/// else holds one too. An account nobody split is never there, nor is a share of zero.
+async fn co_held(
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+) -> sqlx::Result<Vec<(Account, Vec<AccountOwnership>)>> {
+    let ids: Vec<i64> = ownerships_of_member(&mut *conn, member_id)
+        .await?
+        .into_iter()
+        .filter(|row| row.share_percent > Decimal::ZERO)
+        .map(|row| row.account_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut holders: HashMap<i64, Vec<AccountOwnership>> = HashMap::new();
+    for row in ownerships_of_accounts(&mut *conn, &ids).await? {
+        if row.share_percent > Decimal::ZERO {
+            holders.entry(row.account_id).or_default().push(row);
+        }
+    }
+    holders.retain(|_, rows| rows.len() > 1);
+    Ok(accounts::find_by_ids(&mut *conn, &ids)
+        .await?
+        .into_iter()
+        .filter_map(|account| {
+            let rows = holders.remove(&account.id)?;
+            Some((account, rows))
+        })
+        .collect())
+}
+
+/// A current or savings account: the ones partners run together, and whose rows a co-owner reads.
+pub fn is_bank_account(account: &Account) -> bool {
+    matches!(
+        AssetClass::of(account.account_type),
+        AssetClass::Current | AssetClass::Savings
+    )
+}
+
+/// The live current and savings accounts the member shares, with how many people hold each.
+pub async fn joint_bank_accounts(
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+) -> sqlx::Result<Vec<(Account, usize)>> {
+    Ok(co_held(conn, member_id)
+        .await?
+        .into_iter()
+        .filter(|(account, _)| is_bank_account(account))
+        .map(|(account, rows)| (account, rows.len()))
+        .collect())
+}
+
+/// The other members who hold a share of an account the member holds one of too: of any account,
+/// or of a current or savings account only.
+pub async fn co_holders(
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    bank_only: bool,
+) -> sqlx::Result<Vec<i64>> {
+    let members: BTreeSet<i64> = co_held(conn, member_id)
+        .await?
+        .into_iter()
+        .filter(|(account, _)| !bank_only || is_bank_account(account))
+        .flat_map(|(_, rows)| rows)
+        .map(|row| row.member_id)
+        .filter(|id| *id != member_id)
+        .collect();
+    Ok(members.into_iter().collect())
+}
+
+/// An IBAN as banks compare it: letters and digits only, in upper case.
+pub fn normalize_iban(iban: &str) -> String {
+    iban.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+/// Whether another member already keeps the account of this IBAN and shares it with this one: a
+/// sync must not import it twice. An account the member holds no share of answers false, so
+/// nothing tells whether it exists.
+pub async fn is_iban_shared_with(
+    conn: &mut DbHandle<'_>,
+    member_id: i64,
+    iban: Option<&str>,
+    currency: &str,
+) -> sqlx::Result<bool> {
+    let wanted = iban.map(normalize_iban).unwrap_or_default();
+    if wanted.is_empty() {
+        return Ok(false);
+    }
+    Ok(co_held(conn, member_id).await?.iter().any(|(account, _)| {
+        account.member_id != member_id
+            && account.currency.eq_ignore_ascii_case(currency)
+            && account.iban.as_deref().map(normalize_iban).as_deref() == Some(wanted.as_str())
+    }))
+}
+
 /// Applies a share to an amount, rounding as every aggregate must (8 places, half up).
 pub fn weigh(amount: Decimal, share_percent: Decimal) -> Decimal {
     if amount.is_zero() || share_percent.is_zero() {
@@ -192,6 +291,20 @@ pub async fn require_readable(
     if account.member_id == member_id
         || share_for(&mut *conn, &account, member_id).await? > Decimal::ZERO
     {
+        return Ok(account);
+    }
+    Err(accounts::account_not_found())
+}
+
+/// Read guard of an account's transactions: its owner, or a co-owner of a current or savings
+/// account. The rows of any other kind of account stay the owner's, as the 404 says.
+pub async fn require_readable_transactions(
+    conn: &mut DbHandle<'_>,
+    account_id: i64,
+    member_id: i64,
+) -> AppResult<Account> {
+    let account = require_readable(conn, account_id, member_id).await?;
+    if account.member_id == member_id || is_bank_account(&account) {
         return Ok(account);
     }
     Err(accounts::account_not_found())

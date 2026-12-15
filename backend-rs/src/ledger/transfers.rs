@@ -4,16 +4,19 @@
 //! Two legs pair when they sit on two different owned accounts, carry the same currency and
 //! exactly opposite amounts, and are booked at most [MAX_DAY_GAP] days apart. A pair is taken
 //! only when each leg is the other's single candidate; a leg categorised by hand never takes part.
+//!
+//! The accounts a member shares take part too, or paying one's share into the joint account would
+//! read as spending. A leg always gets the transfer category of the member who owns its account.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use rust_decimal::Decimal;
 
-use super::accounts;
+use super::access;
 use super::categorize::{self, TRANSFER_SLUG};
-use super::model::{AccountType, CategoryKind, Transaction, TransactionType};
+use super::model::{Account, AccountType, CategoryKind, Transaction, TransactionType};
 use super::transactions;
 use crate::db::{AsDbHandle, Db, DbExec};
 use crate::error::AppResult;
@@ -62,13 +65,23 @@ async fn pair_between(
     now: DateTime<Utc>,
 ) -> sqlx::Result<usize> {
     let mut tx = db.begin().await?;
-    // A loan repayment is budgeted as an expense, and peer loans book their own transfer.
-    let account_ids: Vec<i64> = accounts::find_visible_by_member(&mut tx, member_id)
+    let joint: HashMap<i64, Joint> = access::joint_bank_accounts(&mut tx.as_handle(), member_id)
         .await?
         .into_iter()
-        .filter(|a| !matches!(a.account_type, AccountType::Loan | AccountType::PeerLoan))
-        .map(|a| a.id)
+        .map(|(account, holders)| (account.id, Joint::new(&account, holders)))
         .collect();
+    // A loan repayment is budgeted as an expense, and peer loans book their own transfer.
+    let owners: HashMap<i64, i64> = access::readable_accounts(&mut tx.as_handle(), member_id)
+        .await?
+        .into_iter()
+        .filter(|a| {
+            a.is_displayed()
+                && (a.member_id == member_id || joint.contains_key(&a.id))
+                && !matches!(a.account_type, AccountType::Loan | AccountType::PeerLoan)
+        })
+        .map(|a| (a.id, a.member_id))
+        .collect();
+    let account_ids: Vec<i64> = owners.keys().copied().collect();
     if account_ids.len() < 2 {
         return Ok(0);
     }
@@ -80,21 +93,37 @@ async fn pair_between(
             .filter(is_candidate)
             .collect();
     let in_window = |leg: &Transaction| leg.date >= from && leg.date <= to;
-    let paired: Vec<usize> = unique_pairs(&legs)
+    let mut paired: BTreeSet<usize> = unique_pairs(&legs)
         .into_iter()
         .filter(|&(debit, credit)| in_window(&legs[debit]) && in_window(&legs[credit]))
         .flat_map(|(debit, credit)| [debit, credit])
         .collect();
+    if !joint.is_empty() {
+        let mine = |leg: &Transaction| owners.get(&leg.account_id) == Some(&member_id);
+        paired.extend(
+            contributions(&legs, &joint)
+                .into_iter()
+                .chain(naming_a_joint_iban(&legs, &joint).filter(|&i| mine(&legs[i])))
+                .filter(|&i| in_window(&legs[i])),
+        );
+    }
     if paired.is_empty() {
         return Ok(0);
     }
-    let Some(target) = categorize::categories_by_slug_on(&mut tx.as_handle(), member_id, now)
-        .await?
-        .remove(TRANSFER_SLUG)
-        .filter(|c| c.kind == CategoryKind::Transfer)
-    else {
-        return Ok(0);
-    };
+    let mut targets: HashMap<i64, i64> = HashMap::new();
+    let paying: BTreeSet<i64> = paired
+        .iter()
+        .filter_map(|&i| owners.get(&legs[i].account_id).copied())
+        .collect();
+    for owner_id in paying {
+        if let Some(target) = categorize::categories_by_slug_on(&mut tx.as_handle(), owner_id, now)
+            .await?
+            .remove(TRANSFER_SLUG)
+            .filter(|c| c.kind == CategoryKind::Transfer)
+        {
+            targets.insert(owner_id, target.id);
+        }
+    }
     let current: Vec<i64> = paired.iter().filter_map(|&i| legs[i].category_id).collect();
     let already_transfer = transfer_category_ids(&mut tx, &current).await?;
     let mut changed = 0;
@@ -106,7 +135,13 @@ async fn pair_between(
         {
             continue;
         }
-        leg.category_id = Some(target.id);
+        let Some(target) = owners
+            .get(&leg.account_id)
+            .and_then(|owner| targets.get(owner))
+        else {
+            continue;
+        };
+        leg.category_id = Some(*target);
         leg.ai_suggested_category_id = None;
         leg.ai_confidence = None;
         transactions::update(&mut tx, leg).await?;
@@ -160,6 +195,89 @@ fn unique_pairs(legs: &[Transaction]) -> Vec<(usize, usize)> {
                 && legs[debit].account_id != legs[credit].account_id
         })
         .collect()
+}
+
+/// What pairing knows of a joint account.
+struct Joint {
+    holders: usize,
+    /// Normalized, None when the bank gave none.
+    iban: Option<String>,
+}
+
+impl Joint {
+    /// The shortest IBAN there is (Norway): less could be in a label by chance.
+    const MIN_IBAN: usize = 15;
+
+    fn new(account: &Account, holders: usize) -> Self {
+        Self {
+            holders,
+            iban: account
+                .iban
+                .as_deref()
+                .map(access::normalize_iban)
+                .filter(|iban| iban.len() >= Self::MIN_IBAN),
+        }
+    }
+}
+
+/// Partners who pay the same sum into the joint account within a few days: each one sees a single
+/// debit of theirs and as many credits as there are partners, which no single pair explains. All
+/// the credits are contributions when they sit on one joint account, no more of them than holders,
+/// and every debit facing them left another account, no more of those than credits.
+fn contributions(legs: &[Transaction], joint: &HashMap<i64, Joint>) -> Vec<usize> {
+    let mut by_key: HashMap<(String, Decimal), Vec<usize>> = HashMap::new();
+    for (i, leg) in legs.iter().enumerate() {
+        by_key.entry(key(leg)).or_default().push(i);
+    }
+    let mut out = Vec::new();
+    for mut group in by_key.into_values() {
+        group.sort_by_key(|&i| legs[i].date);
+        // Further apart than the gap, two rows have nothing to do with each other.
+        for near in group.chunk_by(|&a, &b| {
+            (legs[b].date - legs[a].date).num_days().unsigned_abs() <= MAX_DAY_GAP
+        }) {
+            let (credits, debits): (Vec<usize>, Vec<usize>) =
+                near.iter().partition(|&&i| legs[i].amount > Decimal::ZERO);
+            let Some(pot) = credits.first().map(|&i| legs[i].account_id) else {
+                continue;
+            };
+            let holders = joint.get(&pot).map_or(0, |j| j.holders);
+            if !debits.is_empty()
+                && debits.len() <= credits.len()
+                && credits.len() <= holders
+                && credits.iter().all(|&i| legs[i].account_id == pot)
+                && debits
+                    .iter()
+                    .all(|&i| legs[i].account_id != pot && is_pairable(&legs[i]))
+            {
+                out.extend(near.iter().copied().filter(|&i| is_pairable(&legs[i])));
+            }
+        }
+    }
+    out
+}
+
+/// The rows whose label gives the IBAN of another of the joint accounts: the bank says where the
+/// money went, whether the other leg is there or not.
+fn naming_a_joint_iban<'a>(
+    legs: &'a [Transaction],
+    joint: &'a HashMap<i64, Joint>,
+) -> impl Iterator<Item = usize> + 'a {
+    legs.iter().enumerate().filter_map(|(i, leg)| {
+        let label = access::normalize_iban(&format!(
+            "{} {}",
+            leg.description,
+            leg.counterparty.as_deref().unwrap_or_default()
+        ));
+        let named = joint.iter().any(|(id, account)| {
+            *id != leg.account_id
+                && account
+                    .iban
+                    .as_deref()
+                    .is_some_and(|iban| label.contains(iban))
+        });
+        (named && is_pairable(leg)).then_some(i)
+    })
 }
 
 /// Upper-cased currency and absolute amount; Decimal equality and hashing ignore the scale, so

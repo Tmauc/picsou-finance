@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
@@ -30,6 +31,7 @@ import {
   useRetryBankSync,
   useWiseStatus,
 } from '@/features/sync/hooks'
+import type { BankSyncResult } from '@/features/sync/api'
 import { useConnectorError } from '@/features/sync/use-connector-error'
 import {
   buildEnableBankingCallbackPath,
@@ -134,9 +136,14 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
     }
   }, [location.pathname, navigate])
 
+  const reportShared = useCallback(({ skippedSharedAccounts: count }: BankSyncResult) => {
+    if (count > 0) toast.info(t('sync.banks.alreadyShared', { count }))
+  }, [t])
+
   const completeCallback = useCallback((code: string, state: string | null) => {
     completeSync({ code, state }, {
-      onSuccess: () => {
+      onSuccess: (result) => {
+        reportShared(result)
         setCallbackStatus('done')
         setCallbackError(null)
         cleanBankCallbackUrl()
@@ -152,7 +159,7 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
         }
       },
     })
-  }, [completeSync, setCallbackError, cleanBankCallbackUrl, t])
+  }, [completeSync, setCallbackError, cleanBankCallbackUrl, reportShared, t])
 
   useEffect(() => {
     const code = searchParams.get('code')
@@ -226,7 +233,10 @@ export function BankSyncTab({ onOpenWiseJars }: BankSyncTabProps = {}) {
     setRetryingIds((previous) => new Set(previous).add(id))
     try {
       await retryMutation.mutateAsync(id, {
-        onSuccess: () => retryErr.setError(null),
+        onSuccess: (result) => {
+          reportShared(result)
+          retryErr.setError(null)
+        },
         onError: (err: unknown) => {
           const errorCode = extractTypedErrorCode(err)
           const message = errorCode === NO_ACCOUNTS_CODE

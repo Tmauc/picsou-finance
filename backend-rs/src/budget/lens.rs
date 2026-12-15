@@ -12,8 +12,10 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use super::repo::{amount_in_eur, effective_share, weigh_eur};
+use crate::AppState;
 use crate::db::Db;
 use crate::ledger::access;
+use crate::ledger::category_bridge::CategoryBridge;
 use crate::ledger::model::Account;
 use crate::ledger::prices::PriceRead;
 
@@ -139,6 +141,16 @@ impl Perimeter {
             shares,
             co_payer_totals,
         })
+    }
+
+    /// The reader's categories for the rows of these accounts.
+    pub async fn categories(
+        &self,
+        state: &AppState,
+        member_id: i64,
+    ) -> sqlx::Result<CategoryBridge> {
+        let owners = self.accounts.iter().map(|a| a.member_id);
+        CategoryBridge::load(&state.db, member_id, owners, state.clock.now()).await
     }
 
     pub fn account_ids(&self) -> Vec<i64> {

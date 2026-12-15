@@ -19,7 +19,7 @@ export interface ForkTheme {
 export const FORK_THEMES: readonly ForkTheme[] = [
   {
     id: 'couple',
-    upstream: [null, 1284, null, null, null, null, null],
+    upstream: [null, 1284, null, null, null, null, null, null, 1284, 1284],
     title: {
       fr: 'Couple et compte joint',
       en: 'Couple and joint account',
@@ -35,6 +35,9 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Simulateur de contribution à parts égales ou au prorata des revenus, et solde de chaque Tricount.',
         'Dépenses communes par catégorie pour tout le couple, le compte joint ou Tricount, sans compter deux fois la même.',
         'Vue famille : chaque compte partagé avec sa banque, son état, la part de son titulaire et le solde entier.',
+        'Un compte joint connecté par les deux partenaires n’est importé qu’une fois : il est reconnu à son IBAN.',
+        'Le cotitulaire lit les transactions du compte joint dans ses propres catégories ; seul le titulaire peut les modifier.',
+        'Un versement vers le compte joint est un virement et non une dépense, et les enveloppes Joint sont communes aux deux.',
       ],
       en: [
         'Share a current or savings account with a family member, 50 / 50 or with your own percentages.',
@@ -44,6 +47,9 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Contribution simulator, in equal parts or by income, and the balance of each Tricount.',
         'Shared spending by category for the whole couple, the joint account or Tricount, never counted twice.',
         'Family view: each shared account with its bank, its status, the holder’s part and the whole balance.',
+        'A joint account both partners connect is imported only once: it is recognised by its IBAN.',
+        'The co-owner reads the joint account’s transactions in their own categories; only the owner can change them.',
+        'Paying into the joint account is a transfer, not spending, and both partners share the Joint envelopes.',
       ],
       de: [
         'Ein Giro- oder Sparkonto mit einem Familienmitglied teilen, 50 / 50 oder nach eigenen Prozentsätzen.',
@@ -53,6 +59,9 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Beitragssimulator zu gleichen Teilen oder nach Einkommen und der Saldo jedes Tricounts.',
         'Gemeinsame Ausgaben nach Kategorie für das ganze Paar, das Gemeinschaftskonto oder Tricount, nie doppelt gezählt.',
         'Familienansicht: jedes geteilte Konto mit Bank, Status, Anteil des Inhabers und gesamtem Saldo.',
+        'Ein Gemeinschaftskonto, das beide Partner verbinden, wird nur einmal importiert: Es wird an seiner IBAN erkannt.',
+        'Der Mitinhaber liest die Buchungen des Gemeinschaftskontos in den eigenen Kategorien; nur der Inhaber kann sie ändern.',
+        'Eine Einzahlung auf das Gemeinschaftskonto ist ein Übertrag und keine Ausgabe, und die gemeinsamen Umschläge gehören beiden.',
       ],
       es: [
         'Compartir una cuenta corriente o de ahorro con un miembro de la familia, al 50 / 50 o con sus porcentajes.',
@@ -62,6 +71,9 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Simulador de aportación a partes iguales o según los ingresos, y saldo de cada Tricount.',
         'Gastos comunes por categoría de toda la pareja, de la cuenta conjunta o de Tricount, sin contarlos dos veces.',
         'Vista familiar: cada cuenta compartida con su banco, su estado, la parte del titular y el saldo completo.',
+        'Una cuenta conjunta conectada por los dos miembros de la pareja solo se importa una vez: se reconoce por su IBAN.',
+        'El cotitular lee las transacciones de la cuenta conjunta en sus propias categorías; solo el titular puede modificarlas.',
+        'Ingresar dinero en la cuenta conjunta es una transferencia y no un gasto, y los sobres conjuntos son de los dos.',
       ],
     },
   },

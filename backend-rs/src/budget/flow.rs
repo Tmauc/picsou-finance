@@ -782,9 +782,18 @@ pub async fn category_detail_request(
     let mut ids = vec![category_id];
     ids.extend(children.iter().map(|c| c.id));
     let perimeter = Perimeter::load(&state.db, member_id, req.lens).await?;
-    let mut rows =
-        repo::accounts_in_categories_between(&state.db, &perimeter.account_ids(), &ids, from, to)
-            .await?;
+    let bridge = perimeter.categories(state, member_id).await?;
+    let mut rows = repo::accounts_in_categories_between(
+        &state.db,
+        &perimeter.account_ids(),
+        &bridge.with_foreign(&ids),
+        from,
+        to,
+    )
+    .await?;
+    for row in &mut rows {
+        row.category_id = row.category_id.map(|id| bridge.own(id));
+    }
     let mut counted = HashMap::with_capacity(rows.len());
     for tx in &rows {
         let row = RowAmount {

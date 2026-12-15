@@ -255,7 +255,9 @@ pub(super) async fn movements(
         .fetch_all(&state.db)
         .await?;
     let today = state.clock.today();
+    let bridge = perimeter.categories(state, member_id).await?;
     for row in &mut rows {
+        row.category_id = row.category_id.map(|id| bridge.own(id));
         row.amount = perimeter
             .weigh(
                 &*state.ledger.prices,
@@ -279,7 +281,8 @@ pub(super) async fn movements(
     Ok((rows, refs))
 }
 
-/// Signed sum per category_id over categories within [from, to], in euros, as `lens` weighs them.
+/// Signed sum per category of the member within [from, to], in euros, as `lens` weighs them. A row
+/// a co-owner categorised counts in the member's matching category.
 pub(super) async fn sums_by_categories_between(
     state: &AppState,
     member_id: i64,
@@ -292,6 +295,7 @@ pub(super) async fn sums_by_categories_between(
         return Ok(HashMap::new());
     }
     let perimeter = Perimeter::load(&state.db, member_id, lens).await?;
+    let bridge = perimeter.categories(state, member_id).await?;
     let sql = format!(
         "SELECT t.id, t.category_id, t.account_id, t.native_currency, t.amount, t.personal_share_percent {} \
          WHERE t.category_id = ANY($1) AND t.account_id = ANY($2) \
@@ -299,7 +303,7 @@ pub(super) async fn sums_by_categories_between(
         member_join()
     );
     let rows: Vec<(i64, i64, i64, String, Decimal, Option<Decimal>)> = crate::db::query_as(&sql)
-        .bind(category_ids)
+        .bind(bridge.with_foreign(category_ids))
         .bind(perimeter.account_ids())
         .bind(from)
         .bind(to)
@@ -315,7 +319,7 @@ pub(super) async fn sums_by_categories_between(
             currency: &currency,
             personal_share,
         };
-        *out.entry(category_id).or_insert(Decimal::ZERO) +=
+        *out.entry(bridge.own(category_id)).or_insert(Decimal::ZERO) +=
             perimeter.weigh(&*state.ledger.prices, today, row).await;
     }
     Ok(out)

@@ -173,7 +173,18 @@ struct TricountWindow {
 
 impl TricountSpending {
     async fn load(state: &AppState, member_id: i64) -> AppResult<Self> {
-        let expenses = tricount::shared_expenses(state, member_id).await?;
+        let mut expenses = tricount::shared_expenses(state, member_id).await?;
+        let household = Lens {
+            scope: Scope::Household,
+            off_net_worth: true,
+        };
+        let bridge = Perimeter::load(&state.db, member_id, household)
+            .await?
+            .categories(state, member_id)
+            .await?;
+        for expense in &mut expenses {
+            expense.category_id = expense.category_id.map(|id| bridge.own(id));
+        }
         let ids: Vec<i64> = expenses.iter().filter_map(|e| e.category_id).collect();
         let day = settings::cycle_start_day(&state.db, member_id).await?;
         let first = expenses.iter().map(|e| e.date).min();

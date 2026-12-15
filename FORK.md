@@ -41,6 +41,14 @@ to the fork goes in both places, and gets a line in the [tracking matrix](#8-ups
   the card of the accounts page: logo, bank, status, last sync, the holder's part and the whole
   balance. The card opens the accounts you own or co-own. Closed accounts are folded and leave the
   total (`family/view.rs`, `FamilyDashboardPage.tsx`).
+- **No duplicate joint account** (`ledger/access.rs`): when both partners connect the same bank, the sync
+  recognises the account by its IBAN and leaves it to the one who already shares it. An account nobody
+  shares with the member is never mentioned.
+- **Joint account open to both**: the co-owner reads its transactions, in their own categories
+  (`ledger/category_bridge.rs`). Only the owner changes anything.
+- **Payments into the joint account are transfers**, not spending, even when both partners pay the same
+  sum the same day (`ledger/transfers.rs`).
+- **Joint envelopes shared** by both partners, one per category. Those of the `Me` scope stay private.
 - **Scope selector** `Me | Joint | Household` (`BudgetToolbar.tsx`, `budget/lens.rs`), kept from tab to tab
   for the session, with a switch for the accounts excluded from net worth. Writes always answer with
   the member's own view, whatever the scope on screen.
@@ -261,6 +269,8 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F23 | Swile wallets one by one | Fork-only | Low | `V9179` `swile_connection.wallets_json` | Keep the fork's |
 | F24 | Fixed and flexible envelopes, rollover | Fork-only | Medium | `V9179` `budget.kind`, `budget.rollover_enabled` | Keep the fork's |
 | F25 | Net worth attribution and FIRE simulator | Fork-only | Low | none | Keep the fork's |
+| F26 | Joint bank account synced by both partners without a duplicate | Fork-only | Medium: upstream may guard it in the connectors | none | Keep the fork's |
+| F27 | Joint account read by its co-owner, categories, transfers and envelopes shared | [`#1284`](https://github.com/Cloeille/picsou-finance/issues/1284) | High: upstream plans shared expenses | none | Keep the fork's, read `ledger/transfers.rs` and `budget/repo.rs` again |
 
 Before each sync, read the state of the issues above and the release notes. Then:
 

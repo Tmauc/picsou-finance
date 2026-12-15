@@ -11,7 +11,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    account_count, admin, answer, app_with_sidecar, count, d, fail, member, n, partner_account,
+    session_of, settle, store_session,
 };
 use picsou::testing::{Client, TestApp};
 
@@ -1429,4 +1430,21 @@ pub async fn check_bpce_renewal(url: &str, bank: SidecarBank, host: &str) {
         .json();
     assert_eq!(status["syncStatus"], "SUCCESS");
     assert!(!status.to_string().contains("login_hint"));
+}
+
+#[tokio::test]
+async fn an_account_a_partner_shares_is_not_imported_twice_and_a_strangers_one_is() {
+    for (shared, expected) in [(true, 0), (false, 1)] {
+        let sidecar = MockServer::start().await;
+        let iban = "FR7612345000000000000000001";
+        let (app, client, member_id) = app(&sidecar).await;
+        partner_account(&app, shared.then_some(member_id), iban).await;
+        let current = account("1", "CURRENT_ACCOUNT", "100", json!({"iban": iban}));
+        let snapshot = json!({"accounts": [current], "unsupported": []});
+        let after = sync_with(&sidecar, &app, &client, member_id, snapshot).await;
+        assert_eq!(after["syncStatus"], "SUCCESS");
+
+        let found = account_count(&app, member_id).await;
+        assert_eq!(found, expected, "shared: {shared}");
+    }
 }

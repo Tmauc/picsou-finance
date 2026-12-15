@@ -6,7 +6,6 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use super::accounts;
 use super::categorize::{self, CategorizationContext};
 use super::holding_compute;
 use super::holdings;
@@ -16,6 +15,7 @@ use super::model::{Account, AccountType, Category, NewTransaction, Transaction, 
 use super::prices::PriceRead;
 use super::sync_values::{java_is_blank, java_trim};
 use super::transactions;
+use super::{access, accounts};
 use crate::db::DbExec;
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Lang, Validate};
@@ -363,7 +363,7 @@ pub async fn add_transaction(
     lookup: impl AsyncFnOnce(&str) -> TickerResult,
 ) -> AppResult<TransactionResponse> {
     let required = validated(req)?;
-    let account = accounts::get_or_throw(&mut *conn, account_id, member_id).await?;
+    let account = access::require_owner(&mut *conn, account_id, member_id).await?;
     validate_fees(req.fees)?;
 
     let mut tx = NewTransaction::new(
@@ -423,7 +423,7 @@ pub async fn update_transaction(
     lookup: impl AsyncFnOnce(&str) -> TickerResult,
 ) -> AppResult<TransactionResponse> {
     let required = validated(req)?;
-    let account = accounts::get_or_throw(&mut *conn, account_id, member_id).await?;
+    let account = access::require_owner(&mut *conn, account_id, member_id).await?;
     let mut tx = find_manual_transaction(
         &mut *conn,
         account.id,
@@ -477,7 +477,7 @@ pub async fn delete_transaction(
     tx_id: i64,
     member_id: i64,
 ) -> AppResult<()> {
-    let account = accounts::get_or_throw(&mut *conn, account_id, member_id).await?;
+    let account = access::require_owner(&mut *conn, account_id, member_id).await?;
     let tx = find_manual_transaction(
         &mut *conn,
         account.id,

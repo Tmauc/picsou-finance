@@ -10,7 +10,8 @@ import en from '@/i18n/locales/en.json'
 import es from '@/i18n/locales/es.json'
 import fr from '@/i18n/locales/fr.json'
 
-const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
+const { apiGet, apiPost, apiDelete, toastInfo } = vi.hoisted(() => ({
+  toastInfo: vi.fn(),
   apiGet: vi.fn(),
   apiPost: vi.fn(),
   apiDelete: vi.fn(),
@@ -23,6 +24,8 @@ vi.mock('@/lib/api-client', () => ({
     delete: apiDelete,
   },
 }))
+
+vi.mock('sonner', () => ({ toast: { info: toastInfo } }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -93,6 +96,20 @@ describe('BankSyncTab retries', () => {
       if (url === '/sync/status') return Promise.resolve({ data: FAILED_CONNECTIONS })
       return Promise.reject(new Error(`Unexpected GET ${url}`))
     })
+  })
+
+  it('says when an account was left out because a partner already shares it', async () => {
+    toastInfo.mockReset()
+    apiPost.mockResolvedValueOnce({ data: [], headers: {} })
+    renderTab()
+    await screen.findByText('Bank A')
+    fireEvent.click(retryButton('Bank A'))
+    await waitFor(() => expect(retryButton('Bank A')).toBeEnabled())
+    expect(toastInfo).not.toHaveBeenCalled()
+
+    apiPost.mockResolvedValueOnce({ data: [], headers: { 'x-skipped-shared-accounts': '1' } })
+    fireEvent.click(retryButton('Bank B'))
+    await waitFor(() => expect(toastInfo).toHaveBeenCalledWith('sync.banks.alreadyShared'))
   })
 
   it('tracks concurrent retries per connection and blocks reconnect only on the active rows', async () => {

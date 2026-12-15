@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use wiremock::MockServer;
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    account_count, admin, answer, app_with_sidecar, count, d, fail, member, n, partner_account,
+    session_of, settle, store_session,
 };
 
 const URL: &str = "BNP_AUTH_URL";
@@ -913,4 +914,30 @@ async fn a_rejected_snapshot_keeps_the_renewal_for_the_next_daily_import() {
         .await
         .unwrap();
     assert_eq!(imported, vec![owner]);
+}
+
+#[tokio::test]
+async fn an_account_a_partner_shares_is_not_imported_twice_and_a_strangers_one_is() {
+    for (shared, expected) in [(true, 0), (false, 1)] {
+        let sidecar = MockServer::start().await;
+        let current = acct(
+            "c1",
+            "CURRENT_ACCOUNT",
+            "Compte",
+            "1",
+            None,
+            Some(IBAN),
+            vec![],
+        );
+        let snapshot = json!({"brand": "bnp", "accounts": [current], "unsupported": [], "sessionState": "jar"});
+        answer(&sidecar, "/accounts", snapshot).await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        store_session(&app, BANK, member_id, "plain-state").await;
+        partner_account(&app, shared.then_some(member_id), IBAN).await;
+        assert_eq!(sync(&app, &client).await["syncStatus"], "SUCCESS");
+
+        let found = account_count(&app, member_id).await;
+        assert_eq!(found, expected, "shared: {shared}");
+    }
 }

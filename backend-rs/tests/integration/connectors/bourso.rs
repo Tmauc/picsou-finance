@@ -8,7 +8,8 @@ use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
-    admin, answer, app_with_sidecar, count, d, fail, member, n, session_of, settle, store_session,
+    account_count, admin, answer, app_with_sidecar, count, d, fail, member, n, partner_account,
+    session_of, settle, store_session,
 };
 
 const URL: &str = "BOURSO_AUTH_URL";
@@ -1201,4 +1202,22 @@ async fn interrupted_syncs_become_retryable_failures() {
     let after = status(&client).await;
     assert_eq!(after["syncStatus"], "FAILED");
     assert_eq!(after["lastSyncError"], "INTERNAL_ERROR");
+}
+
+#[tokio::test]
+async fn an_account_a_partner_shares_is_not_imported_twice_and_a_strangers_one_is() {
+    for (shared, expected) in [(true, 0), (false, 1)] {
+        let sidecar = MockServer::start().await;
+        answer(&sidecar, "/accounts", json!([checking("20810.50")])).await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        store_session(&app, BANK, member_id, "plain-state").await;
+        partner_account(&app, shared.then_some(member_id), IBAN).await;
+        client.post("/api/bourso/sync").send().await;
+        settle(&app).await;
+        assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+
+        let found = account_count(&app, member_id).await;
+        assert_eq!(found, expected, "shared: {shared}");
+    }
 }

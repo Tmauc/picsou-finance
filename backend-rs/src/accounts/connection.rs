@@ -18,12 +18,12 @@ use crate::auth::Auth;
 use crate::db::{self, AsDbHandle, DbExec, DbHandle};
 use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
-use crate::ledger::accounts;
 use crate::ledger::locks::LockedConnection;
 use crate::ledger::model::{
     Account, AccountType, CORUM_LIFE_EXTERNAL_ID_PREFIX, YOMONI_LIFE_EXTERNAL_ID_PREFIX,
 };
 use crate::ledger::providers;
+use crate::ledger::{access, accounts};
 
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -254,9 +254,7 @@ pub async fn deletion_impact(
 }
 
 async fn find_owned(conn: &mut DbHandle<'_>, id: i64, member_id: i64) -> AppResult<Account> {
-    accounts::find_by_id_and_member(conn, id, member_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Account not found".to_owned()))
+    access::require_owner(conn, id, member_id).await
 }
 
 pub async fn delete_account(

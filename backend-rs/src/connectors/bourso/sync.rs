@@ -24,6 +24,7 @@ use crate::connectors::sidecar::{
     SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
+use crate::ledger::access;
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::categorize::{self, CategorizationContext};
 use crate::ledger::model::{Account, AccountType, HoldingDraft};
@@ -1038,6 +1039,14 @@ async fn upsert_account(
             account.cash_balance = data.cash_balance;
             account.last_synced_at = Some(synced_at);
             accounts::update(&mut *conn, &account, now).await?
+        }
+        None if access::is_iban_shared_with(&mut *conn, member_id, iban.as_deref(), "EUR")
+            .await? =>
+        {
+            tracing::info!(
+                "BoursoBank skipped an account already tracked via a shared one (member={member_id})"
+            );
+            return Ok(());
         }
         None => {
             let mut draft = NewAccount::new(member_id, data.name.clone(), data.account_type);

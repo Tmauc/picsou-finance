@@ -14,6 +14,7 @@ use super::prepare::{PreparedAccount, PreparedSnapshot, PreparedTransaction};
 use crate::AppState;
 use crate::connectors::sidecar::JobResult;
 use crate::error::AppError;
+use crate::ledger::access;
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::categorize;
 use crate::ledger::liabilities;
@@ -164,6 +165,23 @@ impl Write<'_> {
                 .await?;
         let mut account = match existing {
             Some(account) => account,
+            // The IBAN is the funding account's on a card, and shared by two products if ambiguous.
+            None if !data.iban_ambiguous
+                && data.card_nature.is_none()
+                && access::is_iban_shared_with(
+                    &mut *conn,
+                    member_id,
+                    data.iban.as_deref(),
+                    "EUR",
+                )
+                .await? =>
+            {
+                tracing::info!(
+                    "{} skipped an account already tracked via a shared one (member={member_id})",
+                    self.bank.provider()
+                );
+                return Ok(());
+            }
             None => {
                 if accounts::exists_soft_deleted_by_external_id(
                     &mut *conn,

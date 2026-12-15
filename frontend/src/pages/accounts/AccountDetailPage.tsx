@@ -271,7 +271,8 @@ export function AccountDetailPage() {
     setRange('1Y')
   }
   const selectedHolding = selectedTicker ? (holdings?.find((h) => h.ticker === selectedTicker) ?? null) : null
-  const canManageHoldings = account?.isOwner !== false
+  // A co-owner reads the account; only its owner changes it.
+  const isOwner = account?.isOwner !== false
   const [peerLoanTx, setPeerLoanTx] = useState<Transaction | null>(null)
   const [repaymentTx, setRepaymentTx] = useState<Transaction | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -398,7 +399,7 @@ export function AccountDetailPage() {
             onChange={handleFileChange}
           />
           <TransactionsList
-            actions={<>
+            actions={isOwner && <>
               {account?.provider === 'Trade Republic' && account?.type === 'CHECKING' && (
                 <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()} disabled={importTRMutation.isPending}>
                   {importTRMutation.isPending ? t('common.loading') : t('accounts.importCsvTR')}
@@ -417,15 +418,15 @@ export function AccountDetailPage() {
             transactions={transactions}
             logoUrlFor={logoUrlFor}
             accountProvider={account?.provider}
-            onDelete={(txId) => deleteTxMutation.mutateAsync(txId)}
-            onEdit={(tx) => setEditingTx(tx)}
+            onDelete={isOwner ? (txId) => deleteTxMutation.mutateAsync(txId) : undefined}
+            onEdit={isOwner ? setEditingTx : undefined}
             categories={categories}
-            onCategorize={handleCategorize}
-            onUpdatePersonalShare={(txId, personalSharePercent) =>
+            onCategorize={isOwner ? handleCategorize : undefined}
+            onUpdatePersonalShare={isOwner ? (txId, personalSharePercent) =>
               updateShareMutation.mutateAsync({ id: txId, personalSharePercent })
-            }
-            onCreatePeerLoan={setPeerLoanTx}
-            onAssignRepayment={setRepaymentTx}
+            : undefined}
+            onCreatePeerLoan={isOwner ? setPeerLoanTx : undefined}
+            onAssignRepayment={isOwner ? setRepaymentTx : undefined}
             canAssignRepayment={(tx) => tx.amount > 0 && canStartPeerLoan}
             canCreatePeerLoan={(tx) => tx.amount < 0 && canStartPeerLoan}
           />
@@ -469,7 +470,7 @@ export function AccountDetailPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {account && <PinToDashboardButton account={account} />}
-            {account && account.isOwner !== false && (
+            {account && isOwner && (
               <>
                 <Button
                   type="button"
@@ -614,7 +615,7 @@ export function AccountDetailPage() {
           stays editable with or without debt details, for owners and co-owners
           (issues #354, #550). */}
       {isLoan && account && (
-        <OwnershipEditor accountId={account.id} canEdit={account.isOwner !== false} />
+        <OwnershipEditor accountId={account.id} canEdit={isOwner} />
       )}
 
       {/* Peer loan detail: nominal receivable, dated ledger, forecast and closure */}
@@ -658,9 +659,9 @@ export function AccountDetailPage() {
               key={`holdings-${accountId}`}
               holdings={holdings}
               onSelect={(h) => setSelectedTicker(h.ticker)}
-              onEdit={canManageHoldings ? setEditingHolding : undefined}
-              onClassify={canManageHoldings ? setClassifyingHolding : undefined}
-              onDelete={canManageHoldings ? (h) => {
+              onEdit={isOwner ? setEditingHolding : undefined}
+              onClassify={isOwner ? setClassifyingHolding : undefined}
+              onDelete={isOwner ? (h) => {
                 setDeleteHoldingError(null)
                 setDeletingHolding(h)
               } : undefined}
@@ -679,7 +680,7 @@ export function AccountDetailPage() {
       {showHoldings && <RealizedPnlSection key={`realized-${accountId}`} accountId={accountId} enabled={showHoldings} />}
 
       {/* Savings accounts: split into Overview / Config tabs so the page stays clean. */}
-      {isSavings && account ? (
+      {isSavings && isOwner && account ? (
         <Tabs
           value={activeSavingsTab}
           onValueChange={(next) => setSearchParams(next === 'config' ? { tab: 'config' } : {}, { replace: true })}

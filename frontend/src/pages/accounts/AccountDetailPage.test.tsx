@@ -131,6 +131,14 @@ const transactionsListProps = vi.hoisted(() => ({
   last: null as {
     accountProvider?: string | null
     logoUrlFor?: (brandId: number | null | undefined) => string | null
+    actions?: unknown
+    onDelete?: unknown
+    onEdit?: unknown
+    onCategorize?: unknown
+    onUpdatePersonalShare?: unknown
+    onCreatePeerLoan?: unknown
+    onAssignRepayment?: unknown
+    transactions?: unknown[]
   } | null,
 }))
 vi.mock('@/components/shared/TransactionsList', () => ({
@@ -908,6 +916,26 @@ describe('AccountDetailPage holdings and route-id query gating', () => {
 
     expect(screen.queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'common.actions' })).not.toBeInTheDocument()
+  })
+
+  it.each([true, false])('lists a joint account, with its actions for the owner only (owner: %s)', (isOwner) => {
+    const rows = [{ id: 1, description: 'Market', amount: -80 }]
+    hooks.useAccountTransactions.mockReturnValue({ data: rows })
+    hooks.useAccount.mockReturnValue({
+      data: { ...PER_ACCOUNT, type: 'SAVINGS', name: 'Joint', isOwner },
+      isLoading: false,
+    })
+    renderPath('/accounts/42')
+
+    const list = transactionsListProps.last!
+    expect(list.transactions).toBe(rows)
+    for (const action of [
+      list.actions, list.onDelete, list.onEdit, list.onCategorize,
+      list.onUpdatePersonalShare, list.onCreatePeerLoan, list.onAssignRepayment,
+    ]) {
+      expect(Boolean(action)).toBe(isOwner)
+    }
+    expect(screen.queryAllByRole('tab', { name: 'savings.configSection' })).toHaveLength(isOwner ? 1 : 0)
   })
 
   it('masks credit card reward points when privacy mode hides amounts', () => {

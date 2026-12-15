@@ -6,6 +6,7 @@ pub mod access;
 pub mod accounts;
 pub mod bank_import;
 pub mod categorize;
+pub mod category_bridge;
 pub mod decimal;
 pub mod display_prefs;
 pub mod holding_compute;

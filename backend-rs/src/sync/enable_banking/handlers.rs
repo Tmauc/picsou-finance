@@ -2,7 +2,7 @@
 
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Response};
-use http::StatusCode;
+use http::{HeaderName, HeaderValue, StatusCode};
 use serde::Deserialize;
 
 use super::connector::DEFAULT_COUNTRY;
@@ -13,6 +13,9 @@ use crate::error::{AppError, AppResult, Problem};
 use crate::http::client_ip::ClientIp;
 use crate::http::json::{Errors, Json, Path, Validate};
 use crate::http::rate_limit::policies;
+
+/// How many accounts a sync skipped as already tracked via a shared account.
+const SKIPPED_SHARED_HEADER: &str = "x-skipped-shared-accounts";
 
 /// Each endpoint has its own bucket (ip + endpoint), so a passive read like the country picker
 /// cannot exhaust the budget of an explicit action like initiating a connection.
@@ -96,6 +99,19 @@ pub async fn initiate(
     Ok(axum::Json(response).into_response())
 }
 
+/// The accounts written, as ever. The number of those left to the member who already shares them
+/// goes in a header, only when there are some.
+fn synced_response(synced: service::SyncedAccounts) -> Response {
+    let mut response = axum::Json(synced.accounts).into_response();
+    if synced.skipped_shared > 0 {
+        response.headers_mut().insert(
+            HeaderName::from_static(SKIPPED_SHARED_HEADER),
+            HeaderValue::from(synced.skipped_shared),
+        );
+    }
+    response
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CompleteRequest {
     code: Option<String>,
@@ -119,14 +135,14 @@ pub async fn complete(
     if let Some(limited) = rate_limited(&state, &ip, "complete") {
         return Ok(limited);
     }
-    let accounts = service::complete_connection(
+    let synced = service::complete_connection(
         &state,
         req.code.as_deref().unwrap_or_default(),
         req.state.as_deref(),
         &auth,
     )
     .await?;
-    Ok(axum::Json(accounts).into_response())
+    Ok(synced_response(synced))
 }
 
 pub async fn status(State(state): State<AppState>, auth: Auth) -> AppResult<Response> {
@@ -139,8 +155,8 @@ pub async fn retry(
     auth: Auth,
     Path(id): Path<i64>,
 ) -> AppResult<Response> {
-    let accounts = service::retry_sync(&state, id, auth.member_id).await?;
-    Ok(axum::Json(accounts).into_response())
+    let synced = service::retry_sync(&state, id, auth.member_id).await?;
+    Ok(synced_response(synced))
 }
 
 pub async fn reconnect(

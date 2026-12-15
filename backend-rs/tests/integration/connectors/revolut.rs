@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{admin, answer, app_with_sidecar, count, d, member, n, settle};
+use super::support::{
+    account_count, admin, answer, app_with_sidecar, count, d, member, n, partner_account, settle,
+};
 
 const URL: &str = "REVOLUT_AUTH_URL";
 const IBAN: &str = "FR7630006000011234567890189";
@@ -972,4 +974,32 @@ async fn desktop_status_is_disconnected_after_forget_even_with_imported_wallets(
             "webviewLoginSupported": true
         })
     );
+}
+
+#[tokio::test]
+async fn an_account_a_partner_shares_is_not_imported_twice_and_a_strangers_one_is() {
+    for (shared, expected) in [(true, 0), (false, 1)] {
+        let sidecar = MockServer::start().await;
+        let pocket = json!({"externalId": "rev-a", "name": "Revolut EUR", "type": "CHECKING",
+            "iban": IBAN, "balance": n("15.00"), "currency": "EUR", "transactions": []});
+        mount_sync(&sidecar, json!([pocket])).await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        partner_account(&app, shared.then_some(member_id), IBAN).await;
+        discover(
+            &app,
+            &client,
+            json!({"phoneNumber": PHONE, "passcode": PASSCODE}),
+        )
+        .await;
+        let confirmed = client
+            .post("/api/revolut/sync/confirm")
+            .json(&json!({"selectedExternalIds": ["rev-a"], "remember": false, "voluntary": false}))
+            .send()
+            .await;
+        assert_eq!(confirmed.status, 204);
+
+        let found = account_count(&app, member_id).await;
+        assert_eq!(found, expected, "shared: {shared}");
+    }
 }

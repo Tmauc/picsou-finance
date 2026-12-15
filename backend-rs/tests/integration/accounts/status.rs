@@ -112,7 +112,7 @@ async fn an_impossible_status_is_refused_and_another_member_cannot_set_one() {
     share(&app, id, bob_id, "50").await;
     let bob = app.login("bob", PASSWORD).await;
     let refused = set_status(&bob, id, json!({"status": "CLOSED"})).await;
-    assert_eq!(refused.status, 404, "{}", refused.text());
+    assert_eq!(refused.status, 403, "{}", refused.text());
     assert_eq!(get(&admin, "/api/accounts").await[0]["status"], "ACTIVE");
 }
 

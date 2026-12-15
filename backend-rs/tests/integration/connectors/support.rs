@@ -235,3 +235,37 @@ pub async fn next_daily_sync(app: &TestApp) {
         settle(app).await;
     }
 }
+
+/// An account another member keeps under this IBAN, split in two with `holder` when given.
+pub async fn partner_account(app: &TestApp, holder: Option<i64>, iban: &str) {
+    let (_, owner) = app.create_member("partner", "password-1234").await;
+    let id: i64 = picsou::db::query_scalar(
+        "INSERT INTO account (member_id, name, type, provider, currency, current_balance, iban, \
+         external_account_id, is_manual, color, created_at) VALUES ($1, 'Joint', 'CHECKING', \
+         'Banque', 'EUR', 100, $2, 'partner-uid', false, '#6366f1', now()) RETURNING id",
+    )
+    .bind(owner)
+    .bind(iban)
+    .fetch_one(&app.state.db)
+    .await
+    .expect("partner account");
+    for member_id in holder.into_iter().flat_map(|holder| [owner, holder]) {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, \
+             updated_at) VALUES ($1, $2, 50, now(), now())",
+        )
+        .bind(id)
+        .bind(member_id)
+        .execute(&app.state.db)
+        .await
+        .expect("ownership");
+    }
+}
+
+pub async fn account_count(app: &TestApp, member_id: i64) -> i64 {
+    picsou::db::query_scalar("SELECT COUNT(*) FROM account WHERE member_id = $1")
+        .bind(member_id)
+        .fetch_one(&app.state.db)
+        .await
+        .expect("count")
+}

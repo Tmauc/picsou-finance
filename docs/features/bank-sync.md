@@ -91,6 +91,23 @@ Picsou now handles this with a two-pronged strategy:
 3. **Missing currency tolerance.** Some ASPSPs omit the per-account currency field. The adapter now
    defaults to `EUR` rather than throwing, matching the most common case for French current accounts.
 
+### Account a partner already shares
+
+Two partners who connect the same bank each receive the joint account. Before a connector creates an
+account, `access::is_iban_shared_with` looks for a live account of another member with the same IBAN
+(spaces, dashes and case ignored) and currency. It only looks at the accounts the member holds a share
+of. When there is one, the account is left out: no second account, no transactions fetched or imported.
+
+- An account the member already has always wins: the check only runs where a new one would be created.
+- An account the member holds no share of is imported as any other. Nothing in the answer or the logs
+  says that somebody else has it.
+- Enable Banking counts what it left out. `POST /api/sync/complete` and `/api/sync/{id}/retry` keep their
+  array of accounts and add the `X-Skipped-Shared-Accounts` header, absent at zero. The scheduled resync
+  reports `Already tracked via shared account`.
+- BNP Paribas, BoursoBank, Revolut and the BPCE banks apply the same check and only log the skip.
+- The owner's account must have an IBAN. Accounts stored without one (La Banque Postale, CIC, Crédit
+  Mutuel, manual accounts) cannot be recognised, nor the pockets of a Revolut account, which have none.
+
 ### Enable Banking account details and balance selection
 
 `GET /accounts/{uid}/details` returns a flat `AccountResource`, as described in the

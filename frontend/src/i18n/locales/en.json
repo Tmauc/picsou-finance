@@ -1765,7 +1765,9 @@
       "wiseJarsFailed": "The last sync of your Wise Jars failed.",
       "wiseJarsOpen": "Open Wise Jars",
       "proBadge": "Pro",
-      "proBadgeTitle": "Business account — this bank only serves professional customers"
+      "proBadgeTitle": "Business account — this bank only serves professional customers",
+      "alreadyShared_one": "{{count}} account already tracked via a shared account: it was not imported twice.",
+      "alreadyShared_other": "{{count}} accounts already tracked via a shared account: they were not imported twice."
     },
     "tr": {
       "title": "Trade Republic",

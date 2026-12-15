@@ -4,6 +4,7 @@ use picsou::ledger::categorize;
 use picsou::ledger::sidecar::SyncStatus;
 use picsou::sync::enable_banking::requisitions::RequisitionStatus;
 use picsou::sync::enable_banking::{resync_all_reporting, retry_failed_reporting};
+use picsou::testing::Client;
 use reqwest::StatusCode;
 use serde_json::json;
 use wiremock::matchers::{method, path};
@@ -566,4 +567,91 @@ async fn linked_requisition_stays_linked_on_empty_authorized_session() {
             .await
             .unwrap();
     assert_eq!(error_code, None);
+}
+
+/// The admin's account under this IBAN, and Bob, who holds half of it when `shared`.
+async fn partner_of(b: &super::support::Bank, shared: bool, iban: &str) -> (i64, Client) {
+    let (_, bob) = b.app.create_member("bob", "password-1234").await;
+    let joint = insert_account(b, "uid-alice", Some(iban), false).await;
+    for member_id in [b.member_id, bob].into_iter().filter(|_| shared) {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, \
+             updated_at) VALUES ($1, $2, 50, now(), now())",
+        )
+        .bind(joint)
+        .bind(member_id)
+        .execute(&b.app.state.db)
+        .await
+        .unwrap();
+    }
+    (bob, b.app.login("bob", "password-1234").await)
+}
+
+#[tokio::test]
+async fn an_account_a_partner_shares_is_skipped_and_counted() {
+    let b = bank().await;
+    // The two banks do not write it the same way.
+    let (bob, client) = partner_of(&b, true, "fr76 1111-1111 1111 1111 1111 111").await;
+    let linked = RequisitionStatus::Linked;
+    let id = requisition(
+        &b.app,
+        bob,
+        "sess-bob",
+        "Banque::FR::personal",
+        linked,
+        None,
+    )
+    .await;
+    let iban = "FR7611111111111111111111111";
+    session(&b.server, "sess-bob", "uid-bob", iban, "77.70").await;
+    // Its rows are not even asked for.
+    Mock::given(method("GET"))
+        .and(path("/accounts/uid-bob/transactions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"transactions": []})))
+        .expect(0)
+        .mount(&b.server)
+        .await;
+    empty_catalog(&b.server).await;
+
+    let retried = client.post(&format!("/api/sync/{id}/retry")).send().await;
+    assert_eq!(retried.status, StatusCode::OK, "{}", retried.text());
+    assert_eq!(retried.json(), json!([]));
+    assert_eq!(retried.header("x-skipped-shared-accounts"), Some("1"));
+
+    let result = resync_all_reporting(&b.app.state, bob).await;
+    assert_eq!(result.status, SyncStatus::Synced);
+    assert_eq!(result.message, "Already tracked via shared account");
+    let rows: i64 = picsou::db::query_scalar("SELECT COUNT(*) FROM account")
+        .fetch_one(&b.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1, "no duplicate account");
+    assert_eq!(status_of(&b.app, id).await.0, "LINKED");
+}
+
+#[tokio::test]
+async fn an_account_nobody_shares_with_the_member_is_imported_without_a_word() {
+    let b = bank().await;
+    let iban = "FR7611111111111111111111111";
+    let (bob, client) = partner_of(&b, false, iban).await;
+    let linked = RequisitionStatus::Linked;
+    let id = requisition(
+        &b.app,
+        bob,
+        "sess-bob",
+        "Banque::FR::personal",
+        linked,
+        None,
+    )
+    .await;
+    session(&b.server, "sess-bob", "uid-bob", iban, "77.70").await;
+    no_transactions(&b.server).await;
+    empty_catalog(&b.server).await;
+
+    let retried = client.post(&format!("/api/sync/{id}/retry")).send().await;
+    assert_eq!(retried.status, StatusCode::OK, "{}", retried.text());
+    assert_eq!(retried.json().as_array().unwrap().len(), 1);
+    assert_eq!(retried.header("x-skipped-shared-accounts"), None);
+    let result = resync_all_reporting(&b.app.state, bob).await;
+    assert_eq!(result.message, "");
 }

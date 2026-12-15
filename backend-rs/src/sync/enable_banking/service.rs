@@ -13,6 +13,7 @@ use super::statements;
 use super::wire::fingerprint;
 use crate::AppState;
 use crate::error::{AppError, AppResult};
+use crate::ledger::access;
 use crate::ledger::accounts::{self, NewAccount};
 use crate::ledger::bank_import::{self, DEFAULT_INITIAL_HISTORY_DAYS, TransactionData};
 use crate::ledger::categorize;
@@ -30,6 +31,8 @@ pub const RETRY_SOURCE: &str = "enable-banking-retry";
 
 /// How long a FAILED requisition rests before the automatic retry calls the bank again.
 pub const RETRY_COOLDOWN: chrono::TimeDelta = chrono::TimeDelta::minutes(30);
+/// What a sync says of an account another member already shares with this one.
+const ALREADY_SHARED: &str = "Already tracked via shared account";
 const ACCOUNT_COLOR: &str = "#6366f1";
 
 /// SyncService.InitiateResponse.
@@ -39,6 +42,15 @@ const ACCOUNT_COLOR: &str = "#6366f1";
 pub struct InitiateResponse {
     pub requisition_id: Option<String>,
     pub auth_link: String,
+}
+
+/// What a sync of a bank connection wrote.
+#[derive(Debug, Default)]
+pub struct SyncedAccounts {
+    pub accounts: Vec<serde_json::Value>,
+    /// The accounts left out because another member already keeps them and shares them with this
+    /// one: their rows are there once, for everybody.
+    pub skipped_shared: usize,
 }
 
 fn new_state() -> String {
@@ -120,7 +132,7 @@ pub async fn complete_connection(
     code: &str,
     oauth_state: Option<&str>,
     auth: &crate::auth::Auth,
-) -> Result<Vec<serde_json::Value>, EbError> {
+) -> Result<SyncedAccounts, EbError> {
     let requisition = resolve_callback(state, oauth_state, auth).await?;
     let target = requisition.member_id;
     connector::with_member_scope(target, complete_connection_inner(state, code, requisition)).await
@@ -130,7 +142,7 @@ async fn complete_connection_inner(
     state: &AppState,
     code: &str,
     requisition: Requisition,
-) -> Result<Vec<serde_json::Value>, EbError> {
+) -> Result<SyncedAccounts, EbError> {
     let target = requisition.member_id;
     let session_id = match connector::exchange_code(state, code).await {
         Ok(session_id) => session_id,
@@ -189,7 +201,7 @@ async fn link_session(
     state: &AppState,
     mut requisition: Requisition,
     session_id: &str,
-) -> Result<Vec<serde_json::Value>, EbError> {
+) -> Result<SyncedAccounts, EbError> {
     let data = match connector::fetch_balances(state, session_id).await? {
         FetchedBalances::Accounts(data) if !data.is_empty() => data,
         FetchedBalances::AuthorizedEmpty => {
@@ -214,7 +226,7 @@ async fn link_session(
                 requisition.id,
                 requisition.institution_name.as_deref().unwrap_or("null")
             );
-            return Ok(Vec::new());
+            return Ok(SyncedAccounts::default());
         }
     };
     let asked = ask_first(state, &data, requisition.member_id, session_id).await?;
@@ -232,7 +244,7 @@ async fn link_session(
     tracing::info!(
         "Completed Enable Banking sync for {}: {} accounts linked",
         requisition.institution_name.as_deref().unwrap_or("null"),
-        responses.len()
+        responses.accounts.len()
     );
     Ok(responses)
 }
@@ -259,7 +271,7 @@ pub async fn retry_sync(
     state: &AppState,
     id: i64,
     member_id: i64,
-) -> Result<Vec<serde_json::Value>, EbError> {
+) -> Result<SyncedAccounts, EbError> {
     connector::with_member_scope(member_id, retry_sync_inner(state, id, member_id)).await
 }
 
@@ -267,7 +279,7 @@ async fn retry_sync_inner(
     state: &AppState,
     id: i64,
     member_id: i64,
-) -> Result<Vec<serde_json::Value>, EbError> {
+) -> Result<SyncedAccounts, EbError> {
     let mut req = requisitions::find_by_id_and_member(&state.db, id, member_id)
         .await?
         .ok_or_else(requisitions::not_found)?;
@@ -307,7 +319,7 @@ async fn retry_sync_inner(
             mark_retryable_if_empty(&mut req, &[], "retry");
             requisitions::save(&mut tx, &req, state.clock.now()).await?;
             tx.commit().await?;
-            return Ok(Vec::new());
+            return Ok(SyncedAccounts::default());
         }
     };
     let asked = ask_first(state, &data, member_id, &req.requisition_id).await?;
@@ -323,7 +335,7 @@ async fn retry_sync_inner(
     tracing::info!(
         "Retry sync OK for {}: {} accounts linked",
         req.institution_name.as_deref().unwrap_or("null"),
-        responses.len()
+        responses.accounts.len()
     );
     Ok(responses)
 }
@@ -452,8 +464,11 @@ pub async fn resync_all_reporting(state: &AppState, member_id: i64) -> SourceSyn
         );
     }
     let mut had_failure = false;
+    let mut skipped_shared = 0;
     for mut req in linked {
-        if let Err(e) = resync_one(state, &mut req).await {
+        let synced = resync_one(state, &mut req).await;
+        skipped_shared += *synced.as_ref().unwrap_or(&0);
+        if let Err(e) = synced {
             req.status = RequisitionStatus::Failed;
             req.error_code = None;
             if let Err(save) = requisitions::save(&state.db, &req, state.clock.now()).await {
@@ -470,15 +485,21 @@ pub async fn resync_all_reporting(state: &AppState, member_id: i64) -> SourceSyn
     if had_failure {
         return result(SOURCE, SyncStatus::Failed, "One or more syncs failed");
     }
-    result(SOURCE, SyncStatus::Synced, "")
+    let message = if skipped_shared > 0 {
+        ALREADY_SHARED
+    } else {
+        ""
+    };
+    result(SOURCE, SyncStatus::Synced, message)
 }
 
-async fn resync_one(state: &AppState, req: &mut Requisition) -> Result<(), EbError> {
+async fn resync_one(state: &AppState, req: &mut Requisition) -> Result<usize, EbError> {
     let member_id = req.member_id;
     connector::with_member_scope(member_id, resync_one_inner(state, req)).await
 }
 
-async fn resync_one_inner(state: &AppState, req: &mut Requisition) -> Result<(), EbError> {
+/// Returns how many accounts it left to the member who shares them.
+async fn resync_one_inner(state: &AppState, req: &mut Requisition) -> Result<usize, EbError> {
     ensure_logo_url(state, req).await;
     let data = match connector::fetch_balances(state, &req.requisition_id).await? {
         FetchedBalances::Accounts(data) if !data.is_empty() => data,
@@ -489,12 +510,12 @@ async fn resync_one_inner(state: &AppState, req: &mut Requisition) -> Result<(),
             mark_retryable_if_empty(req, &[], "resync");
             requisitions::save(&mut tx, req, state.clock.now()).await?;
             tx.commit().await?;
-            return Ok(());
+            return Ok(0);
         }
     };
     let asked = ask_first(state, &data, req.member_id, &req.requisition_id).await?;
     let mut tx = state.db.begin().await?;
-    upsert_all(state, &mut tx.as_handle(), &data, req, asked).await?;
+    let synced = upsert_all(state, &mut tx.as_handle(), &data, req, asked).await?;
     let now = state.clock.now();
     req.error_code = None;
     req.last_synced_at = Some(now);
@@ -506,7 +527,7 @@ async fn resync_one_inner(state: &AppState, req: &mut Requisition) -> Result<(),
         req.institution_name.as_deref().unwrap_or("null"),
         data.len()
     );
-    Ok(())
+    Ok(synced.skipped_shared)
 }
 
 fn result(source: &str, status: SyncStatus, message: &str) -> SourceSyncResult {
@@ -590,7 +611,7 @@ async fn resync_latest(
     state: &AppState,
     member_id: i64,
     institution_id: &str,
-) -> Result<Vec<serde_json::Value>, EbError> {
+) -> Result<SyncedAccounts, EbError> {
     let mut req = requisitions::find_by_status_member_and_institution(
         &state.db,
         RequisitionStatus::Linked,
@@ -611,7 +632,7 @@ async fn resync_latest(
             mark_retryable_if_empty(&mut req, &[], "refresh");
             requisitions::save(&mut tx, &req, state.clock.now()).await?;
             tx.commit().await?;
-            return Ok(Vec::new());
+            return Ok(SyncedAccounts::default());
         }
     };
     let asked = ask_first(state, &data, member_id, &req.requisition_id).await?;
@@ -625,7 +646,7 @@ async fn resync_latest(
     detect_recurring(state, member_id).await;
     tracing::info!(
         "Refreshed {} accounts for {}",
-        responses.len(),
+        responses.accounts.len(),
         req.institution_name.as_deref().unwrap_or("null")
     );
     Ok(responses)
@@ -822,7 +843,7 @@ async fn ask_first(
     let mut asked = Vec::with_capacity(data.len());
     for d in data {
         let since = match match_account(&mut conn, d, member_id).await? {
-            Stored::Deleted | Stored::Manual => {
+            Stored::Deleted | Stored::Manual | Stored::Shared => {
                 asked.push(None);
                 continue;
             }
@@ -890,12 +911,13 @@ async fn upsert_all(
     data: &[AccountData],
     req: &Requisition,
     asked: Vec<Option<AskedTransactions>>,
-) -> Result<Vec<serde_json::Value>, EbError> {
+) -> Result<SyncedAccounts, EbError> {
     let now = state.clock.now();
     // A card published statement by statement becomes one entry (statements.rs).
     let folded = statements::fold(data, asked, state.clock.today());
     let cards = statements::card_by_uid(&folded.cards);
     let mut responses = Vec::new();
+    let mut skipped_shared = 0;
     let mut saved = Vec::new();
     // Enable Banking does not say which account a card draws on: any current account this sync
     // wrote stands for it, by the rows stored so far. A deleted or hand-kept one is skipped, and a
@@ -930,12 +952,16 @@ async fn upsert_all(
                 continue;
             }
         }
-        let Some((mut response, mut account)) =
-            upsert_account(state, conn, d, req, transactions.as_ref()).await?
-        else {
-            // Skipped (deleted or taken over by hand since `adopt` read it): nothing written.
-            continue;
-        };
+        let (mut response, mut account) =
+            match upsert_account(state, conn, d, req, transactions.as_ref()).await? {
+                Upserted::Saved(saved) => *saved,
+                // Deleted, or taken over by hand since `adopt` read it: nothing written.
+                Upserted::Skipped => continue,
+                Upserted::Shared => {
+                    skipped_shared += 1;
+                    continue;
+                }
+            };
         if let Some(card) = cards.get(d.external_id.as_str()) {
             if let Some(finished) = statements::finish(conn, card, req.member_id, now).await? {
                 // The response shows the statement just written, not the one stored before.
@@ -1006,7 +1032,10 @@ async fn upsert_all(
         // Also without new rows: rows stored before, or before the card was recognised, catch up.
         transactions::leave_card_copies_out_of_budget(conn, account, &current_accounts).await?;
     }
-    Ok(responses)
+    Ok(SyncedAccounts {
+        accounts: responses,
+        skipped_shared,
+    })
 }
 
 /// The stored account a bank entry writes into.
@@ -1018,6 +1047,15 @@ enum Stored {
     /// Taken over by hand (issue #560): its balance follows the member's statements and rows,
     /// so a sync neither overwrites it nor imports rows into it.
     Manual,
+    /// Another member keeps this account and shares it with this one, who reads it there.
+    Shared,
+}
+
+/// What became of a bank entry.
+enum Upserted {
+    Saved(Box<(serde_json::Value, Account)>),
+    Skipped,
+    Shared,
 }
 
 /// Matches the external uid first, then (uid rotation) the IBAN and currency.
@@ -1057,6 +1095,11 @@ async fn match_account(
             }
             _ => false,
         };
+        if existing.is_none()
+            && access::is_iban_shared_with(&mut *conn, member_id, iban, currency).await?
+        {
+            return Ok(Stored::Shared);
+        }
         if deleted_uid || deleted_iban {
             return Ok(Stored::Deleted);
         }
@@ -1068,14 +1111,13 @@ async fn match_account(
     })
 }
 
-/// None when the matching account was soft-deleted.
 async fn upsert_account(
     state: &AppState,
     conn: &mut DbHandle<'_>,
     data: &AccountData,
     req: &Requisition,
     transactions: Option<&AskedTransactions>,
-) -> Result<Option<(serde_json::Value, Account)>, EbError> {
+) -> Result<Upserted, EbError> {
     let member_id = req.member_id;
     let currency = data.currency.clone().unwrap_or_else(|| "EUR".to_owned());
     let is_card = data.account_type == AccountType::CreditCard;
@@ -1088,9 +1130,16 @@ async fn upsert_account(
                 fingerprint(Some(&data.external_id)),
                 fingerprint(iban)
             );
-            return Ok(None);
+            return Ok(Upserted::Skipped);
         }
-        Stored::Manual => return Ok(None),
+        Stored::Manual => return Ok(Upserted::Skipped),
+        Stored::Shared => {
+            tracing::info!(
+                "Skipping account externalId={} member={member_id}: already tracked via a shared account",
+                fingerprint(Some(&data.external_id))
+            );
+            return Ok(Upserted::Shared);
+        }
         Stored::Account(account) => Some(*account),
         Stored::None => None,
     };
@@ -1193,7 +1242,7 @@ async fn upsert_account(
         .accounts
         .to_response(state, conn, &account)
         .await?;
-    Ok(Some((response, account)))
+    Ok(Upserted::Saved(Box::new((response, account))))
 }
 
 /// Brings a savings account synced before the provider's savings type was read up to date, as

@@ -141,6 +141,20 @@ envelopes tabs:
   always the member's own.
 - Other writes answer with the member's own view, whatever the scope on screen.
 
+### Shared between partners
+
+Categories belong to a member, so a row of a joint account carries a category of its owner.
+`ledger/category_bridge.rs` gives the reader's own: the same slug, else the same name whatever the case,
+else the one of the parent. It never crosses a kind, so a transfer stays a transfer. A category that
+matches nothing keeps its owner's name. Cashflow, the flow diagram, spending, the category detail,
+envelopes and the couple page all read through it.
+
+The `joint` envelopes are those of every member who holds a share of one of your current or savings
+accounts. Each partner sees them on their own category and can edit or delete them. There is one per
+category: if both partners had made one before sharing, the oldest shows, and the other comes back when
+the sharing ends or the first is deleted. An envelope moved to another category becomes the property of
+the member who moved it. `me` and `household` envelopes are never shared.
+
 ### Fixed and flexible envelopes, rollover (`budget/envelopes.rs`)
 
 - `budget.kind` (`V9179`) is `FLEX` by default. A `FLEX` envelope shows its bar with a mark at
@@ -420,11 +434,11 @@ left untouched.
 ### Internal transfer pairing
 
 `InternalTransferPairingService.pairRecent(memberId, today)` finds the two legs of a transfer
-between two of a member's own accounts and categorises both `virement-interne` (#450). It runs
+between two of a member's own or co-owned accounts and categorises both `virement-interne` (#450). It runs
 through `ReceivedDividendClassifier` once an import has committed, right after dividend classification:
 after every member sync (`MemberSyncService`) and at the end of each Fortuneo and BoursoBank job.
 
-- **Window**: the last 90 days of the member's owned, visible accounts (the bank sync lookback),
+- **Window**: the last 90 days of the member's owned and co-owned, visible accounts (the bank sync lookback),
   loaded 3 days wider on both sides. A row outside the window is never paired, but it still makes
   its group ambiguous, so a leg at the edge is not taken for unique because its rival was not read.
   Hidden accounts (often a second connector's copy) and loan and peer-loan accounts are left out:
@@ -441,8 +455,12 @@ after every member sync (`MemberSyncService`) and at the end of each Fortuneo an
 - **Idempotent**: a leg already in a `TRANSFER` category (`epargne`, `investissement`, a previous
   pairing) keeps its category, so a second run writes nothing. An `EXPENSE`/`INCOME` category set
   by a rule, the brand base or the AI is replaced, and a pending AI suggestion is cleared.
-- **Known limits**: it pairs within one member's owned accounts only, never across family members
-  or on co-owned accounts read through sharing. Manual and file imports (CSV, HomeBank, Actual
+- **Joint accounts**: the current and savings accounts the member co-owns take part, so paying one's
+  share into the joint account is a transfer. Each leg gets the transfer category of the member who owns
+  its account. Two partners who pay the same sum within three days are two transfers, as long as
+  there are no more credits than holders and no more debits than credits. A row of the member whose label or
+  counterparty holds the IBAN of a joint account is a transfer too, even without its other leg.
+- **Known limits**: it never reads an account the member holds no share of. Manual and file imports (CSV, HomeBank, Actual
   Budget) are paired by the next sync, not at import time. A transfer whose legs differ (fees,
   currency conversion) is not detected. Deferred-debit card settlements (#363) are out of scope.
 
