@@ -2379,6 +2379,59 @@ export interface RecurringActivity {
   categoryIcon: string | null
 }
 
+/** `GET /budget/couple-balance`: what the joint accounts hold and cost. */
+export interface CoupleBalance {
+  jointAccounts: CoupleJointAccount[]
+  jointBalance: number
+  /** Averages over 3, 6 and 12 complete cycles. */
+  windows: CoupleWindow[]
+  /** Quarterly and yearly charges of the joint accounts, per month. */
+  monthlyProvision: number
+  provisions: CoupleProvision[]
+  /** The member's own average monthly income. */
+  monthlyIncome: number
+  incomeMonthsCovered: number
+  tricounts: CoupleTricount[]
+}
+
+export interface CoupleJointAccount {
+  id: number
+  name: string
+  balance: number
+  sharePercent: number
+}
+
+export interface CoupleWindow {
+  months: number
+  monthsCovered: number
+  burnRate: number
+  /** The burn rate without the charges `monthlyProvision` spreads. */
+  everydayRate: number
+  monthlyNeed: number
+  equalContribution: number
+  /** Absent when nothing is spent. */
+  runwayMonths?: number | null
+  categories: { categoryId?: number | null; name?: string | null; color?: string | null; monthlyAmount: number }[]
+}
+
+export interface CoupleProvision {
+  seriesId: number
+  label: string
+  cadence: RecurringCadence
+  amount: number
+  monthlyAmount: number
+  nextDueDate?: string | null
+}
+
+export interface CoupleTricount {
+  connectionId: number
+  title: string
+  /** Above zero the others owe the member; below, the member owes them. */
+  balance: number
+  needsReview: number
+  lastSyncedAt?: string | null
+}
+
 export interface AiCallLog {
   id: number
   createdAt: string

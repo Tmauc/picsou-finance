@@ -14,6 +14,8 @@ use crate::budget::cycle::CashflowPeriod;
 use crate::budget::detection;
 use crate::budget::envelopes::{self, BudgetRequest};
 use crate::budget::flow::{self, CategorySpend};
+use crate::budget::lens::Lens;
+use crate::budget::params::Params;
 use crate::budget::recurring::{
     self, RecurringOccurrenceResponse, RecurringSeriesRequest, RecurringStatus,
 };
@@ -691,12 +693,12 @@ pub async fn call(
         // ── Recurring ───────────────────────────────────────────────────────
         "list_recurring_series" => {
             let status: Option<RecurringStatus> = opt_enum(args, "status")?;
-            let list = recurring::list_for(state, auth.member_id, status).await?;
+            let list = recurring::list_for(state, auth.member_id, Lens::default(), status).await?;
             to_json_text(&list)
         }
         "get_recurring_series" => {
             let series_id = req_i64(args, "seriesId")?;
-            let list = recurring::list_for(state, auth.member_id, None).await?;
+            let list = recurring::list_for(state, auth.member_id, Lens::default(), None).await?;
             let found = list
                 .into_iter()
                 .find(|s| s.id == series_id)
@@ -704,13 +706,20 @@ pub async fn call(
             to_json_text(&found)
         }
         "get_recurring_activity" => {
-            let axum::Json(feed) = recurring::activity(State(state.clone()), auth.clone()).await?;
+            let axum::Json(feed) =
+                recurring::activity(State(state.clone()), auth.clone(), Params::default()).await?;
             to_json_text(&feed)
         }
         "get_recurring_calendar" => {
             let horizon = opt_i32(args, "horizonDays")?.unwrap_or(60);
-            let upcoming =
-                recurring::upcoming(state, auth.member_id, state.clock.today(), horizon).await?;
+            let upcoming = recurring::upcoming(
+                state,
+                auth.member_id,
+                Lens::default(),
+                state.clock.today(),
+                horizon,
+            )
+            .await?;
             let filtered = if auth.has_scope("accounts:read") {
                 upcoming
             } else {
@@ -770,12 +779,14 @@ pub async fn call(
         }
         // ── Envelopes ───────────────────────────────────────────────────────
         "list_budget_envelopes" => {
-            let axum::Json(list) = envelopes::find_all(State(state.clone()), auth.clone()).await?;
+            let axum::Json(list) =
+                envelopes::find_all(State(state.clone()), auth.clone(), Params::default()).await?;
             to_json_text(&list)
         }
         "get_budget_envelope" => {
             let envelope_id = req_i64(args, "envelopeId")?;
-            let axum::Json(list) = envelopes::find_all(State(state.clone()), auth.clone()).await?;
+            let axum::Json(list) =
+                envelopes::find_all(State(state.clone()), auth.clone(), Params::default()).await?;
             let found = list
                 .into_iter()
                 .find(|b| b.id == envelope_id)
@@ -822,7 +833,8 @@ pub async fn call(
         "set_envelope_allocation" => {
             let envelope_id = req_i64(args, "envelopeId")?;
             let monthly_limit = req_decimal(args, "monthlyLimit")?;
-            let axum::Json(list) = envelopes::find_all(State(state.clone()), auth.clone()).await?;
+            let axum::Json(list) =
+                envelopes::find_all(State(state.clone()), auth.clone(), Params::default()).await?;
             let current = list
                 .into_iter()
                 .find(|b| b.id == envelope_id)
@@ -852,7 +864,8 @@ pub async fn call(
                     .categories;
             cats.sort_by_key(|b| std::cmp::Reverse(b.amount));
             cats.truncate(5);
-            let upcoming = recurring::upcoming(state, auth.member_id, today, 30).await?;
+            let upcoming =
+                recurring::upcoming(state, auth.member_id, Lens::default(), today, 30).await?;
             to_json_text(&BudgetDashboard {
                 cashflow: cf,
                 top_categories: cats,

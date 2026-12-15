@@ -1,6 +1,6 @@
 # Feature: Ownership shares
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-15
 
 ## Context
 
@@ -38,7 +38,7 @@ GET /dashboard
 
 PUT /accounts/{id}/ownership
   └─> requireOwner            a co-owner cannot reallocate shares
-       ├─ type is REAL_ESTATE, SCPI or LOAN?   else 422
+       ├─ type is REAL_ESTATE, SCPI, LOAN, current or savings, and not a Tricount account?   else 422
        ├─ non-admin adds a member not in the existing split (besides owner)?   403 (before any member lookup)
        ├─ sum <= 100?                    else 422
        ├─ owner present in the split?    else 422
@@ -63,9 +63,22 @@ PUT /accounts/{id}/ownership
 | Weight on read | A share is a statement about now; weighting at write time would rewrite history whenever a split changes | Store the member's part in `balance_snapshot` |
 | One resolver class | Co-ownership is the only place one member reads another's row — worth a single audited choke point | Ad-hoc ownership queries per service |
 | Sum ≤ 100, not = 100 | Models indivision with someone who does not use Picsou | Force 100 and give the rest to the owner |
-| Restricted to `REAL_ESTATE`, `SCPI` and `LOAN` | A joint current account raises transaction and sync questions this does not answer | Apply to every account type |
+| `REAL_ESTATE`, `SCPI`, `LOAN`, current and savings accounts | The budget reads the split: an account held in part is a joint account there | Investment accounts: positions and realized gains are not weighted line by line |
 | `sharePercent` null at 100% | Lets the UI treat "co-owned" as a distinct state without every ordinary account carrying a meaningless 100 | Always send the number |
 | Full value in `AccountResponse` | A half-owned house is still a €400,000 house, and the edit form must load the real figure | Pre-weight the balance |
+
+### Joint current and savings accounts
+
+The owner opens the account, then "Share the account" in the actions menu: mine only, 50 / 50 with a
+member, or any other percentages. An account with a share below 100% joins the budget's `joint`
+scope and the Couple tab ([budget](budget.md)).
+
+- A non-admin owner cannot add a member, so they keep 50% and leave the rest unassigned. This is also
+  the way to declare a partner who does not use Picsou.
+- A Tricount budget account already holds the member's part only, so it cannot be split.
+- Only the owner sees the transaction list on the account page. The co-owner gets the weighted
+  balance and the weighted rows of the budget.
+- Both partners must not sync the same bank account: each copy would count.
 
 ## Gotchas / Pitfalls
 

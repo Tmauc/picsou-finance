@@ -73,6 +73,8 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/swile/status"),
     ("POST", "/api/swile/connect"),
     ("POST", "/api/swile/connect/start"),
+    // Couple cockpit (additive, not in Java).
+    ("GET", "/api/budget/couple-balance"),
     ("POST", "/api/swile/connect/verify"),
     ("POST", "/api/swile/sync"),
     ("POST", "/api/swile/import"),

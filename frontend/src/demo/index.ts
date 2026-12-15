@@ -46,6 +46,7 @@ import {
   mockCashflow,
   mockCategories,
   mockCategoryDetail,
+  mockCoupleBalance,
   mockFlow,
   mockLedger,
   mockRecurring,
@@ -2367,6 +2368,8 @@ handlers.set(key('GET', '/cashflow/flow'), (config) =>
   mockFlow(((config.params?.period as CashflowPeriod) ?? 'CYCLE')))
 handlers.set(key('GET', '/allocation'), (config) =>
   mockAllocation(((config.params?.period as CashflowPeriod) ?? 'CYCLE'), _demoAccounts))
+
+handlers.set(key('GET', '/budget/couple-balance'), () => mockCoupleBalance)
 
 // Spending breakdown & per-category drill (one handler per known category id)
 handlers.set(key('GET', '/spending/by-category'), (config) =>

@@ -113,7 +113,7 @@ const sharing: Scenario = {
     manualAccount("flat", { name: "Appartement", type: "REAL_ESTATE", currentBalance: 300000 }),
     manualAccount("checking", { name: "Courant", currentBalance: 2000 }),
     get("/api/accounts/{flat}/ownership", { expect: 200 }),
-    put("/api/accounts/{checking}/ownership", { shares: [] }, { expect: 422 }),
+    put("/api/accounts/{checking}/ownership", { shares: [] }, { expect: 200 }),
     put("/api/accounts/{flat}/ownership", (v) => ({ shares: [{ memberId: v.id("camille"), sharePercent: 60 }] }), { expect: 422 }),
     put("/api/accounts/{flat}/ownership", (v) => ({ shares: [{ memberId: v.id("admin"), sharePercent: 70 }, { memberId: v.id("camille"), sharePercent: 40 }] }), { expect: 422 }),
     put("/api/accounts/{flat}/ownership", (v) => ({ shares: [{ memberId: v.id("admin"), sharePercent: 50 }, { memberId: v.id("admin"), sharePercent: 10 }] }), { expect: 422 }),

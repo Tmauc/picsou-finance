@@ -178,6 +178,14 @@
     "distributionTitle": "Distribución de cuentas"
   },
   "accounts": {
+    "sharing": {
+      "action": "Compartir la cuenta",
+      "title": "Reparto de la cuenta",
+      "hint": "Una cuenta de varias personas pasa a ser una cuenta conjunta en el presupuesto. Cada uno solo cuenta su parte.",
+      "alone": "Solo mía",
+      "half": "50 / 50",
+      "halfWith": "50 / 50 con {{name}}"
+    },
     "corumLifeOperation": {
       "scheduledPayment": "Aportación programada",
       "subscription": "Aportación inicial",
@@ -3946,7 +3954,8 @@
       "recurring": "Recurring",
       "categorize": "To categorize",
       "transactions": "Transactions",
-      "manage": "Manage"
+      "manage": "Manage",
+      "couple": "Pareja"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -4265,6 +4274,56 @@
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
       "error": "No se pudieron cargar los ajustes."
+    },
+    "scope": {
+      "label": "Ámbito",
+      "me": "Yo",
+      "meHint": "Su parte de cada gasto y de cada cuenta",
+      "joint": "Conjunta",
+      "jointHint": "Solo las cuentas compartidas, al 100 %",
+      "household": "Hogar",
+      "householdHint": "Todas las cuentas, al 100 %",
+      "offNetWorth": "Fuera del patrimonio",
+      "offNetWorthHint": "Contar también las cuentas excluidas del patrimonio (vales de comida, Tricount)"
+    },
+    "couple": {
+      "balance": "Saldo conjunto",
+      "burnRate": "Gastos al mes",
+      "averagedOver_one": "Media de {{count}} mes completo",
+      "averagedOver_other": "Media de {{count}} meses completos",
+      "provision": "Cargos anuales repartidos",
+      "provisionCount_one": "{{count}} cargo repartido por meses",
+      "provisionCount_other": "{{count}} cargos repartidos por meses",
+      "runway": "Autonomía",
+      "runwayHint": "Al ritmo de gasto actual",
+      "runwayNone": "Sin gastos",
+      "months_one": "{{value}} mes",
+      "months_other": "{{value}} meses",
+      "simulator": "Aportación mensual",
+      "equal": "50/50",
+      "prorata": "Según ingresos",
+      "myIncome": "Sus ingresos netos al mes",
+      "partnerIncome": "Ingresos netos de su pareja al mes",
+      "includeProvision": "Incluir los cargos anuales repartidos",
+      "need": "A cubrir cada mes",
+      "me": "Usted",
+      "partner": "Su pareja",
+      "incomesMissing": "Indique ambos ingresos para repartir según ingresos.",
+      "tricount": "Tricount",
+      "openTricount": "Abrir Tricount",
+      "noTricount": "Ningún Tricount conectado.",
+      "owedToYou": "Le deben",
+      "youOwe": "Usted debe",
+      "settled": "Al día",
+      "toReview_one": "{{count}} por revisar",
+      "toReview_other": "{{count}} por revisar",
+      "syncedOn": "Sincronizado el {{date}}",
+      "categories": "Gastos comunes al mes",
+      "noSpending": "Sin gastos comunes en este período.",
+      "window": "Período de la media",
+      "noJointAccount": "Aún no hay ninguna cuenta conjunta. Abre una cuenta corriente y elige «Compartir la cuenta» en el menú de acciones.",
+      "openAccounts": "Ver las cuentas",
+      "error": "No se pudo cargar el equilibrio de la pareja."
     }
   },
   "oauthConsent": {

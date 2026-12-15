@@ -1,4 +1,5 @@
 import { api } from '@/lib/api-client'
+import { lensParams, type BudgetLens } from './lens'
 import type {
   AiJobStatus,
   AllocationResponse,
@@ -9,6 +10,7 @@ import type {
   CashflowFlowResponse,
   CashflowPeriod,
   CashflowResponse,
+  CoupleBalance,
   Category,
   CategorizationRule,
   CategorizationRuleRequest,
@@ -26,6 +28,20 @@ import type {
   Transaction,
   UncategorizedTransaction,
 } from '@/types/api'
+
+interface DateRange {
+  from?: string
+  to?: string
+}
+
+function periodParams(period: CashflowPeriod, lens: BudgetLens, anchor?: string, range?: DateRange) {
+  return {
+    period,
+    ...(period !== 'ALL' && period !== 'CUSTOM' && anchor ? { anchor } : {}),
+    ...(period === 'CUSTOM' && range?.from && range?.to ? { from: range.from, to: range.to } : {}),
+    ...lensParams(lens),
+  }
+}
 
 /**
  * One flat namespace for the whole Budget module. The endpoints mirror the backend
@@ -79,7 +95,8 @@ export const budgetApi = {
     api.get<AiJobStatus>('/transactions/categorize-ai/status').then(r => r.data),
 
   // ─── Envelopes ────────────────────────────────────────────────────────────
-  listBudgets: () => api.get<Budget[]>('/budgets').then(r => r.data),
+  listBudgets: (lens: BudgetLens) =>
+    api.get<Budget[]>('/budgets', { params: lensParams(lens) }).then(r => r.data),
   createBudget: (data: BudgetRequest) => api.post<Budget>('/budgets', data).then(r => r.data),
   updateBudget: (id: number, data: BudgetRequest) =>
     api.put<Budget>(`/budgets/${id}`, data).then(r => r.data),
@@ -91,55 +108,27 @@ export const budgetApi = {
     api.put<BudgetSettings>('/budget/settings', data).then(r => r.data),
 
   // ─── Cashflow & allocation (read-only aggregations) ───────────────────────
-  getCashflow: (period: CashflowPeriod, anchor?: string, range?: { from?: string; to?: string }) =>
-    api.get<CashflowResponse>('/cashflow', {
-      params: {
-        period,
-        ...(period !== 'ALL' && period !== 'CUSTOM' && anchor ? { anchor } : {}),
-        ...(period === 'CUSTOM' && range?.from && range?.to ? { from: range.from, to: range.to } : {}),
-      },
-    }).then(r => r.data),
-  getCashflowFlow: (period: CashflowPeriod, anchor?: string, range?: { from?: string; to?: string }) =>
-    api.get<CashflowFlowResponse>('/cashflow/flow', {
-      params: {
-        period,
-        ...(period !== 'ALL' && period !== 'CUSTOM' && anchor ? { anchor } : {}),
-        ...(period === 'CUSTOM' && range?.from && range?.to ? { from: range.from, to: range.to } : {}),
-      },
-    }).then(r => r.data),
-  getAllocation: (period: CashflowPeriod, anchor?: string, range?: { from?: string; to?: string }) =>
-    api.get<AllocationResponse>('/allocation', {
-      params: {
-        period,
-        ...(period !== 'ALL' && period !== 'CUSTOM' && anchor ? { anchor } : {}),
-        ...(period === 'CUSTOM' && range?.from && range?.to ? { from: range.from, to: range.to } : {}),
-      },
-    }).then(r => r.data),
+  getCashflow: (period: CashflowPeriod, lens: BudgetLens, anchor?: string, range?: DateRange) =>
+    api.get<CashflowResponse>('/cashflow', { params: periodParams(period, lens, anchor, range) }).then(r => r.data),
+  getCashflowFlow: (period: CashflowPeriod, lens: BudgetLens, anchor?: string, range?: DateRange) =>
+    api.get<CashflowFlowResponse>('/cashflow/flow', { params: periodParams(period, lens, anchor, range) }).then(r => r.data),
+  getAllocation: (period: CashflowPeriod, lens: BudgetLens, anchor?: string, range?: DateRange) =>
+    api.get<AllocationResponse>('/allocation', { params: periodParams(period, lens, anchor, range) }).then(r => r.data),
+
+  getCoupleBalance: () => api.get<CoupleBalance>('/budget/couple-balance').then(r => r.data),
 
   // ─── Spending breakdown & drill ───────────────────────────────────────────
-  getSpendingByCategory: (period: CashflowPeriod, anchor?: string, range?: { from?: string; to?: string }) =>
-    api.get<SpendingByCategoryResponse>('/spending/by-category', {
-      params: {
-        period,
-        ...(period !== 'ALL' && period !== 'CUSTOM' && anchor ? { anchor } : {}),
-        ...(period === 'CUSTOM' && range?.from && range?.to ? { from: range.from, to: range.to } : {}),
-      },
-    }).then(r => r.data),
-  getCategoryDetail: (categoryId: number, period: CashflowPeriod, anchor?: string, range?: { from?: string; to?: string }) =>
-    api.get<SpendingDetailResponse>(`/spending/category/${categoryId}`, {
-      params: {
-        period,
-        ...(period !== 'ALL' && period !== 'CUSTOM' && anchor ? { anchor } : {}),
-        ...(period === 'CUSTOM' && range?.from && range?.to ? { from: range.from, to: range.to } : {}),
-      },
-    }).then(r => r.data),
+  getSpendingByCategory: (period: CashflowPeriod, lens: BudgetLens, anchor?: string, range?: DateRange) =>
+    api.get<SpendingByCategoryResponse>('/spending/by-category', { params: periodParams(period, lens, anchor, range) }).then(r => r.data),
+  getCategoryDetail: (categoryId: number, period: CashflowPeriod, lens: BudgetLens, anchor?: string, range?: DateRange) =>
+    api.get<SpendingDetailResponse>(`/spending/category/${categoryId}`, { params: periodParams(period, lens, anchor, range) }).then(r => r.data),
 
   // ─── Recurring series ─────────────────────────────────────────────────────
-  listRecurring: (status?: RecurringStatus) =>
-    api.get<RecurringSeries[]>('/recurring', { params: status ? { status } : undefined })
+  listRecurring: (lens: BudgetLens, status?: RecurringStatus) =>
+    api.get<RecurringSeries[]>('/recurring', { params: { ...(status ? { status } : {}), ...lensParams(lens) } })
       .then(r => r.data),
-  getCalendar: (horizonDays = 60) =>
-    api.get<RecurringOccurrence[]>('/recurring/calendar', { params: { horizonDays } })
+  getCalendar: (lens: BudgetLens, horizonDays = 60) =>
+    api.get<RecurringOccurrence[]>('/recurring/calendar', { params: { horizonDays, ...lensParams(lens) } })
       .then(r => r.data),
   createRecurring: (data: RecurringSeriesRequest) =>
     api.post<RecurringSeries>('/recurring', data).then(r => r.data),
@@ -154,8 +143,8 @@ export const budgetApi = {
   detectRecurring: () =>
     api.post<{ detected: number }>('/recurring/detect').then(r => r.data),
   // "What changed" feed (auto-confirms + price steps, member-scoped) and its context-aware undo.
-  getRecurringActivity: () =>
-    api.get<RecurringActivity[]>('/recurring/activity').then(r => r.data),
+  getRecurringActivity: (lens: BudgetLens) =>
+    api.get<RecurringActivity[]>('/recurring/activity', { params: lensParams(lens) }).then(r => r.data),
   undoRecurring: (id: number) =>
     api.post<RecurringSeries>(`/recurring/${id}/undo`).then(r => r.data),
 }

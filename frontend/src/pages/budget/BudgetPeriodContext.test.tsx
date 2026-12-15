@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
+import { useBudgetLens } from '@/features/budget/lens'
 import { BudgetPeriodProvider, useBudgetPeriod } from './BudgetPeriodContext'
 
 const ANCHOR_KEY = 'picsou_budget_anchor'
@@ -104,5 +105,26 @@ describe('BudgetPeriodContext', () => {
     expect(result.current.period).toBe('CYCLE')
     expect(result.current.customFrom).toMatch(/^\d{4}-\d{2}-01$/)
     expect(result.current.customTo).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  })
+
+  it('keeps the scope and the off-net-worth switch when the section is left and opened again', () => {
+    const first = renderHook(() => ({ ...useBudgetPeriod(), lens: useBudgetLens() }), { wrapper: BudgetPeriodProvider })
+    expect(first.result.current.lens).toEqual({ scope: 'me', includeOffNetWorth: true })
+    act(() => {
+      first.result.current.setScope('joint')
+      first.result.current.setIncludeOffNetWorth(false)
+    })
+    expect(first.result.current.lens).toEqual({ scope: 'joint', includeOffNetWorth: false })
+    first.unmount()
+
+    const second = renderHook(() => useBudgetPeriod(), { wrapper: BudgetPeriodProvider })
+    expect(second.result.current.scope).toBe('joint')
+    expect(second.result.current.includeOffNetWorth).toBe(false)
+  })
+
+  it('ignores an unknown stored scope', () => {
+    sessionStorage.setItem('picsou_budget_scope', 'everyone')
+    const { result } = renderHook(() => useBudgetPeriod(), { wrapper: BudgetPeriodProvider })
+    expect(result.current.scope).toBe('me')
   })
 })

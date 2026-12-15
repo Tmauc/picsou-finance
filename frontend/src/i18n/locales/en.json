@@ -200,6 +200,14 @@
     "deleteConfirm": "Delete this transaction? This action cannot be undone."
   },
   "accounts": {
+    "sharing": {
+      "action": "Share the account",
+      "title": "Account sharing",
+      "hint": "An account held by several people becomes a joint account in the budget. Everyone counts only their own part.",
+      "alone": "Mine only",
+      "half": "50 / 50",
+      "halfWith": "50 / 50 with {{name}}"
+    },
     "corumLifeOperation": {
       "scheduledPayment": "Scheduled payment",
       "subscription": "Initial payment",
@@ -1109,7 +1117,8 @@
       "recurring": "Recurring",
       "categorize": "To categorize",
       "transactions": "Transactions",
-      "manage": "Manage"
+      "manage": "Manage",
+      "couple": "Couple"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -1428,6 +1437,56 @@
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
       "error": "Couldn't load settings."
+    },
+    "scope": {
+      "label": "Scope",
+      "me": "Me",
+      "meHint": "Your share of every expense and account",
+      "joint": "Joint",
+      "jointHint": "Shared accounts only, at 100%",
+      "household": "Household",
+      "householdHint": "Every account, at 100%",
+      "offNetWorth": "Off net worth",
+      "offNetWorthHint": "Also count accounts excluded from net worth (meal vouchers, Tricount)"
+    },
+    "couple": {
+      "balance": "Joint balance",
+      "burnRate": "Spending per month",
+      "averagedOver_one": "Average over {{count}} full month",
+      "averagedOver_other": "Average over {{count}} full months",
+      "provision": "Yearly charges, spread",
+      "provisionCount_one": "{{count}} charge spread over the months",
+      "provisionCount_other": "{{count}} charges spread over the months",
+      "runway": "Runway",
+      "runwayHint": "At the current spending rate",
+      "runwayNone": "No spending",
+      "months_one": "{{value}} month",
+      "months_other": "{{value}} months",
+      "simulator": "Monthly contribution",
+      "equal": "50/50",
+      "prorata": "By income",
+      "myIncome": "Your net income per month",
+      "partnerIncome": "Your partner’s net income per month",
+      "includeProvision": "Include the spread yearly charges",
+      "need": "To cover each month",
+      "me": "You",
+      "partner": "Your partner",
+      "incomesMissing": "Enter both incomes to split by income.",
+      "tricount": "Tricount",
+      "openTricount": "Open Tricount",
+      "noTricount": "No Tricount connected.",
+      "owedToYou": "You are owed",
+      "youOwe": "You owe",
+      "settled": "Settled",
+      "toReview_one": "{{count}} to review",
+      "toReview_other": "{{count}} to review",
+      "syncedOn": "Synced on {{date}}",
+      "categories": "Shared spending per month",
+      "noSpending": "No shared spending over this period.",
+      "window": "Averaging period",
+      "noJointAccount": "No joint account yet. Open a current account, then choose “Share the account” in the Actions menu.",
+      "openAccounts": "See accounts",
+      "error": "Could not load the couple balance."
     }
   },
   "addAccount": {

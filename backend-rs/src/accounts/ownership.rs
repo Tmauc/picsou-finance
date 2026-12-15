@@ -1,4 +1,5 @@
-//! AccountOwnershipService: how a real estate, SCPI or loan account splits between members.
+//! AccountOwnershipService: how a property, SCPI, loan, current or savings account splits between
+//! members.
 
 use std::collections::HashSet;
 
@@ -13,10 +14,11 @@ use super::jdecimal;
 use super::validation::{Check, ValidJson, ValidateAt};
 use crate::AppState;
 use crate::auth::{Auth, Role};
+use crate::connectors::tricount::TRICOUNT_PROVIDER;
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
-use crate::ledger::model::{Account, AccountType, FamilyMember};
+use crate::ledger::model::{Account, AccountType, AssetClass, FamilyMember};
 use crate::ledger::{access, members};
 
 const FULL: Decimal = Decimal::from_parts(100, 0, 0, false, 0);
@@ -144,11 +146,15 @@ pub async fn get_ownership(
     Ok(axum::Json(split(owner.id, shares)))
 }
 
+/// A Tricount budget account already holds the member's part only: a split would cut it twice.
 fn splittable(account: &Account) -> bool {
     matches!(
         account.account_type,
         AccountType::RealEstate | AccountType::Loan | AccountType::Scpi
-    )
+    ) || (matches!(
+        AssetClass::of(account.account_type),
+        AssetClass::Current | AssetClass::Savings
+    ) && account.provider.as_deref() != Some(TRICOUNT_PROVIDER))
 }
 
 pub async fn replace_ownership(
@@ -163,7 +169,7 @@ pub async fn replace_ownership(
         super::scale::fixed(access::require_owner(&mut tx.as_handle(), id, auth.member_id).await?);
     if !splittable(&account) {
         return Err(unprocessable(
-            "Ownership shares are only supported on real estate, SCPI and loan accounts",
+            "Ownership shares are only supported on real estate, SCPI, loan, current and savings accounts",
         ));
     }
     let shares: Vec<(i64, Decimal)> = req

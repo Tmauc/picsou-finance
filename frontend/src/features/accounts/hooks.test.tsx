@@ -1062,6 +1062,7 @@ describe('useUpdateOwnership', () => {
       ['net-worth-intraday', [42]],
       ['analysis', 'pyramid'],
       ['goals'],
+      ['budget', 'couple-balance'],
     ]
     const unrelatedKeys = [['loan-summary', 99]]
     keys.forEach(key => client.setQueryData(key, { previous: true }))

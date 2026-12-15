@@ -11,6 +11,7 @@ export type BudgetSection =
   | 'spending'
   | 'subscriptions'
   | 'envelopes'
+  | 'couple'
   | 'review'
   | 'transactions'
   | 'settings'
@@ -24,13 +25,16 @@ export interface BudgetNavItem {
   end?: boolean
   /** Whether this item carries the "to review" count badge. */
   badge?: boolean
+  /** Whether the Me / Joint / Household selector applies to this surface. */
+  scoped?: boolean
 }
 
 export const BUDGET_NAV: BudgetNavItem[] = [
-  { section: 'overview', to: '', end: true, labelKey: 'budget.tab.overview' },
-  { section: 'spending', to: 'spending', labelKey: 'budget.tab.cashflow' },
-  { section: 'subscriptions', to: 'subscriptions', labelKey: 'budget.tab.recurring' },
-  { section: 'envelopes', to: 'envelopes', labelKey: 'budget.tab.envelopes' },
+  { section: 'overview', to: '', end: true, labelKey: 'budget.tab.overview', scoped: true },
+  { section: 'spending', to: 'spending', labelKey: 'budget.tab.cashflow', scoped: true },
+  { section: 'subscriptions', to: 'subscriptions', labelKey: 'budget.tab.recurring', scoped: true },
+  { section: 'envelopes', to: 'envelopes', labelKey: 'budget.tab.envelopes', scoped: true },
+  { section: 'couple', to: 'couple', labelKey: 'budget.tab.couple' },
   { section: 'review', to: 'review', labelKey: 'budget.tab.categorize', badge: true },
   { section: 'transactions', to: 'transactions', labelKey: 'budget.tab.transactions' },
   { section: 'settings', to: 'settings', labelKey: 'budget.tab.manage' },

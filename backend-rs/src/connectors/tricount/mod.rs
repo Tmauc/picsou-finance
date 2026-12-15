@@ -33,7 +33,7 @@ use self::matching::{
 };
 
 pub const SOURCE: &str = "tricount";
-const TRICOUNT_PROVIDER: &str = "Tricount";
+pub const TRICOUNT_PROVIDER: &str = "Tricount";
 const TRICOUNT_ACCOUNT_COLOR: &str = "#0ea5e9";
 
 pub fn register(routes: &mut Routes) {
@@ -482,6 +482,86 @@ async fn build_connection_dto(
         settlement_count: settlements,
         ignored_count: ignored,
     })
+}
+
+/// Where a connected Tricount stands, for the couple cockpit.
+#[serde_with::skip_serializing_none]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bridge {
+    pub connection_id: i64,
+    pub title: String,
+    /// In euros: above zero the others owe the member, below the member owes them.
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    pub balance: Decimal,
+    pub needs_review: usize,
+    pub last_synced_at: Option<DateTime<Utc>>,
+}
+
+#[derive(DbFromRow)]
+struct BridgeEntryRow {
+    connection_id: i64,
+    entry_type: String,
+    payer_name: String,
+    total_amount: Decimal,
+    currency: String,
+    self_share: Decimal,
+    match_status: String,
+}
+
+/// The balance is what the member paid less what was bought for them, an income the other way
+/// round. A reimbursement is an entry like any other: whoever gets it is its only beneficiary.
+pub async fn bridges(state: &AppState, member_id: i64) -> AppResult<Vec<Bridge>> {
+    let mut conn = state.db.pool_handle();
+    let connections: Vec<ConnectionRow> = db::query_as(
+        "SELECT id, member_id, public_key, title, currency, self_alias, budget_account_id, \
+         auto_neutralize_settlements, last_synced_at \
+         FROM tricount_connection WHERE member_id = $1 ORDER BY created_at, id",
+    )
+    .bind(member_id)
+    .fetch_all(&mut conn)
+    .await?;
+    let entries: Vec<BridgeEntryRow> = db::query_as(
+        "SELECT e.connection_id, e.entry_type, e.payer_name, e.total_amount, e.currency, \
+         e.self_share, e.match_status FROM tricount_entry e \
+         JOIN tricount_connection c ON c.id = e.connection_id WHERE c.member_id = $1",
+    )
+    .bind(member_id)
+    .fetch_all(&mut conn)
+    .await?;
+    let mut out = Vec::with_capacity(connections.len());
+    for connection in connections {
+        let self_norm = client::normalize_alias(&connection.self_alias);
+        let mut balance = Decimal::ZERO;
+        let mut needs_review = 0;
+        for e in entries.iter().filter(|e| e.connection_id == connection.id) {
+            let paid = if client::normalize_alias(&e.payer_name) == self_norm {
+                e.total_amount
+            } else {
+                Decimal::ZERO
+            };
+            let mut impact = paid - e.self_share;
+            if e.entry_type.eq_ignore_ascii_case("INCOME") {
+                impact = -impact;
+            }
+            balance += to_eur(
+                &*state.ledger.prices,
+                state.clock.today(),
+                impact,
+                &e.currency,
+            )
+            .await;
+            needs_review += usize::from(e.match_status == "NEEDS_REVIEW");
+        }
+        out.push(Bridge {
+            connection_id: connection.id,
+            title: connection.title,
+            balance: set_scale(balance, 2, HALF_UP),
+            needs_review,
+            last_synced_at: connection.last_synced_at,
+        });
+    }
+    Ok(out)
 }
 
 async fn preview(

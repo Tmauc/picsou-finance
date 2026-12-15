@@ -9,6 +9,7 @@ use axum::http::request::Parts;
 use chrono::NaiveDate;
 
 use super::cycle::CashflowPeriod;
+use super::lens::Lens;
 use crate::error::{AppError, AppResult};
 
 /// The query string of a request, decoded.
@@ -34,6 +35,7 @@ pub struct PeriodRequest {
     pub anchor: NaiveDate,
     pub from: Option<NaiveDate>,
     pub to: Option<NaiveDate>,
+    pub lens: Lens,
 }
 
 impl Params {
@@ -87,10 +89,21 @@ impl Params {
         Ok((period, anchor))
     }
 
+    /// `scope` (me, joint or household) and `include_off_net_worth`: the member's own view of
+    /// everything when absent.
+    pub fn lens(&self) -> AppResult<Lens> {
+        let default = Lens::default();
+        Ok(Lens {
+            scope: self.or_default("scope", default.scope)?,
+            off_net_worth: self.or_default("include_off_net_worth", default.off_net_worth)?,
+        })
+    }
+
     /// Parses period, anchor and optional custom `from`/`to` dates, validating `from <= to`.
     pub fn period_request(&self, today: NaiveDate) -> AppResult<PeriodRequest> {
         let from = self.date("from")?;
         let to = self.date("to")?;
+        let lens = self.lens()?;
         let explicit_period: Option<CashflowPeriod> = self.optional("period")?;
 
         match (from, to) {
@@ -105,6 +118,7 @@ impl Params {
                     anchor: today,
                     from: Some(f),
                     to: Some(t),
+                    lens,
                 })
             }
             (Some(_), None) | (None, Some(_)) => Err(AppError::BadRequest(
@@ -123,6 +137,7 @@ impl Params {
                     anchor,
                     from: None,
                     to: None,
+                    lens,
                 })
             }
         }

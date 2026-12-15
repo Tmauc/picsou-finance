@@ -164,18 +164,24 @@
     },
     {
       "body": {
-        "detail": "Ownership shares are only supported on real estate, SCPI and loan accounts",
-        "instance": "/api/accounts/<id:1>/ownership",
-        "status": 422,
-        "title": "Unprocessable Entity",
-        "type": "about:blank"
+        "shares": [
+          {
+            "avatarColor": "#6366f1",
+            "displayName": "Admin",
+            "isOwner": true,
+            "memberId": "<id:2>",
+            "sharePercent": 100
+          }
+        ],
+        "totalAssigned": 100,
+        "unassigned": 0
       },
       "bodyKind": "json",
       "cookies": [],
       "headers": {
         "cache-control": "no-cache, no-store, max-age=0, must-revalidate",
         "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
-        "content-type": "application/problem+json",
+        "content-type": "application/json",
         "expires": "0",
         "permissions-policy": "camera=(), microphone=(), geolocation=()",
         "pragma": "no-cache",
@@ -183,7 +189,7 @@
         "x-content-type-options": "nosniff",
         "x-frame-options": "DENY"
       },
-      "status": 422,
+      "status": 200,
       "step": "09 PUT /api/accounts/{checking}/ownership as admin"
     },
     {

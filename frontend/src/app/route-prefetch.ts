@@ -29,6 +29,7 @@ const ROUTE_LOADERS: Record<string, readonly RouteLoader[]> = {
   '/budget/spending': [pages.BudgetLayout.preload, pages.SpendingPage.preload],
   '/budget/subscriptions': [pages.BudgetLayout.preload, pages.SubscriptionsPage.preload],
   '/budget/envelopes': [pages.BudgetLayout.preload, pages.EnvelopesPage.preload],
+  '/budget/couple': [pages.BudgetLayout.preload, pages.CoupleBalancePage.preload],
   '/budget/review': [pages.BudgetLayout.preload, pages.ReviewPage.preload],
   '/budget/transactions': [pages.BudgetLayout.preload, pages.BudgetTransactionsPage.preload],
   '/budget/settings': [pages.BudgetLayout.preload, pages.BudgetSettingsPage.preload],

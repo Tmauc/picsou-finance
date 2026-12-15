@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use super::categories::require;
 use super::cycle::CashflowPeriod;
+use super::lens::{Lens, Perimeter, RowAmount};
 use super::params::Params;
 use super::repo::{self, Movement, Refs, Selection};
 use super::{jdec, settings};
@@ -153,6 +154,21 @@ pub(super) struct Settled {
     expense: Tally,
     pub total_income: Decimal,
     pub total_expense: Decimal,
+}
+
+impl Settled {
+    /// The spending per category, the largest first.
+    pub(super) fn ranked_expenses(self) -> Vec<(Option<Category>, Decimal)> {
+        let mut out: Vec<_> = self
+            .expense
+            .in_java_order()
+            .into_iter()
+            .filter(|agg| positive(agg.sum))
+            .map(|agg| (agg.category, agg.sum))
+            .collect();
+        out.sort_by_key(|(_, sum)| std::cmp::Reverse(*sum));
+        out
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -335,11 +351,13 @@ struct Transfers {
 async fn transfers(
     state: &AppState,
     member_id: i64,
+    lens: Lens,
     from: NaiveDate,
     to: NaiveDate,
     mut cash_legs: HashMap<PairKey, usize>,
 ) -> AppResult<Transfers> {
-    let (rows, refs) = repo::movements(state, member_id, from, to, Selection::Transfers).await?;
+    let (rows, refs) =
+        repo::movements(state, member_id, lens, from, to, Selection::Transfers).await?;
     let mut tracked: Vec<(Account, Decimal)> = Vec::new();
     let mut all_legs = Decimal::ZERO;
     for tx in &rows {
@@ -375,6 +393,7 @@ pub async fn flow(
             anchor: today,
             from: None,
             to: None,
+            lens: Lens::default(),
         },
     )
     .await
@@ -387,7 +406,8 @@ pub async fn flow_request(
 ) -> AppResult<CashflowFlowResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
     let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
-    let (rows, refs) = repo::movements(state, member_id, from, to, Selection::All).await?;
+    let (rows, refs) =
+        repo::movements(state, member_id, req.lens, from, to, Selection::All).await?;
     let mut sides = Sides::default();
     for tx in rows
         .iter()
@@ -402,7 +422,7 @@ pub async fn flow_request(
         total_expense,
     } = sides.settle();
     let cash_legs = trade_republic_cash_legs(&rows, &refs);
-    let transfers = transfers(state, member_id, from, to, cash_legs).await?;
+    let transfers = transfers(state, member_id, req.lens, from, to, cash_legs).await?;
     let mut total_saved = Decimal::ZERO;
     let mut total_withdrawn = Decimal::ZERO;
     for (_, sum) in &transfers.tracked {
@@ -629,6 +649,7 @@ pub async fn spending_by_category(
             anchor: today,
             from: None,
             to: None,
+            lens: Lens::default(),
         },
     )
     .await
@@ -641,7 +662,8 @@ pub async fn spending_by_category_request(
 ) -> AppResult<SpendingByCategoryResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
     let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
-    let (rows, refs) = repo::movements(state, member_id, from, to, Selection::All).await?;
+    let (rows, refs) =
+        repo::movements(state, member_id, req.lens, from, to, Selection::All).await?;
     let mut sides = Sides::default();
     for tx in rows
         .iter()
@@ -741,6 +763,7 @@ pub async fn category_detail(
             anchor: today,
             from: None,
             to: None,
+            lens: Lens::default(),
         },
     )
     .await
@@ -758,9 +781,24 @@ pub async fn category_detail_request(
     let children = repo::children(&state.db, member_id, category_id).await?;
     let mut ids = vec![category_id];
     ids.extend(children.iter().map(|c| c.id));
-    let (account_ids, shares) = repo::visible_account_shares(&state.db, member_id).await?;
+    let perimeter = Perimeter::load(&state.db, member_id, req.lens).await?;
     let mut rows =
-        repo::accounts_in_categories_between(&state.db, &account_ids, &ids, from, to).await?;
+        repo::accounts_in_categories_between(&state.db, &perimeter.account_ids(), &ids, from, to)
+            .await?;
+    let mut counted = HashMap::with_capacity(rows.len());
+    for tx in &rows {
+        let row = RowAmount {
+            id: tx.id,
+            account_id: tx.account_id,
+            amount: tx.amount,
+            currency: &tx.native_currency,
+            personal_share: tx.personal_share_percent,
+        };
+        let amount = perimeter
+            .weigh(&*state.ledger.prices, state.clock.today(), row)
+            .await;
+        counted.insert(tx.id, amount);
+    }
     repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
     let refs = Refs::load(&state.db, &rows).await?;
     let kb = state.ledger.knowledge_base(&state.db).await?;
@@ -771,9 +809,7 @@ pub async fn category_detail_request(
         let Some(resp) = refs.response(tx).map(|r| r.with_resolved_brand(&kb)) else {
             continue;
         };
-        let account_share = shares.get(&tx.account_id).copied().unwrap_or_default();
-        let share = repo::effective_share(tx.personal_share_percent, account_share);
-        let weighted = repo::weigh_eur(tx.amount, share);
+        let weighted = counted[&tx.id];
         total += weighted;
         transactions.push(resp);
         if let Some(id) = tx.category_id {

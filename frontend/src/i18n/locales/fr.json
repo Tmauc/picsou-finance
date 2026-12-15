@@ -200,6 +200,14 @@
     "deleteConfirm": "Supprimer cette transaction ? Cette action est irréversible."
   },
   "accounts": {
+    "sharing": {
+      "action": "Partager le compte",
+      "title": "Partage du compte",
+      "hint": "Un compte détenu à plusieurs devient un compte joint dans le budget. Chacun ne compte que sa part.",
+      "alone": "À moi seul",
+      "half": "50 / 50",
+      "halfWith": "50 / 50 avec {{name}}"
+    },
     "corumLifeOperation": {
       "scheduledPayment": "Versement programmé",
       "subscription": "Versement initial",
@@ -1109,7 +1117,8 @@
       "recurring": "Récurrents",
       "categorize": "À catégoriser",
       "transactions": "Transactions",
-      "manage": "Gérer"
+      "manage": "Gérer",
+      "couple": "Couple"
     },
     "a11y": {
       "edit": "Modifier {{name}}",
@@ -1428,6 +1437,56 @@
       "aiThresholdLabel": "Seuil de confiance",
       "aiThresholdHint": "En dessous de ce seuil, l'intelligence artificielle propose une suggestion sans l'appliquer.",
       "error": "Impossible de charger les réglages."
+    },
+    "scope": {
+      "label": "Périmètre",
+      "me": "Moi",
+      "meHint": "Votre part de chaque dépense et de chaque compte",
+      "joint": "Joint",
+      "jointHint": "Les comptes partagés seuls, à 100 %",
+      "household": "Foyer",
+      "householdHint": "Tous les comptes, à 100 %",
+      "offNetWorth": "Hors-patrimoine",
+      "offNetWorthHint": "Compter aussi les comptes exclus du patrimoine (titres-restaurant, Tricount)"
+    },
+    "couple": {
+      "balance": "Solde joint",
+      "burnRate": "Dépenses par mois",
+      "averagedOver_one": "Moyenne sur {{count}} mois complet",
+      "averagedOver_other": "Moyenne sur {{count}} mois complets",
+      "provision": "Charges annuelles lissées",
+      "provisionCount_one": "{{count}} charge répartie par mois",
+      "provisionCount_other": "{{count}} charges réparties par mois",
+      "runway": "Autonomie",
+      "runwayHint": "Au rythme de dépense actuel",
+      "runwayNone": "Aucune dépense",
+      "months_one": "{{value}} mois",
+      "months_other": "{{value}} mois",
+      "simulator": "Contribution mensuelle",
+      "equal": "50/50",
+      "prorata": "Prorata des revenus",
+      "myIncome": "Vos revenus nets par mois",
+      "partnerIncome": "Revenus nets de votre partenaire par mois",
+      "includeProvision": "Inclure les charges annuelles lissées",
+      "need": "À couvrir chaque mois",
+      "me": "Vous",
+      "partner": "Votre partenaire",
+      "incomesMissing": "Renseignez les deux revenus pour calculer le prorata.",
+      "tricount": "Tricount",
+      "openTricount": "Ouvrir Tricount",
+      "noTricount": "Aucun Tricount connecté.",
+      "owedToYou": "On vous doit",
+      "youOwe": "Vous devez",
+      "settled": "À jour",
+      "toReview_one": "{{count}} à valider",
+      "toReview_other": "{{count}} à valider",
+      "syncedOn": "Synchronisé le {{date}}",
+      "categories": "Dépenses communes par mois",
+      "noSpending": "Aucune dépense commune sur cette période.",
+      "window": "Période de moyenne",
+      "noJointAccount": "Aucun compte joint pour le moment. Ouvrez un compte courant, puis choisissez « Partager le compte » dans le menu Actions.",
+      "openAccounts": "Voir les comptes",
+      "error": "Impossible de charger l’équilibre du couple."
     }
   },
   "addAccount": {

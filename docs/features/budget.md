@@ -104,6 +104,7 @@ A single `BudgetLayout` (segmented sub-nav on desktop, bottom bar on mobile — 
 | `/budget/spending/:categoryId` | `CategoryDetailPage` | Per-category drill: transactions with `MerchantAvatar` |
 | `/budget/subscriptions` | `SubscriptionsPage` | KPI strip (monthly recurring expenses / income, net of the next 30 days), recurring series **v2** with Detect / Add in the list header: auto-confirm note + runtime/price badges (`SubscriptionCard`), upcoming agenda, then the "recent changes" feed + undo (`ActivityFeed`) |
 | `/budget/envelopes` | `EnvelopesPage` | Envelopes + allocation; a parent envelope rolls up its whole subtree (M4) |
+| `/budget/couple` | `CoupleBalancePage` | Joint accounts: balance, spending, provisions, runway; contribution simulator; Tricount balances; shared spending by category |
 | `/budget/review` | `ReviewPage` | Uncategorized inbox — **contextual, not a permanent destination** |
 | `/budget/settings` | `BudgetSettingsPage` | Category management, pay cycle, logo opt-in |
 
@@ -112,6 +113,49 @@ A single `BudgetLayout` (segmented sub-nav on desktop, bottom bar on mobile — 
 
 Apple principle: **Review is a nudge, not a tab**. It surfaces as a banner on the Overview only
 when there are items to correct; in the ideal "grandmother" case there is nothing to review.
+
+### Scope (`budget/lens.rs`)
+
+`/api/cashflow`, `/cashflow/flow`, `/spending/*`, `/allocation`, `/budgets`, `/recurring`,
+`/recurring/calendar` and `/recurring/activity` take two optional parameters, kept for the browser
+session with the period and offered by `ScopeBar` on the overview, cashflow, subscriptions and
+envelopes tabs:
+
+| Parameter | Value | What counts |
+|-----------|-------|-------------|
+| `scope` | `me` (default) | Each row for the member's part: `personal_share_percent`, else the account's ownership share |
+| | `joint` | The co-owned accounts (a share under 100%, or several owners) and the Tricount co-payer accounts, at 100% |
+| | `household` | Every account the member can read, at 100% |
+| `include_off_net_worth` | `true` (default), `false` | `false` leaves out the accounts with `exclude_from_net_worth` |
+
+- A Tricount co-payer account stores only the member's part of what somebody else paid; at 100% the
+  entry's total counts instead.
+- `household` stays inside the accounts the member owns or co-owns. An account another member only
+  shares through the family settings shares a balance, not its transactions.
+- A recurring series follows the account of its latest linked transaction, else of the latest one of
+  the last 400 days that carries its name (a yearly charge is never detected, so never linked). With
+  neither, it is left out of `joint`. A series the co-payer pays still counts for the member's part only.
+- Writes answer with the member's own view, whatever the scope on screen.
+
+### Couple cockpit (`budget/couple.rs`)
+
+`GET /api/budget/couple-balance` always reads the `joint` scope, whatever the selector says, minus
+the Tricount co-payer accounts: what the partner paid there left no joint account.
+
+- **Averages** cover the last 3, 6 and 12 *complete* pay cycles (`budget/history.rs`), fewer when the
+  first transaction is younger; `monthsCovered` says how many. The cycle under way never counts.
+- **Provisions** are the confirmed quarterly and yearly series of the joint accounts, over 3 and 12
+  months. The transactions that paid them leave `everydayRate`, so `monthlyNeed` (`everydayRate` +
+  provisions) never counts a yearly charge twice. A series is tied to its payments by its link, else
+  by its name and an amount within 25%.
+- **Balance** is what the shared `CHECKING` accounts hold; **runway** is the balance over the burn
+  rate.
+- **Income** is the member's own `INCOME` rows over 6 cycles. It prefills the simulator; the
+  partner's income is typed, stays in `localStorage` and is cleared at sign-out.
+- **Tricount**: paid less owed over every entry of the connection, reimbursements included.
+
+An account becomes joint from its own page, with "Share the account"
+([ownership shares](account-ownership-shares.md)).
 
 ### Zero-config categorization
 

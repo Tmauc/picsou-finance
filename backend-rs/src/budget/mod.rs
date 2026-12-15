@@ -8,11 +8,14 @@ pub mod allocation;
 pub mod cashflow;
 pub mod categories;
 pub mod categorization;
+pub mod couple;
 pub mod cycle;
 pub mod detection;
 pub mod envelopes;
 pub mod flow;
+mod history;
 pub mod jdec;
+pub mod lens;
 pub mod logos;
 pub mod params;
 pub mod recurring;
@@ -34,6 +37,7 @@ pub fn register(routes: &mut Routes) {
     rules::register(routes);
     categorization::register(routes);
     recurring::register(routes);
+    couple::register(routes);
     logos::register(routes);
 }
 

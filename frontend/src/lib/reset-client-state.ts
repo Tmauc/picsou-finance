@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
+import { clearStoredAmounts } from '@/features/budget/stored-amount'
 import { useAppStore } from '@/stores/app-store'
 import { useProfileStore } from '@/stores/profile-store'
 
@@ -8,7 +9,8 @@ import { useProfileStore } from '@/stores/profile-store'
  *
  *  - a telemetry consent closed unanswered, so the next admin is asked again,
  *  - the persisted impersonation target (`activeMemberId`, kept in localStorage
- *    by the profile store), and
+ *    by the profile store),
+ *  - the amounts typed in the budget simulators (localStorage), and
  *  - the React Query cache, whose data query keys are NOT scoped by user
  *    (`['dashboard', range]`, `['accounts']`, `['history', …]`, …).
  *
@@ -25,5 +27,6 @@ import { useProfileStore } from '@/stores/profile-store'
 export function resetClientState(queryClient: QueryClient) {
   useProfileStore.getState().reset()
   useAppStore.setState({ telemetryConsentDismissed: false })
+  clearStoredAmounts()
   queryClient.clear()
 }

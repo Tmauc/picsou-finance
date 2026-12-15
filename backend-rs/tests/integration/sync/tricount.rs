@@ -305,6 +305,19 @@ async fn tricount_full_lifecycle_3pass_matching_copayer_idempotence_and_settleme
     assert!(budget_acct.exclude_from_net_worth);
     assert_eq!(budget_acct.name, "Tricount — Shared Household");
 
+    // The joint scope counts all of what the partner paid (36.00), not the stored 18.00 share.
+    let joint = alice.get("/api/cashflow?scope=joint").send().await.json();
+    assert_eq!(d(&num(&joint["expense"])), d("36"), "{joint}");
+
+    // The Tricount balance: paid less owed over every entry, the 55.00 reimbursement included.
+    let couple = alice.get("/api/budget/couple-balance").send().await.json();
+    let bridge = &couple["tricounts"][0];
+    assert_eq!(bridge["title"], "Shared Household", "{couple}");
+    assert_eq!(bridge["needsReview"], 2);
+    assert!(bridge["lastSyncedAt"].is_string());
+    // -18 + 7.50 + 12 + 14.25 + 20 - 55
+    assert_eq!(d(&num(&bridge["balance"])), d("-19.25"), "{bridge}");
+
     // Verify Pass 1 exact personal share on tx_exact (23.45 - 7.50 = 15.95 -> 68.0171%).
     let exact_pct: Option<Decimal> =
         db::query_scalar("SELECT personal_share_percent FROM \"transaction\" WHERE id = $1")

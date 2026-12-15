@@ -178,6 +178,14 @@
     "distributionTitle": "Kontoverteilung"
   },
   "accounts": {
+    "sharing": {
+      "action": "Konto teilen",
+      "title": "Aufteilung des Kontos",
+      "hint": "Ein Konto mit mehreren Inhabern wird im Budget zum Gemeinschaftskonto. Jeder zählt nur seinen eigenen Anteil.",
+      "alone": "Nur meins",
+      "half": "50 / 50",
+      "halfWith": "50 / 50 mit {{name}}"
+    },
     "corumLifeOperation": {
       "scheduledPayment": "Sparplan-Einzahlung",
       "subscription": "Ersteinzahlung",
@@ -3946,7 +3954,8 @@
       "recurring": "Recurring",
       "categorize": "To categorize",
       "transactions": "Transactions",
-      "manage": "Manage"
+      "manage": "Manage",
+      "couple": "Paar"
     },
     "a11y": {
       "edit": "Edit {{name}}",
@@ -4265,6 +4274,56 @@
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
       "error": "Einstellungen konnten nicht geladen werden."
+    },
+    "scope": {
+      "label": "Umfang",
+      "me": "Ich",
+      "meHint": "Ihr Anteil an jeder Ausgabe und jedem Konto",
+      "joint": "Gemeinsam",
+      "jointHint": "Nur gemeinsame Konten, zu 100 %",
+      "household": "Haushalt",
+      "householdHint": "Alle Konten, zu 100 %",
+      "offNetWorth": "Außerhalb des Vermögens",
+      "offNetWorthHint": "Auch Konten zählen, die nicht zum Vermögen gehören (Essensgutscheine, Tricount)"
+    },
+    "couple": {
+      "balance": "Gemeinsamer Saldo",
+      "burnRate": "Ausgaben pro Monat",
+      "averagedOver_one": "Durchschnitt über {{count}} vollen Monat",
+      "averagedOver_other": "Durchschnitt über {{count}} volle Monate",
+      "provision": "Verteilte Jahreskosten",
+      "provisionCount_one": "{{count}} Posten auf die Monate verteilt",
+      "provisionCount_other": "{{count}} Posten auf die Monate verteilt",
+      "runway": "Reichweite",
+      "runwayHint": "Beim aktuellen Ausgabentempo",
+      "runwayNone": "Keine Ausgaben",
+      "months_one": "{{value}} Monat",
+      "months_other": "{{value}} Monate",
+      "simulator": "Monatlicher Beitrag",
+      "equal": "50/50",
+      "prorata": "Nach Einkommen",
+      "myIncome": "Ihr Nettoeinkommen pro Monat",
+      "partnerIncome": "Nettoeinkommen Ihres Partners pro Monat",
+      "includeProvision": "Verteilte Jahreskosten einbeziehen",
+      "need": "Monatlich zu decken",
+      "me": "Sie",
+      "partner": "Ihr Partner",
+      "incomesMissing": "Geben Sie beide Einkommen ein, um nach Einkommen aufzuteilen.",
+      "tricount": "Tricount",
+      "openTricount": "Tricount öffnen",
+      "noTricount": "Kein Tricount verbunden.",
+      "owedToYou": "Man schuldet Ihnen",
+      "youOwe": "Sie schulden",
+      "settled": "Ausgeglichen",
+      "toReview_one": "{{count}} zu prüfen",
+      "toReview_other": "{{count}} zu prüfen",
+      "syncedOn": "Synchronisiert am {{date}}",
+      "categories": "Gemeinsame Ausgaben pro Monat",
+      "noSpending": "Keine gemeinsamen Ausgaben in diesem Zeitraum.",
+      "window": "Zeitraum des Durchschnitts",
+      "noJointAccount": "Noch kein Gemeinschaftskonto. Öffnen Sie ein Girokonto und wählen Sie im Aktionsmenü „Konto teilen“.",
+      "openAccounts": "Konten ansehen",
+      "error": "Die Paarbilanz konnte nicht geladen werden."
     }
   },
   "oauthConsent": {

@@ -11,16 +11,19 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use super::categories::require;
+use super::history::PaidBy;
+use super::lens::{Lens, Perimeter, Scope};
 use super::params::Params;
 use super::repo::{self, column_scale};
 use super::{detection, jdec};
 use crate::AppState;
 use crate::auth::Auth;
-use crate::db::{Db, DbExec, DbFromRow};
+use crate::db::{DbExec, DbFromRow};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
 use crate::ledger::access;
 use crate::ledger::accounts;
+use crate::ledger::decimal::{HALF_UP, divide};
 use crate::ledger::merchants::{self, KnowledgeBase};
 use crate::ledger::model::{AccountType, Category, MerchantBrand, RecurringCadence};
 use crate::ledger::sync_values::java_trim;
@@ -32,6 +35,10 @@ const ACTIVITY_LOOKBACK_DAYS: u64 = 60;
 const DUE_SOON_DAYS: u64 = 7;
 /// Missed periods that make a series stale.
 const STALE_MISSED_PERIODS: u32 = 2;
+
+/// How far back a series without linked transactions looks for one of its name: a yearly charge
+/// and a month of delay.
+const NAMED_LOOKBACK_DAYS: u64 = 400;
 
 pub fn register(routes: &mut Routes) {
     routes
@@ -381,17 +388,97 @@ fn response(
     }
 }
 
-/// Ownership share for each series that is backed by linked transactions, derived from the
-/// account of the latest linked transaction. Manual series (no linked transactions) are absent
-/// and keep 100%.
-async fn series_shares(
-    db: &Db,
+/// A transaction of the last [`NAMED_LOOKBACK_DAYS`] that carries the name of a series.
+#[derive(Clone, Copy)]
+struct Named {
+    series_id: i64,
+    transaction_id: i64,
+    account_id: i64,
+    share: Option<Decimal>,
+    amount: Decimal,
+}
+
+#[derive(DbFromRow)]
+struct NamedRow {
+    id: i64,
+    account_id: i64,
+    personal_share_percent: Option<Decimal>,
+    amount: Decimal,
+    merchant_label: Option<String>,
+    counterparty: Option<String>,
+    description: Option<String>,
+}
+
+/// The transactions named like one of these series, newest first. Detection never links a yearly
+/// charge (it needs three occurrences), so its label is all that ties it to an account.
+async fn named_like(
+    state: &AppState,
     member_id: i64,
-    series_ids: &[i64],
-) -> sqlx::Result<HashMap<i64, Decimal>> {
-    if series_ids.is_empty() {
+    series: &[&Series],
+) -> sqlx::Result<Vec<Named>> {
+    if series.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut by_name: HashMap<String, i64> = HashMap::new();
+    for s in series {
+        for name in [Some(&s.label), s.counterparty.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            by_name.entry(label_key(name)).or_insert(s.id);
+        }
+    }
+    let accounts: Vec<i64> = access::readable_accounts(&mut state.db.pool_handle(), member_id)
+        .await?
+        .iter()
+        .map(|a| a.id)
+        .collect();
+    let since = state
+        .clock
+        .today()
+        .checked_sub_days(Days::new(NAMED_LOOKBACK_DAYS))
+        .unwrap_or(NaiveDate::MIN);
+    let rows: Vec<NamedRow> = crate::db::query_as(
+        "SELECT t.id, t.account_id, t.personal_share_percent, t.amount, t.merchant_label, \
+         t.counterparty, t.description FROM \"transaction\" t \
+         WHERE t.account_id = ANY($1) AND t.date >= $2 ORDER BY t.date DESC, t.id DESC",
+    )
+    .bind(&accounts)
+    .bind(since)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let series_id = [&row.merchant_label, &row.counterparty, &row.description]
+                .into_iter()
+                .flatten()
+                .find_map(|name| by_name.get(&label_key(name)).copied())?;
+            Some(Named {
+                series_id,
+                transaction_id: row.id,
+                account_id: row.account_id,
+                share: row.personal_share_percent,
+                amount: row.amount,
+            })
+        })
+        .collect())
+}
+
+/// What each series backed by transactions counts for, derived from the account of the latest
+/// one: None when the lens does not read that account. Series no transaction speaks for are
+/// absent.
+async fn series_shares(
+    state: &AppState,
+    member_id: i64,
+    lens: Lens,
+    series: &[Series],
+) -> sqlx::Result<HashMap<i64, Option<Decimal>>> {
+    if series.is_empty() {
         return Ok(HashMap::new());
     }
+    let db = &state.db;
+    let series_ids: Vec<i64> = series.iter().map(|s| s.id).collect();
     let links: Vec<(i64, i64, Option<Decimal>)> = crate::db::query_as(
         "SELECT t.recurring_series_id, t.account_id, t.personal_share_percent \
          FROM \"transaction\" t JOIN account a ON a.id = t.account_id AND a.deleted_at IS NULL \
@@ -400,14 +487,41 @@ async fn series_shares(
     .bind(series_ids)
     .fetch_all(db)
     .await?;
-    if links.is_empty() {
-        return Ok(HashMap::new());
-    }
     let mut latest_by_series: HashMap<i64, (i64, Option<Decimal>)> = HashMap::new();
     for (series_id, account_id, tx_share) in links {
         latest_by_series
             .entry(series_id)
             .or_insert((account_id, tx_share));
+    }
+    if lens != Lens::default() {
+        // The member's own view counts an unlinked series whole, with or without the filter.
+        if lens.scope != Scope::Me {
+            let unlinked: Vec<&Series> = series
+                .iter()
+                .filter(|s| !latest_by_series.contains_key(&s.id))
+                .collect();
+            for row in named_like(state, member_id, &unlinked).await? {
+                latest_by_series
+                    .entry(row.series_id)
+                    .or_insert((row.account_id, row.share));
+            }
+        }
+        // ponytail: a series the Tricount co-payer pays counts for the member's part only, even
+        // at 100%; read the entry's total here if such series become common.
+        let perimeter = Perimeter::load(db, member_id, lens).await?;
+        return Ok(latest_by_series
+            .into_iter()
+            .map(|(series_id, (account_id, tx_share))| {
+                let share = perimeter
+                    .shares
+                    .contains_key(&account_id)
+                    .then(|| perimeter.share(account_id, tx_share));
+                (series_id, share)
+            })
+            .collect());
+    }
+    if latest_by_series.is_empty() {
+        return Ok(HashMap::new());
     }
     let mut account_ids: Vec<i64> = latest_by_series.values().map(|(id, _)| *id).collect();
     account_ids.sort_unstable();
@@ -422,7 +536,7 @@ async fn series_shares(
                 .copied()
                 .unwrap_or(Decimal::ONE_HUNDRED);
             let share = repo::effective_share(tx_share, account_share);
-            (series_id, share)
+            (series_id, Some(share))
         })
         .collect())
 }
@@ -442,32 +556,111 @@ fn weigh_series(s: &mut Series, share: Decimal) -> Option<ShareMeta> {
     })
 }
 
-async fn apply_series_shares(
-    db: &Db,
-    member_id: i64,
+fn weigh_all(
     series: &mut [Series],
+    shares: &HashMap<i64, Option<Decimal>>,
+) -> HashMap<i64, ShareMeta> {
+    series
+        .iter_mut()
+        .filter_map(|s| {
+            let share = shares.get(&s.id).copied().flatten()?;
+            weigh_series(s, share).map(|meta| (s.id, meta))
+        })
+        .collect()
+}
+
+/// Keeps the series the lens reads, each at what it counts for.
+async fn apply_lens(
+    state: &AppState,
+    member_id: i64,
+    lens: Lens,
+    series: &mut Vec<Series>,
 ) -> sqlx::Result<HashMap<i64, ShareMeta>> {
+    let shares = series_shares(state, member_id, lens, series).await?;
+    series.retain(|s| match shares.get(&s.id) {
+        Some(share) => share.is_some(),
+        // Nothing says it belongs to the shared pot.
+        None => lens.scope != Scope::Joint,
+    });
+    Ok(weigh_all(series, &shares))
+}
+
+async fn apply_own_share(
+    state: &AppState,
+    member_id: i64,
+    series: &mut Series,
+) -> sqlx::Result<Option<ShareMeta>> {
+    let shares = series_shares(
+        state,
+        member_id,
+        Lens::default(),
+        std::slice::from_ref(series),
+    )
+    .await?;
+    Ok(weigh_all(std::slice::from_mut(series), &shares).remove(&series.id))
+}
+
+/// A quarterly or yearly charge spread over its months; None for the cadences every month pays.
+pub(super) fn monthly_provision(cadence: RecurringCadence, amount: Decimal) -> Option<Decimal> {
+    let months = match cadence {
+        RecurringCadence::Quarterly => 3,
+        RecurringCadence::Yearly => 12,
+        RecurringCadence::Weekly | RecurringCadence::Biweekly | RecurringCadence::Monthly => {
+            return None;
+        }
+    };
+    Some(divide(amount, Decimal::from(months), 2, HALF_UP))
+}
+
+/// Whether a transaction named like a series is one of its payments, not another purchase from
+/// the same merchant: same direction, and within a quarter of the expected amount.
+fn pays(amount: Decimal, expected: Decimal) -> bool {
+    (amount - expected).abs() * Decimal::from(4) <= expected.abs()
+}
+
+/// The confirmed series still running, as the lens counts them.
+pub(super) struct Active {
+    pub series: Vec<Series>,
+    pub paid_by: PaidBy,
+}
+
+pub(super) async fn active(state: &AppState, member_id: i64, lens: Lens) -> AppResult<Active> {
+    let today = state.clock.today();
+    let mut series =
+        series_of_member(&state.db, member_id, Some(RecurringStatus::Confirmed)).await?;
+    series.retain(|s| !is_stale(s.next_due_date, Some(today), s.cadence));
     let ids: Vec<i64> = series.iter().map(|s| s.id).collect();
-    let shares = series_shares(db, member_id, &ids).await?;
-    let mut meta = HashMap::new();
-    for s in series {
-        if let Some(share) = shares.get(&s.id).copied()
-            && let Some(m) = weigh_series(s, share)
+    let links: Vec<(i64, i64)> = crate::db::query_as(
+        "SELECT id, recurring_series_id FROM \"transaction\" WHERE recurring_series_id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(&state.db)
+    .await?;
+    let mut paid_by: PaidBy = links.into_iter().collect();
+    let refs: Vec<&Series> = series.iter().collect();
+    let expected: HashMap<i64, Decimal> =
+        series.iter().map(|s| (s.id, s.expected_amount)).collect();
+    for row in named_like(state, member_id, &refs).await? {
+        if expected
+            .get(&row.series_id)
+            .is_some_and(|e| pays(row.amount, *e))
         {
-            meta.insert(s.id, m);
+            paid_by.entry(row.transaction_id).or_insert(row.series_id);
         }
     }
-    Ok(meta)
+    let _ = apply_lens(state, member_id, lens, &mut series).await?;
+    Ok(Active { series, paid_by })
 }
 
 pub async fn list_for(
     state: &AppState,
     member_id: i64,
+    lens: Lens,
     status: Option<RecurringStatus>,
 ) -> AppResult<Vec<RecurringSeriesResponse>> {
     let today = state.clock.today();
     let mut series = series_of_member(&state.db, member_id, status).await?;
-    let share_meta = apply_series_shares(&state.db, member_id, &mut series).await?;
+    let share_meta = apply_lens(state, member_id, lens, &mut series).await?;
     let kb = state.ledger.knowledge_base(&state.db).await?;
     Ok(series
         .iter()
@@ -484,7 +677,9 @@ async fn find_all(
     params: Params,
 ) -> AppResult<axum::Json<Vec<RecurringSeriesResponse>>> {
     let status = params.optional::<RecurringStatus>("status")?;
-    Ok(axum::Json(list_for(&state, auth.member_id, status).await?))
+    Ok(axum::Json(
+        list_for(&state, auth.member_id, params.lens()?, status).await?,
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -549,13 +744,14 @@ fn activity_entry(s: &Series, since: NaiveDate) -> Option<RecurringActivityRespo
 pub async fn activity(
     State(state): State<AppState>,
     auth: Auth,
+    params: Params,
 ) -> AppResult<axum::Json<Vec<RecurringActivityResponse>>> {
     let today = state.clock.today();
     let since = today
         .checked_sub_days(Days::new(ACTIVITY_LOOKBACK_DAYS))
         .unwrap_or(NaiveDate::MIN);
     let mut series = series_of_member(&state.db, auth.member_id, None).await?;
-    let _ = apply_series_shares(&state.db, auth.member_id, &mut series).await?;
+    let _ = apply_lens(&state, auth.member_id, params.lens()?, &mut series).await?;
     let mut feed: Vec<RecurringActivityResponse> = series
         .iter()
         .filter_map(|s| activity_entry(s, since))
@@ -600,6 +796,7 @@ pub struct RecurringOccurrenceResponse {
 pub async fn upcoming(
     state: &AppState,
     member_id: i64,
+    lens: Lens,
     today: NaiveDate,
     horizon_days: i32,
 ) -> AppResult<Vec<RecurringOccurrenceResponse>> {
@@ -616,7 +813,7 @@ pub async fn upcoming(
     let mut occurrences = Vec::new();
     let mut confirmed =
         series_of_member(&state.db, member_id, Some(RecurringStatus::Confirmed)).await?;
-    let share_meta = apply_series_shares(&state.db, member_id, &mut confirmed).await?;
+    let share_meta = apply_lens(state, member_id, lens, &mut confirmed).await?;
     let kb = state.ledger.knowledge_base(&state.db).await?;
     for s in confirmed {
         let Some(mut due) = s.next_due_date else {
@@ -657,11 +854,10 @@ pub async fn upcoming(
             guard += 1;
         }
     }
-    let mut conn = state.db.pool_handle();
-    let mut readable = access::readable_accounts(&mut conn, member_id).await?;
-    readable.retain(|a| !a.hidden);
-    let shares = access::shares_for(&mut conn, &readable, member_id).await?;
-    for account in readable {
+    let Perimeter {
+        accounts, shares, ..
+    } = Perimeter::load(&state.db, member_id, lens).await?;
+    for account in accounts {
         let (Some(due), Some(amount)) = (account.payment_due_date, account.payment_due_amount)
         else {
             continue;
@@ -710,7 +906,14 @@ async fn calendar(
 ) -> AppResult<axum::Json<Vec<RecurringOccurrenceResponse>>> {
     let horizon = params.or_default("horizonDays", 60)?;
     Ok(axum::Json(
-        upcoming(&state, auth.member_id, state.clock.today(), horizon).await?,
+        upcoming(
+            &state,
+            auth.member_id,
+            params.lens()?,
+            state.clock.today(),
+            horizon,
+        )
+        .await?,
     ))
 }
 
@@ -814,11 +1017,10 @@ async fn set_status(
     let mut s = require_series(state, id, member_id).await?;
     s.status = status;
     save(&state.db, member_id, &s, state.clock.now()).await?;
-    let share_meta =
-        apply_series_shares(&state.db, member_id, std::slice::from_mut(&mut s)).await?;
+    let share = apply_own_share(state, member_id, &mut s).await?;
     let kb = state.ledger.knowledge_base(&state.db).await?;
     let brand = resolve_brand(&kb, s.counterparty.as_deref(), &s.label);
-    Ok(response(&s, None, share_meta.get(&s.id).copied(), brand))
+    Ok(response(&s, None, share, brand))
 }
 
 pub async fn confirm(
@@ -857,14 +1059,13 @@ pub async fn undo(
         s.auto_confirmed = false;
     }
     save(&state.db, auth.member_id, &s, state.clock.now()).await?;
-    let share_meta =
-        apply_series_shares(&state.db, auth.member_id, std::slice::from_mut(&mut s)).await?;
+    let share = apply_own_share(&state, auth.member_id, &mut s).await?;
     let kb = state.ledger.knowledge_base(&state.db).await?;
     let brand = resolve_brand(&kb, s.counterparty.as_deref(), &s.label);
     Ok(axum::Json(response(
         &s,
         Some(state.clock.today()),
-        share_meta.get(&s.id).copied(),
+        share,
         brand,
     )))
 }

@@ -373,7 +373,7 @@
     },
     {
       "body": {
-        "detail": "Ownership shares are only supported on real estate, SCPI and loan accounts",
+        "detail": "The account owner must keep a share",
         "instance": "/api/accounts/<id:1>/ownership",
         "status": 422,
         "title": "Unprocessable Entity",

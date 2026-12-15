@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use super::categories::{self, category_not_found};
 use super::cycle::{self, CycleRange};
+use super::lens::Lens;
+use super::params::Params;
 use super::{jdec, repo, settings};
 use crate::AppState;
 use crate::auth::Auth;
@@ -126,22 +128,23 @@ async fn response(
     let rollup = !children.is_empty();
     let mut ids = vec![category.id];
     ids.extend(children.iter().map(|c| c.id));
-    let signed = repo::sum_by_categories_between(
-        &state.db,
-        &*state.ledger.prices,
-        state.clock.today(),
+    let sums = repo::sums_by_categories_between(
+        state,
         member_id,
+        Lens::default(),
         &ids,
         cycle.start,
         cycle.end,
     )
     .await?;
+    let signed = sums.values().copied().sum();
     Ok(build_response(id, category, limit, rollup, signed, cycle))
 }
 
 pub async fn find_all(
     State(state): State<AppState>,
     auth: Auth,
+    params: Params,
 ) -> AppResult<axum::Json<Vec<BudgetResponse>>> {
     let cycle = current_cycle(&state, auth.member_id).await?;
     let rows: Vec<BudgetRow> = crate::db::query_as::<BudgetRow>(
@@ -174,10 +177,9 @@ pub async fn find_all(
         all_ids.extend(children.iter().copied());
     }
     let sums = repo::sums_by_categories_between(
-        &state.db,
-        &*state.ledger.prices,
-        state.clock.today(),
+        &state,
         auth.member_id,
+        params.lens()?,
         &all_ids,
         cycle.start,
         cycle.end,

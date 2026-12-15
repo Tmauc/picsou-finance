@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use super::lens::{Lens, Perimeter, RowAmount};
 use crate::AppState;
 use crate::db::{Db, DbFromRow};
 use chrono::NaiveDate;
@@ -33,7 +34,7 @@ fn is_eur(currency: &str) -> bool {
     currency.is_empty() || currency.eq_ignore_ascii_case("EUR")
 }
 
-async fn amount_in_eur(
+pub(super) async fn amount_in_eur(
     prices: &dyn PriceRead,
     today: NaiveDate,
     amount: Decimal,
@@ -88,31 +89,13 @@ pub(super) fn effective_share(tx_share: Option<Decimal>, account_share: Decimal)
     tx_share.unwrap_or(account_share)
 }
 
-/// Visible (non-hidden, non-deleted) readable accounts for `member_id` with a positive ownership
-/// share, returning their ids and share percentages keyed by account id.
-pub(super) async fn visible_account_shares(
-    db: &Db,
-    member_id: i64,
-) -> sqlx::Result<(Vec<i64>, HashMap<i64, Decimal>)> {
-    let mut conn = db.pool_handle();
-    let mut visible = access::readable_accounts(&mut conn, member_id).await?;
-    visible.retain(|a| !a.hidden);
-    let mut shares = access::shares_for(&mut conn, &visible, member_id).await?;
-    shares.retain(|_, share| *share > Decimal::ZERO);
-    let ids: Vec<i64> = visible
-        .into_iter()
-        .filter(|a| shares.contains_key(&a.id))
-        .map(|a| a.id)
-        .collect();
-    Ok((ids, shares))
-}
-
-/// Earliest non-budget-neutral transaction date across the member's visible readable accounts.
+/// Earliest non-budget-neutral transaction date across the accounts the lens reads.
 pub(super) async fn earliest_transaction_date(
     db: &Db,
     member_id: i64,
+    lens: Lens,
 ) -> sqlx::Result<Option<NaiveDate>> {
-    let (account_ids, _) = visible_account_shares(db, member_id).await?;
+    let account_ids = Perimeter::load(db, member_id, lens).await?.account_ids();
     if account_ids.is_empty() {
         return Ok(None);
     }
@@ -139,7 +122,7 @@ pub(super) async fn resolve_period(
             req.to.unwrap_or(req.anchor),
         )),
         super::cycle::CashflowPeriod::All => {
-            let earliest = earliest_transaction_date(db, member_id).await?;
+            let earliest = earliest_transaction_date(db, member_id, req.lens).await?;
             let (from, to) = super::cycle::all_time_range(earliest, req.anchor);
             Ok((super::cycle::CashflowPeriod::All, from, to))
         }
@@ -198,9 +181,10 @@ pub async fn member_between<'e>(
         .await
 }
 
-/// Summaries only need seven fields. The external id pairs a trade's cash and investment legs.
+/// Summaries only need these fields. The external id pairs a trade's cash and investment legs.
 #[derive(DbFromRow)]
 pub(super) struct Movement {
+    pub id: i64,
     pub account_id: i64,
     pub date: NaiveDate,
     pub amount: Decimal,
@@ -240,15 +224,17 @@ pub(super) enum Selection {
 pub(super) async fn movements(
     state: &AppState,
     member_id: i64,
+    lens: Lens,
     from: NaiveDate,
     to: NaiveDate,
     selection: Selection,
 ) -> sqlx::Result<(Vec<Movement>, Refs)> {
-    let (account_ids, shares) = visible_account_shares(&state.db, member_id).await?;
+    let perimeter = Perimeter::load(&state.db, member_id, lens).await?;
+    let account_ids = perimeter.account_ids();
     if account_ids.is_empty() {
         return Ok((Vec::new(), Refs::empty()));
     }
-    const FIELDS: &str = "t.account_id, t.date, t.amount, t.native_currency, t.category_id, t.external_id, t.personal_share_percent";
+    const FIELDS: &str = "t.id, t.account_id, t.date, t.amount, t.native_currency, t.category_id, t.external_id, t.personal_share_percent";
     let sql = match selection {
         Selection::All => format!(
             "SELECT {FIELDS} {} WHERE t.account_id = ANY($1) AND a.hidden = false AND t.budget_neutral = false \
@@ -270,17 +256,19 @@ pub(super) async fn movements(
         .await?;
     let today = state.clock.today();
     for row in &mut rows {
-        // Convert before aggregation. Rounding a whole currency subtotal can change cents.
-        let eur = amount_in_eur(
-            &*state.ledger.prices,
-            today,
-            row.amount,
-            &row.native_currency,
-        )
-        .await;
-        let account_share = shares.get(&row.account_id).copied().unwrap_or_default();
-        let share = effective_share(row.personal_share_percent, account_share);
-        row.amount = weigh_eur(eur, share);
+        row.amount = perimeter
+            .weigh(
+                &*state.ledger.prices,
+                today,
+                RowAmount {
+                    id: row.id,
+                    account_id: row.account_id,
+                    amount: row.amount,
+                    currency: &row.native_currency,
+                    personal_share: row.personal_share_percent,
+                },
+            )
+            .await;
     }
     let refs = Refs::from_ids(
         &state.db,
@@ -291,29 +279,11 @@ pub(super) async fn movements(
     Ok((rows, refs))
 }
 
-/// sumByCategoryIdInAndDateBetween: the signed sum over categories within [from, to], in euros,
-/// weighted by `member_id`'s ownership share of each account.
-pub async fn sum_by_categories_between(
-    db: &Db,
-    prices: &dyn PriceRead,
-    today: NaiveDate,
+/// Signed sum per category_id over categories within [from, to], in euros, as `lens` weighs them.
+pub(super) async fn sums_by_categories_between(
+    state: &AppState,
     member_id: i64,
-    category_ids: &[i64],
-    from: NaiveDate,
-    to: NaiveDate,
-) -> sqlx::Result<Decimal> {
-    let sums =
-        sums_by_categories_between(db, prices, today, member_id, category_ids, from, to).await?;
-    Ok(sums.values().copied().sum())
-}
-
-/// Signed sum per category_id over categories within [from, to], in euros,
-/// weighted by `member_id`'s ownership share of each account.
-pub async fn sums_by_categories_between(
-    db: &Db,
-    prices: &dyn PriceRead,
-    today: NaiveDate,
-    member_id: i64,
+    lens: Lens,
     category_ids: &[i64],
     from: NaiveDate,
     to: NaiveDate,
@@ -321,30 +291,32 @@ pub async fn sums_by_categories_between(
     if category_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let (account_ids, shares) = visible_account_shares(db, member_id).await?;
-    if account_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
+    let perimeter = Perimeter::load(&state.db, member_id, lens).await?;
     let sql = format!(
-        "SELECT t.category_id, t.account_id, t.native_currency, t.amount, t.personal_share_percent {} \
+        "SELECT t.id, t.category_id, t.account_id, t.native_currency, t.amount, t.personal_share_percent {} \
          WHERE t.category_id = ANY($1) AND t.account_id = ANY($2) \
          AND a.hidden = false AND t.budget_neutral = false AND t.date BETWEEN $3 AND $4",
         member_join()
     );
-    let rows: Vec<(i64, i64, String, Decimal, Option<Decimal>)> = crate::db::query_as(&sql)
+    let rows: Vec<(i64, i64, i64, String, Decimal, Option<Decimal>)> = crate::db::query_as(&sql)
         .bind(category_ids)
-        .bind(&account_ids)
+        .bind(perimeter.account_ids())
         .bind(from)
         .bind(to)
-        .fetch_all(db)
+        .fetch_all(&state.db)
         .await?;
+    let today = state.clock.today();
     let mut out: HashMap<i64, Decimal> = HashMap::new();
-    for (category_id, account_id, currency, amount, personal_share) in rows {
-        let eur = amount_in_eur(prices, today, amount, &currency).await;
-        let account_share = shares.get(&account_id).copied().unwrap_or_default();
-        let share = effective_share(personal_share, account_share);
-        let weighted = weigh_eur(eur, share);
-        *out.entry(category_id).or_insert(Decimal::ZERO) += weighted;
+    for (id, category_id, account_id, currency, amount, personal_share) in rows {
+        let row = RowAmount {
+            id,
+            account_id,
+            amount,
+            currency: &currency,
+            personal_share,
+        };
+        *out.entry(category_id).or_insert(Decimal::ZERO) +=
+            perimeter.weigh(&*state.ledger.prices, today, row).await;
     }
     Ok(out)
 }

@@ -15,6 +15,8 @@ import type {
   Category,
   CategorySpend,
   ChildSpend,
+  CoupleBalance,
+  CoupleWindow,
   FlowLink,
   FlowNode,
   RecurringActivity,
@@ -656,4 +658,43 @@ export function mockTransactionSearch(params: {
       (params.accountId == null || tx.accountId === Number(params.accountId)) &&
       (params.categoryId == null || tx.categoryId === Number(params.categoryId)))
     .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
+}
+
+// ── Couple ────────────────────────────────────────────────────────────────────
+
+const COUPLE_JOINT_BALANCE = 3240
+const COUPLE_PROVISION = 145
+
+function coupleWindow(months: number, burnRate: number, everydayRate: number): CoupleWindow {
+  const monthlyNeed = everydayRate + COUPLE_PROVISION
+  const share = [[3, 0.55], [2, 0.3], [4, 0.1], [5, 0.05]] as const
+  return {
+    months,
+    monthsCovered: months,
+    burnRate,
+    everydayRate,
+    monthlyNeed,
+    equalContribution: monthlyNeed / 2,
+    runwayMonths: Math.round((COUPLE_JOINT_BALANCE / burnRate) * 10) / 10,
+    categories: share.map(([id, part]) => {
+      const category = mockCategories.find((c) => c.id === id)
+      return { categoryId: id, name: category?.name, color: category?.color, monthlyAmount: Math.round(burnRate * part) }
+    }),
+  }
+}
+
+export const mockCoupleBalance: CoupleBalance = {
+  jointAccounts: [{ id: 9001, name: 'Compte joint', balance: COUPLE_JOINT_BALANCE, sharePercent: 50 }],
+  jointBalance: COUPLE_JOINT_BALANCE,
+  windows: [coupleWindow(3, 1980, 1900), coupleWindow(6, 2020, 1890), coupleWindow(12, 2035, 1890)],
+  monthlyProvision: COUPLE_PROVISION,
+  provisions: [
+    { seriesId: 9101, label: 'Taxe foncière', cadence: 'YEARLY', amount: 1260, monthlyAmount: 105, nextDueDate: daysFromNow(96) },
+    { seriesId: 9102, label: 'Eau', cadence: 'QUARTERLY', amount: 120, monthlyAmount: 40, nextDueDate: daysFromNow(41) },
+  ],
+  monthlyIncome: 2850,
+  incomeMonthsCovered: 6,
+  tricounts: [
+    { connectionId: 1, title: 'Maison', balance: 42.5, needsReview: 2, lastSyncedAt: NOW.toISOString() },
+  ],
 }

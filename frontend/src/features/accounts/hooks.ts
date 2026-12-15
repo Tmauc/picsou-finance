@@ -777,6 +777,7 @@ export function useUpdateOwnership() {
       ...ACCOUNT_VALUE_VIEWS,
       ['loan-summary', variables.id],
       ['real-estate'],
+      ['budget'],
     ],
   })
 }

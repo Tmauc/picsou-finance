@@ -95,7 +95,12 @@ async fn search(
         && params.date("from")?.is_none()
         && params.date("to")?.is_none()
     {
-        let earliest = repo::earliest_transaction_date(&state.db, auth.member_id).await?;
+        let earliest = repo::earliest_transaction_date(
+            &state.db,
+            auth.member_id,
+            super::lens::Lens::default(),
+        )
+        .await?;
         super::cycle::all_time_range(earliest, state.clock.today())
     } else {
         let from = params.required_date("from")?;

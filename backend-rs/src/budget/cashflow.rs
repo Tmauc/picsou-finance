@@ -67,6 +67,7 @@ pub async fn compute(
         anchor: today,
         from: None,
         to: None,
+        lens: super::lens::Lens::default(),
     };
     compute_request(state, member_id, req).await
 }
@@ -78,7 +79,8 @@ pub async fn compute_request(
 ) -> AppResult<CashflowResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
     let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
-    let (rows, refs) = repo::movements(state, member_id, from, to, Selection::All).await?;
+    let (rows, refs) =
+        repo::movements(state, member_id, req.lens, from, to, Selection::All).await?;
     let mut buckets: Vec<Accumulator> =
         if period == CashflowPeriod::All && rows.is_empty() && from == cycle::epoch_fallback() {
             Vec::new()

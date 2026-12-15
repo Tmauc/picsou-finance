@@ -485,6 +485,39 @@ describe('AccountDetailPage loan ownership editor', () => {
   })
 })
 
+describe('AccountDetailPage account sharing', () => {
+  beforeEach(() => {
+    hooks.useSavingsSuggestions.mockReturnValue({ data: [] })
+    hooks.useOwnership.mockReturnValue({ data: LOAN_OWNERSHIP, isLoading: false })
+    hooks.useUpdateOwnership.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false })
+  })
+
+  function openActions(account: Partial<Account>) {
+    hooks.useAccount.mockReturnValue({ data: { ...LOAN_ACCOUNT, ...account }, isLoading: false })
+    renderLoanPage()
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: 'common.actions' }),
+      { button: 0, ctrlKey: false },
+    )
+  }
+
+  it('shares a current account from the actions menu', async () => {
+    openActions({ type: 'CHECKING' })
+    fireEvent.click(await screen.findByText('accounts.sharing.action'))
+    expect(await screen.findByRole('dialog', { name: 'accounts.sharing.title' })).toBeInTheDocument()
+    expect(hooks.useOwnership).toHaveBeenCalledWith(7)
+  })
+
+  it.each([
+    ['an investment account', { type: 'PEA' }],
+    ["a Tricount account, which holds the member's part only", { type: 'CHECKING', provider: 'Tricount' }],
+  ] as const)('does not offer it on %s', async (_, account) => {
+    openActions(account)
+    expect(await screen.findByText('common.delete')).toBeInTheDocument()
+    expect(screen.queryByText('accounts.sharing.action')).not.toBeInTheDocument()
+  })
+})
+
 describe('AccountDetailPage savings tab query param', () => {
   const SAVINGS_ACCOUNT: Account = {
     ...PER_ACCOUNT,

@@ -43,6 +43,11 @@ class rather than spread across services as ad-hoc queries.
 **Scope is intentionally limited to `REAL_ESTATE`, `SCPI` and `LOAN`.** The table is keyed on
 `account_id` generally, but the write path refuses other types.
 
+> **Amended 2026-12-15:** current and savings accounts can be split too. The questions that kept them
+> out are answered: the owner holds the transactions and syncs the account, and the budget weighs each
+> row by the member's share or by the share set on the transaction. Investment and Tricount accounts
+> stay refused.
+
 ## Alternatives considered
 
 ### A scalar `ownership_share` column on `real_estate_metadata`

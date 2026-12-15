@@ -2866,3 +2866,253 @@ async fn budget_all_time_and_custom_date_range_periods() {
         400
     );
 }
+
+/// A 50/50 account of alice and bob, the way the ownership table holds it.
+async fn share_with(c: &Ctx, account: &Account, other: i64) {
+    for member_id in [c.member, other] {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4)",
+        )
+        .bind(account.id)
+        .bind(member_id)
+        .bind(d("50"))
+        .bind(epoch())
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    }
+}
+
+async fn exclude_from_net_worth(c: &Ctx, account: &Account) {
+    picsou::db::query("UPDATE account SET exclude_from_net_worth = $1 WHERE id = $2")
+        .bind(true)
+        .bind(account.id)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_scope_reads_the_members_part_the_joint_pot_or_the_household() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+    let own = c.account("Own", AccountType::Checking).await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    share_with(&c, &joint, bob_id).await;
+    let vouchers = c.account("Vouchers", AccountType::Checking).await;
+    exclude_from_net_worth(&c, &vouchers).await;
+    let food = c.category("Meals", "EXPENSE", None).await;
+    let moves = c.category("Moves", "TRANSFER", None).await;
+    let budget = c
+        .client
+        .post("/api/budgets")
+        .json(&json!({ "categoryId": food, "monthlyLimit": 500 }))
+        .send()
+        .await;
+    assert_eq!(budget.status, 201, "{}", budget.text());
+    c.tx(&joint, "2026-01-05", "-100.00", "Market", Some(food))
+        .await;
+    c.tx(&own, "2026-01-06", "-10.00", "Bakery", Some(food))
+        .await;
+    c.tx(&vouchers, "2026-01-07", "-25.00", "Canteen", Some(food))
+        .await;
+    // Topping the pot up is no income of the household.
+    c.tx(&own, "2026-01-08", "-300.00", "To the pot", Some(moves))
+        .await;
+    c.tx(&joint, "2026-01-08", "300.00", "To the pot", Some(moves))
+        .await;
+
+    for (query, expected) in [
+        ("", "85"),
+        ("scope=me", "85"),
+        ("scope=me&include_off_net_worth=false", "60"),
+        ("scope=joint", "100"),
+        ("scope=household", "135"),
+        ("scope=household&include_off_net_worth=false", "110"),
+    ] {
+        let read = async |path: &str| c.client.get(&format!("{path}?{query}")).send().await.json();
+        let expected = d(expected);
+        let value = |v: &Value| d(&num(v)).normalize();
+        let cashflow = read("/api/cashflow").await;
+        assert_eq!(value(&cashflow["expense"]), expected, "{query}: {cashflow}");
+        assert_eq!(value(&cashflow["income"]), Decimal::ZERO, "{query}");
+        let spending = read("/api/spending/by-category").await;
+        assert_eq!(
+            value(&spending["totalExpense"]),
+            expected,
+            "{query}: {spending}"
+        );
+        let detail = read(&format!("/api/spending/category/{food}")).await;
+        assert_eq!(value(&detail["total"]), -expected, "{query}: {detail}");
+        let budgets = read("/api/budgets").await;
+        assert_eq!(value(&budgets[0]["spent"]), expected, "{query}: {budgets}");
+    }
+
+    // Bob reads the pot through his own share, never alice's other accounts.
+    for (query, expected) in [
+        ("", "50"),
+        ("scope=joint", "100"),
+        ("scope=household", "100"),
+    ] {
+        let body = bob
+            .get(&format!("/api/cashflow?{query}"))
+            .send()
+            .await
+            .json();
+        let expense = d(&num(&body["expense"])).normalize();
+        assert_eq!(expense, d(expected), "{query}: {body}");
+    }
+    let bad = c.client.get("/api/cashflow?scope=nobody").send().await;
+    assert_eq!(bad.status, 400);
+}
+
+#[tokio::test]
+async fn the_scope_filters_and_weighs_the_recurring_series() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let own = c.account("Own", AccountType::Checking).await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    share_with(&c, &joint, bob_id).await;
+    for date in ["2025-10-25", "2025-11-25", "2025-12-25"] {
+        c.tx(&joint, date, "-80.00", "Shared Power", None).await;
+        c.tx(&own, date, "-20.00", "Own Phone", None).await;
+    }
+    let detected = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(detected["detected"], 2, "{detected}");
+    // A yearly charge is never detected: the joint transaction of its name ties it to the pot.
+    c.tx(&joint, "2025-10-15", "-900.00", "Property Tax", None)
+        .await;
+    for (label, cadence, amount) in [("By hand", "MONTHLY", -5), ("property tax", "YEARLY", -900)] {
+        let manual = c
+            .client
+            .post("/api/recurring")
+            .json(&json!({
+                "label": label, "cadence": cadence, "expectedAmount": amount,
+                "nextDueDate": "2026-01-28"
+            }))
+            .send()
+            .await;
+        assert_eq!(manual.status, 201, "{}", manual.text());
+    }
+    for series in c.get("/api/recurring").await.as_array().unwrap() {
+        let path = format!("/api/recurring/{}/confirm", series["id"]);
+        assert_eq!(c.client.post(&path).send().await.status, 200);
+    }
+
+    for (scope, expected) in [
+        ("me", vec!["-900", "-40", "-20", "-5"]),
+        ("joint", vec!["-900", "-80"]),
+        ("household", vec!["-900", "-80", "-20", "-5"]),
+    ] {
+        for (path, amount) in [
+            (format!("/api/recurring?scope={scope}"), "expectedAmount"),
+            (
+                format!("/api/recurring/calendar?horizonDays=15&scope={scope}"),
+                "expectedAmount",
+            ),
+        ] {
+            let body = c.get(&path).await;
+            let mut amounts: Vec<Decimal> = body
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| d(&num(&s[amount])))
+                .collect();
+            amounts.sort();
+            let expected: Vec<Decimal> = expected.iter().map(|v| d(v)).collect();
+            assert_eq!(amounts, expected, "{path}: {body}");
+        }
+    }
+}
+
+/// A JSON number, whatever its scale.
+fn amount(v: &Value) -> Decimal {
+    d(&num(v)).normalize()
+}
+
+#[tokio::test]
+async fn the_couple_cockpit_averages_the_joint_pot_and_spreads_its_yearly_charges() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+    let empty = bob.get("/api/budget/couple-balance").send().await;
+    assert_eq!(empty.status, 200, "{}", empty.text());
+    assert_eq!(empty.json()["jointAccounts"], json!([]));
+
+    let own = c.account("Own", AccountType::Checking).await;
+    let joint = c.account("Joint", AccountType::Checking).await;
+    share_with(&c, &joint, bob_id).await;
+    let food = c.category("Meals", "EXPENSE", None).await;
+    let tax = c.category("Taxes", "EXPENSE", None).await;
+    let salary = c.category("Pay", "INCOME", None).await;
+    let moves = c.category("Moves", "TRANSFER", None).await;
+    // Four complete cycles of history before January: the 12-month window covers those only.
+    for month in ["2025-09", "2025-10", "2025-11", "2025-12"] {
+        c.tx(&own, &format!("{month}-01"), "3000", "Salary", Some(salary))
+            .await;
+        c.tx(&joint, &format!("{month}-05"), "-400", "Market", Some(food))
+            .await;
+        c.tx(&joint, &format!("{month}-06"), "500", "Pot", Some(moves))
+            .await;
+        c.tx(
+            &joint,
+            &format!("{month}-07"),
+            "-100",
+            "Savings",
+            Some(moves),
+        )
+        .await;
+        // The member's own spending is none of the pot's business.
+        c.tx(&own, &format!("{month}-08"), "-50", "Solo", Some(food))
+            .await;
+    }
+    c.tx(&joint, "2025-11-15", "-1200", "Property Tax", Some(tax))
+        .await;
+    // The cycle under way is left out of the averages.
+    c.tx(&joint, "2026-01-05", "-999", "Market", Some(food))
+        .await;
+    let created = c
+        .client
+        .post("/api/recurring")
+        .json(&json!({
+            "label": "Property Tax", "cadence": "YEARLY", "expectedAmount": -1200,
+            "nextDueDate": "2026-11-15"
+        }))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+
+    let b = c.get("/api/budget/couple-balance").await;
+    assert_eq!(amount(&b["jointBalance"]), d("1000"), "{b}");
+    assert_eq!(b["jointAccounts"][0]["name"], "Joint");
+    assert_eq!(amount(&b["jointAccounts"][0]["sharePercent"]), d("50"));
+    assert_eq!(amount(&b["monthlyProvision"]), d("100"));
+    assert_eq!(b["provisions"][0]["label"], "Property Tax");
+    assert_eq!(amount(&b["monthlyIncome"]), d("3000"));
+    assert_eq!(b["incomeMonthsCovered"], 4);
+    // 3 months: 3 x 400 + the 1200 tax; without it the pot costs 400, plus 100 set aside.
+    let three = &b["windows"][0];
+    assert_eq!(three["months"], 3);
+    assert_eq!(amount(&three["burnRate"]), d("800"), "{three}");
+    assert_eq!(amount(&three["everydayRate"]), d("400"));
+    assert_eq!(amount(&three["monthlyNeed"]), d("500"));
+    assert_eq!(amount(&three["equalContribution"]), d("250"));
+    assert_eq!(amount(&three["runwayMonths"]), d("1.3"));
+    // A tie: both categories cost 400 a month over the window.
+    assert_eq!(three["categories"].as_array().unwrap().len(), 2);
+    assert_eq!(amount(&three["categories"][0]["monthlyAmount"]), d("400"));
+    let year = &b["windows"][2];
+    assert_eq!(
+        (&year["months"], &year["monthsCovered"]),
+        (&json!(12), &json!(4))
+    );
+    assert_eq!(amount(&year["burnRate"]), d("700"));
+    assert_eq!(b["tricounts"], json!([]));
+
+    // Bob sees the pot, and none of alice's own income.
+    let his = bob.get("/api/budget/couple-balance").send().await.json();
+    assert_eq!(amount(&his["windows"][0]["burnRate"]), d("800"), "{his}");
+    assert_eq!(amount(&his["monthlyIncome"]), Decimal::ZERO);
+}

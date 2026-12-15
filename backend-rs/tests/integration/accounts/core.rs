@@ -1,7 +1,7 @@
 //! AccountServiceTest and AccountOwnershipServiceTest over HTTP: listing, create/update rules,
 //! visibility, display preferences, snapshots, ownership and member isolation.
 
-use picsou::testing::TestApp;
+use picsou::testing::{Client, TestApp};
 use reqwest::StatusCode;
 use serde_json::json;
 use wiremock::matchers::{method, path};
@@ -503,17 +503,26 @@ async fn ownership_split_rules_and_the_co_owner_view() {
     let me = admin_member(&app).await;
     let (_, bob) = app.create_member("bob", PASSWORD).await;
     let flat = account(&app, me, "Flat", "REAL_ESTATE", "200000").await;
-    let checking = account(&app, me, "Courant", "CHECKING", "10").await;
+    let pea = account(&app, me, "PEA", "PEA", "10").await;
+    // What a Tricount partner paid: each row is already the member's part.
+    let tricount = account(&app, me, "Tricount", "CHECKING", "0").await;
+    picsou::db::query("UPDATE account SET provider = 'Tricount' WHERE id = $1")
+        .bind(tricount)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
     let admin = app.login_admin().await;
     let put = |id: i64, shares: serde_json::Value| {
         admin
             .put(&format!("/api/accounts/{id}/ownership"))
             .json(&json!({"shares": shares}))
     };
-    assert_eq!(
-        put(checking, json!([])).send().await.status,
-        StatusCode::UNPROCESSABLE_ENTITY
-    );
+    for refused in [pea, tricount] {
+        assert_eq!(
+            put(refused, json!([])).send().await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
     let over = put(
         flat,
         json!([{"memberId": me, "sharePercent": 70}, {"memberId": bob, "sharePercent": 40}]),
@@ -574,6 +583,68 @@ async fn ownership_split_rules_and_the_co_owner_view() {
     let cleared = put(flat, json!([])).send().await.json();
     assert_eq!(cleared["shares"][0]["isOwner"], true);
     assert_eq!(num(&cleared["shares"][0]["sharePercent"]), "100");
+}
+
+#[tokio::test]
+async fn a_current_or_savings_account_can_be_shared_and_feeds_the_joint_scope() {
+    let app = TestApp::with_admin().await;
+    let me = admin_member(&app).await;
+    let (_, bob) = app.create_member("bob", PASSWORD).await;
+    app.create_member("carol", PASSWORD).await;
+    let admin = app.login_admin().await;
+    let bob_client = app.login("bob", PASSWORD).await;
+    let carol = app.login("carol", PASSWORD).await;
+    let checking = account(&app, me, "Joint", "CHECKING", "1000").await;
+    let livret = account(&app, me, "Livret", "LIVRET_A", "500").await;
+    let half = json!({"shares": [{"memberId": me, "sharePercent": 50}, {"memberId": bob, "sharePercent": 50}]});
+    let couple =
+        async |client: &Client| client.get("/api/budget/couple-balance").send().await.json();
+    assert_eq!(couple(&admin).await["jointAccounts"], json!([]));
+
+    for id in [checking, livret] {
+        let path = format!("/api/accounts/{id}/ownership");
+        // Another member can neither read the account nor take a part of it.
+        for client in [&bob_client, &carol] {
+            let stolen = client.put(&path).json(&half).send().await;
+            assert_eq!(stolen.status, StatusCode::NOT_FOUND);
+        }
+        let shared = admin.put(&path).json(&half).send().await;
+        assert_eq!(shared.status, StatusCode::OK, "{}", shared.text());
+        let seen = bob_client
+            .get(&format!("/api/accounts/{id}"))
+            .send()
+            .await
+            .json();
+        assert_eq!(num(&seen["sharePercent"]), "50.000");
+        assert_eq!(seen["isOwner"], false);
+        assert_eq!(
+            bob_client.put(&path).json(&half).send().await.status,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(carol.get(&path).send().await.status, StatusCode::NOT_FOUND);
+    }
+    for client in [&admin, &bob_client] {
+        let balance = couple(client).await;
+        assert_eq!(balance["jointAccounts"][0]["name"], "Joint", "{balance}");
+        assert_eq!(balance["jointAccounts"].as_array().unwrap().len(), 1);
+    }
+    assert_eq!(couple(&carol).await["jointAccounts"], json!([]));
+
+    let cleared = admin
+        .put(&format!("/api/accounts/{checking}/ownership"))
+        .json(&json!({"shares": []}))
+        .send()
+        .await;
+    assert_eq!(cleared.status, StatusCode::OK);
+    assert_eq!(couple(&admin).await["jointAccounts"], json!([]));
+    assert_eq!(
+        bob_client
+            .get(&format!("/api/accounts/{checking}"))
+            .send()
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]

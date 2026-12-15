@@ -59,6 +59,9 @@ export const SubscriptionsPage = preloadable.lazy(() =>
 export const EnvelopesPage = preloadable.lazy(() =>
   import('@/pages/budget/EnvelopesPage').then((m) => ({ default: m.EnvelopesPage }))
 )
+export const CoupleBalancePage = preloadable.lazy(() =>
+  import('@/pages/budget/CoupleBalancePage').then((m) => ({ default: m.CoupleBalancePage }))
+)
 export const ReviewPage = preloadable.lazy(() =>
   import('@/pages/budget/ReviewPage').then((m) => ({ default: m.ReviewPage }))
 )

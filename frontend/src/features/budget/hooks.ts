@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from '@t
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { useCallback } from 'react'
 import { budgetApi } from './api'
+import { useBudgetLens } from './lens'
 import type {
   BudgetRequest,
   BudgetSettingsRequest,
@@ -189,9 +190,10 @@ export function useStartCategorizeAi() {
 // ─── Envelopes ───────────────────────────────────────────────────────────────
 
 export function useBudgets() {
+  const lens = useBudgetLens()
   return useQuery({
-    queryKey: ['budget', 'budgets'],
-    queryFn: budgetApi.listBudgets,
+    queryKey: ['budget', 'budgets', lens],
+    queryFn: () => budgetApi.listBudgets(lens),
     staleTime: QUERY_STALE_TIMES.budget,
   })
 }
@@ -274,9 +276,10 @@ function rangeKey(period: CashflowPeriod, anchor?: string, range?: CustomDateRan
 }
 
 export function useCashflow(period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
+  const lens = useBudgetLens()
   return useQuery({
-    queryKey: ['budget', 'cashflow', period, rangeKey(period, anchor, range)],
-    queryFn: () => budgetApi.getCashflow(period, anchor, range),
+    queryKey: ['budget', 'cashflow', period, rangeKey(period, anchor, range), lens],
+    queryFn: () => budgetApi.getCashflow(period, lens, anchor, range),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
     enabled: isRangeReady(period, range),
@@ -284,9 +287,10 @@ export function useCashflow(period: CashflowPeriod, anchor?: string, range?: Cus
 }
 
 export function useAllocation(period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
+  const lens = useBudgetLens()
   return useQuery({
-    queryKey: ['budget', 'allocation', period, rangeKey(period, anchor, range)],
-    queryFn: () => budgetApi.getAllocation(period, anchor, range),
+    queryKey: ['budget', 'allocation', period, rangeKey(period, anchor, range), lens],
+    queryFn: () => budgetApi.getAllocation(period, lens, anchor, range),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
     enabled: isRangeReady(period, range),
@@ -294,21 +298,32 @@ export function useAllocation(period: CashflowPeriod, anchor?: string, range?: C
 }
 
 export function useCashflowFlow(period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
+  const lens = useBudgetLens()
   return useQuery({
-    queryKey: ['budget', 'flow', period, rangeKey(period, anchor, range)],
-    queryFn: () => budgetApi.getCashflowFlow(period, anchor, range),
+    queryKey: ['budget', 'flow', period, rangeKey(period, anchor, range), lens],
+    queryFn: () => budgetApi.getCashflowFlow(period, lens, anchor, range),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
     enabled: isRangeReady(period, range),
   })
 }
 
+/** Always the joint accounts: the page's scope does not follow the selector. */
+export function useCoupleBalance() {
+  return useQuery({
+    queryKey: ['budget', 'couple'],
+    queryFn: budgetApi.getCoupleBalance,
+    staleTime: QUERY_STALE_TIMES.budget,
+  })
+}
+
 // ─── Spending breakdown & drill ──────────────────────────────────────────────
 
 export function useSpendingByCategory(period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
+  const lens = useBudgetLens()
   return useQuery({
-    queryKey: ['budget', 'spending', period, rangeKey(period, anchor, range)],
-    queryFn: () => budgetApi.getSpendingByCategory(period, anchor, range),
+    queryKey: ['budget', 'spending', period, rangeKey(period, anchor, range), lens],
+    queryFn: () => budgetApi.getSpendingByCategory(period, lens, anchor, range),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
     enabled: isRangeReady(period, range),
@@ -316,9 +331,10 @@ export function useSpendingByCategory(period: CashflowPeriod, anchor?: string, r
 }
 
 export function useCategoryDetail(categoryId: number, period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
+  const lens = useBudgetLens()
   return useQuery({
-    queryKey: ['budget', 'spending', 'category', categoryId, period, rangeKey(period, anchor, range)],
-    queryFn: () => budgetApi.getCategoryDetail(categoryId, period, anchor, range),
+    queryKey: ['budget', 'spending', 'category', categoryId, period, rangeKey(period, anchor, range), lens],
+    queryFn: () => budgetApi.getCategoryDetail(categoryId, period, lens, anchor, range),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
     enabled: Number.isFinite(categoryId) && categoryId > 0 && isRangeReady(period, range),
@@ -328,17 +344,19 @@ export function useCategoryDetail(categoryId: number, period: CashflowPeriod, an
 // ─── Recurring series ────────────────────────────────────────────────────────
 
 export function useRecurring(status?: RecurringStatus) {
+  const lens = useBudgetLens()
   return useQuery({
-    queryKey: ['budget', 'recurring', status ?? 'all'],
-    queryFn: () => budgetApi.listRecurring(status),
+    queryKey: ['budget', 'recurring', status ?? 'all', lens],
+    queryFn: () => budgetApi.listRecurring(lens, status),
     staleTime: QUERY_STALE_TIMES.budget,
   })
 }
 
 export function useRecurringCalendar(horizonDays = 60) {
+  const lens = useBudgetLens()
   return useQuery({
-    queryKey: ['budget', 'calendar', horizonDays],
-    queryFn: () => budgetApi.getCalendar(horizonDays),
+    queryKey: ['budget', 'calendar', horizonDays, lens],
+    queryFn: () => budgetApi.getCalendar(lens, horizonDays),
     staleTime: QUERY_STALE_TIMES.budget,
   })
 }
@@ -384,9 +402,10 @@ export function useDetectRecurring() {
 
 /** The "what changed" activity feed (silent auto-confirms + price steps), newest first. */
 export function useRecurringActivity() {
+  const lens = useBudgetLens()
   return useQuery({
-    queryKey: ['budget', 'activity'],
-    queryFn: budgetApi.getRecurringActivity,
+    queryKey: ['budget', 'activity', lens],
+    queryFn: () => budgetApi.getRecurringActivity(lens),
     staleTime: QUERY_STALE_TIMES.budget,
   })
 }

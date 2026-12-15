@@ -10,6 +10,7 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 
 use super::cycle::CashflowPeriod;
+use super::lens::{self, Lens, Perimeter};
 use super::params::Params;
 use super::repo::{self, Selection};
 use super::{jdec, settings};
@@ -119,29 +120,82 @@ fn percent_of(amount: Decimal, total: Decimal) -> Decimal {
     divide(amount * Decimal::ONE_HUNDRED, total, 2, HALF_UP)
 }
 
-async fn stock(state: &AppState, member_id: i64) -> AppResult<Vec<AllocationStock>> {
-    let mut conn = state.db.pool_handle();
-    let mut accounts = access::readable_accounts(&mut conn, member_id).await?;
-    accounts.retain(|a| {
-        !a.hidden
-            && !a.exclude_from_net_worth
-            && AssetClass::of(a.account_type) != AssetClass::Other
+/// The live balance of each account in euros, whole.
+pub(super) async fn balances_eur(
+    state: &AppState,
+    accounts: &[Account],
+) -> AppResult<HashMap<i64, Decimal>> {
+    let batch = valuation::ValuationBatch::load(&mut state.db.pool_handle(), accounts).await?;
+    let prices = &*state.ledger.prices;
+    let mut out = HashMap::with_capacity(accounts.len());
+    for account in accounts {
+        let value =
+            valuation::valuation_from_batch(prices, account, &batch, state.clock.today()).await;
+        out.insert(account.id, value.live_eur);
+    }
+    Ok(out)
+}
+
+/// What the current accounts of the lens hold, their savings pockets and the Tricount virtual
+/// accounts left out.
+pub(super) async fn liquid_balance(
+    state: &AppState,
+    member_id: i64,
+    lens: Lens,
+) -> AppResult<Decimal> {
+    let co_payer = lens::co_payer_accounts(&state.db, member_id).await?;
+    let mut perimeter = Perimeter::load(&state.db, member_id, lens).await?;
+    perimeter.accounts.retain(|a| {
+        !co_payer.contains(&a.id) && AssetClass::of(a.account_type) != AssetClass::Other
     });
-    let shares = access::shares_for(&mut conn, &accounts, member_id).await?;
-    accounts.retain(|a| shares.get(&a.id).copied().unwrap_or_default() > Decimal::ZERO);
+    let by_class = class_totals(state, &perimeter.accounts, &perimeter.shares).await?;
+    Ok(by_class
+        .get(&AssetClass::Current)
+        .copied()
+        .unwrap_or_default()
+        .round_dp(2))
+}
+
+async fn stock(state: &AppState, member_id: i64, lens: Lens) -> AppResult<Vec<AllocationStock>> {
+    let Perimeter {
+        mut accounts,
+        shares,
+        ..
+    } = Perimeter::load(&state.db, member_id, lens).await?;
+    accounts.retain(|a| {
+        !a.exclude_from_net_worth && AssetClass::of(a.account_type) != AssetClass::Other
+    });
+    let by_class = class_totals(state, &accounts, &shares).await?;
+    let total = by_class.values().fold(Decimal::ZERO, |acc, v| acc + *v);
+    Ok(by_class
+        .into_iter()
+        .map(|(asset_class, amount)| AllocationStock {
+            asset_class,
+            amount,
+            percent: percent_of(amount, total),
+        })
+        .collect())
+}
+
+async fn class_totals(
+    state: &AppState,
+    accounts: &[Account],
+    shares: &HashMap<i64, Decimal>,
+) -> AppResult<BTreeMap<AssetClass, Decimal>> {
+    let mut conn = state.db.pool_handle();
     let by_id: HashMap<i64, &Account> = accounts.iter().map(|a| (a.id, a)).collect();
     // Load the positions together, but price only the accounts the pocket rules include.
     let mut values = Values {
         state,
-        batch: valuation::ValuationBatch::load(&mut conn, &accounts).await?,
-        shares: &shares,
+        batch: valuation::ValuationBatch::load(&mut conn, accounts).await?,
+        shares,
         today: state.clock.today(),
         by_id: HashMap::new(),
     };
     let mut by_class: BTreeMap<AssetClass, Decimal> = BTreeMap::new();
     // What is left of each parent wallet after the sub-accounts taken out of it so far.
     let mut parent_left: HashMap<i64, Decimal> = HashMap::new();
-    for account in &accounts {
+    for account in accounts {
         let class = AssetClass::of(account.account_type);
         let Some(parent_id) = account.parent_account_id else {
             let value = values.eur(account).await;
@@ -171,24 +225,18 @@ async fn stock(state: &AppState, member_id: i64) -> AppResult<Vec<AllocationStoc
         merge(&mut by_class, parent_class, jdec::negate(moved));
         merge(&mut by_class, class, moved);
     }
-    let total = by_class.values().fold(Decimal::ZERO, |acc, v| acc + *v);
-    Ok(by_class
-        .into_iter()
-        .map(|(asset_class, amount)| AllocationStock {
-            asset_class,
-            amount,
-            percent: percent_of(amount, total),
-        })
-        .collect())
+    Ok(by_class)
 }
 
 async fn contributions(
     state: &AppState,
     member_id: i64,
+    lens: Lens,
     from: NaiveDate,
     to: NaiveDate,
 ) -> AppResult<Vec<AllocationContribution>> {
-    let (rows, refs) = repo::movements(state, member_id, from, to, Selection::Transfers).await?;
+    let (rows, refs) =
+        repo::movements(state, member_id, lens, from, to, Selection::Transfers).await?;
     let mut by_account: Vec<AllocationContribution> = Vec::new();
     for tx in &rows {
         // Only money arriving in a savings or investment account counts; the matching outflow
@@ -232,6 +280,7 @@ pub async fn compute(
             anchor: today,
             from: None,
             to: None,
+            lens: Lens::default(),
         },
     )
     .await
@@ -244,9 +293,9 @@ pub async fn compute_request(
 ) -> AppResult<AllocationResponse> {
     let day = settings::cycle_start_day(&state.db, member_id).await?;
     let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
-    let stock = stock(state, member_id).await?;
+    let stock = stock(state, member_id, req.lens).await?;
     let total_stock = stock.iter().fold(Decimal::ZERO, |acc, s| acc + s.amount);
-    let contributions = contributions(state, member_id, from, to).await?;
+    let contributions = contributions(state, member_id, req.lens, from, to).await?;
     let total_contributions = contributions
         .iter()
         .fold(Decimal::ZERO, |acc, c| acc + c.amount);

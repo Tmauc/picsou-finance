@@ -17,6 +17,9 @@ interface OwnershipEditorProps {
   accountId: number
   /** Only the account's owner may change the split. */
   canEdit: boolean
+  /** A current or savings account, edited in a dialog: one-click splits, and no card around them. */
+  joint?: boolean
+  onSaved?: () => void
 }
 
 interface Row {
@@ -26,13 +29,13 @@ interface Row {
 }
 
 /**
- * Splits a property (or its mortgage) between family members.
+ * Splits a property, its mortgage, or a joint account between family members.
  *
  * <p>The total may legitimately be under 100%: the remainder is held by someone outside
  * Picsou — a sibling in an indivision, an SCI — and belongs in nobody's net worth. It is
  * shown rather than quietly folded into the owner's share, which would invent money.
  */
-export function OwnershipEditor({ accountId, canEdit }: OwnershipEditorProps) {
+export function OwnershipEditor({ accountId, canEdit, joint = false, onSaved }: OwnershipEditorProps) {
   const { data, isLoading } = useOwnership(accountId)
 
   // `/family/members` is admin-only and answers 403 otherwise, which the global interceptor
@@ -42,7 +45,7 @@ export function OwnershipEditor({ accountId, canEdit }: OwnershipEditorProps) {
   const { data: roster = [] } = useFamilyMembers({ enabled: isAdmin })
 
   if (isLoading) {
-    return (
+    return joint ? <Skeleton className="h-24 w-full" /> : (
       <Card>
         <CardContent><Skeleton className="h-24 w-full" /></CardContent>
       </Card>
@@ -66,15 +69,19 @@ export function OwnershipEditor({ accountId, canEdit }: OwnershipEditorProps) {
       ownership={data}
       rows={rows}
       canEdit={canEdit}
+      joint={joint}
+      onSaved={onSaved}
     />
   )
 }
 
-function OwnershipForm({ accountId, ownership, rows, canEdit }: {
+function OwnershipForm({ accountId, ownership, rows, canEdit, joint, onSaved }: {
   accountId: number
   ownership: Ownership
   rows: Row[]
   canEdit: boolean
+  joint: boolean
+  onSaved?: () => void
 }) {
   const { t } = useTranslation()
   const update = useUpdateOwnership()
@@ -100,9 +107,99 @@ function OwnershipForm({ accountId, ownership, rows, canEdit }: {
           // A zero share means "not a holder", which is expressed by absence, not by a row.
           .filter(s => s.sharePercent > 0),
       },
-    })
+    }, { onSuccess: onSaved })
   }
 
+  const ownerId = ownership.shares.find(s => s.isOwner)?.memberId
+  const others = rows.filter(member => member.id !== ownerId)
+
+  const form = (
+    <>
+      {joint && canEdit && ownerId != null && (
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => setShares({ [ownerId]: '100' })}>
+            {t('accounts.sharing.alone')}
+          </Button>
+          {others.length === 0 ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => setShares({ [ownerId]: '50' })}>
+              {t('accounts.sharing.half')}
+            </Button>
+          ) : others.map(member => (
+            <Button
+              key={member.id}
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setShares({ [ownerId]: '50', [member.id]: '50' })}
+            >
+              {t('accounts.sharing.halfWith', { name: member.displayName })}
+            </Button>
+          ))}
+        </div>
+      )}
+
+      <div className="space-y-2">
+        {rows.map(member => (
+          <div key={member.id} className="flex items-center gap-3">
+            <span
+              className="size-3 shrink-0 rounded-full"
+              style={{ backgroundColor: member.avatarColor }}
+              aria-hidden
+            />
+            <Label htmlFor={`share-${member.id}`} className="flex-1">
+              {member.displayName}
+            </Label>
+            <div className="flex w-28 items-center gap-1">
+              <NumericInput
+                id={`share-${member.id}`}
+                value={shares[member.id] ?? ''}
+                disabled={!canEdit}
+                onChange={e => setShares(prev => ({ ...prev, [member.id]: e.target.value }))}
+              />
+              <span className="text-sm text-muted-foreground">%</span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex items-center justify-between border-t pt-3 text-sm">
+        <span className="text-muted-foreground">{t('property.ownership.total')}</span>
+        <span className={`font-medium tabular-nums ${overAllocated ? 'text-destructive' : ''}`}>
+          {formatPercent(total)}
+        </span>
+      </div>
+
+      {overAllocated && (
+        <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
+          <Warning className="size-4 shrink-0" />
+          {t('property.ownership.overAllocated')}
+        </p>
+      )}
+
+      {!overAllocated && unassigned > 0.01 && (
+        <p className="flex items-start gap-2 rounded-md bg-muted/50 p-3 text-sm text-muted-foreground">
+          <Warning className="mt-0.5 size-4 shrink-0" />
+          {t('property.ownership.unassigned', { percent: formatPercent(unassigned) })}
+        </p>
+      )}
+
+      {update.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {formatApiError(update.error, t, 'property.ownership.saveError')}
+        </p>
+      )}
+
+      {canEdit && (
+        <div className="flex justify-end">
+          <Button size="sm" onClick={save} disabled={update.isPending || overAllocated}>
+            {update.isPending ? t('common.loading') : t('common.save')}
+          </Button>
+        </div>
+      )}
+    </>
+  )
+
+  if (joint) return <div className="space-y-4">{form}</div>
   return (
     <Card>
       <CardHeader className="pb-3">
@@ -110,65 +207,7 @@ function OwnershipForm({ accountId, ownership, rows, canEdit }: {
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">{t('property.ownership.hint')}</p>
-
-        <div className="space-y-2">
-          {rows.map(member => (
-            <div key={member.id} className="flex items-center gap-3">
-              <span
-                className="size-3 shrink-0 rounded-full"
-                style={{ backgroundColor: member.avatarColor }}
-                aria-hidden
-              />
-              <Label htmlFor={`share-${member.id}`} className="flex-1">
-                {member.displayName}
-              </Label>
-              <div className="flex w-28 items-center gap-1">
-                <NumericInput
-                  id={`share-${member.id}`}
-                  value={shares[member.id] ?? ''}
-                  disabled={!canEdit}
-                  onChange={e => setShares(prev => ({ ...prev, [member.id]: e.target.value }))}
-                />
-                <span className="text-sm text-muted-foreground">%</span>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div className="flex items-center justify-between border-t pt-3 text-sm">
-          <span className="text-muted-foreground">{t('property.ownership.total')}</span>
-          <span className={`font-medium tabular-nums ${overAllocated ? 'text-destructive' : ''}`}>
-            {formatPercent(total)}
-          </span>
-        </div>
-
-        {overAllocated && (
-          <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
-            <Warning className="size-4 shrink-0" />
-            {t('property.ownership.overAllocated')}
-          </p>
-        )}
-
-        {!overAllocated && unassigned > 0.01 && (
-          <p className="flex items-start gap-2 rounded-md bg-muted/50 p-3 text-sm text-muted-foreground">
-            <Warning className="mt-0.5 size-4 shrink-0" />
-            {t('property.ownership.unassigned', { percent: formatPercent(unassigned) })}
-          </p>
-        )}
-
-        {update.isError && (
-          <p role="alert" className="text-sm text-destructive">
-            {formatApiError(update.error, t, 'property.ownership.saveError')}
-          </p>
-        )}
-
-        {canEdit && (
-          <div className="flex justify-end">
-            <Button size="sm" onClick={save} disabled={update.isPending || overAllocated}>
-              {update.isPending ? t('common.loading') : t('common.save')}
-            </Button>
-          </div>
-        )}
+        {form}
       </CardContent>
     </Card>
   )

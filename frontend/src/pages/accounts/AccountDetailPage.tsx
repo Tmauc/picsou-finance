@@ -64,6 +64,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   CalendarBlank,
@@ -73,6 +80,7 @@ import {
   TrendUp,
   TrendDown,
   UploadSimple,
+  UsersThree,
 } from '@phosphor-icons/react'
 import { NEGATIVE_AMOUNT_CLASS, signedAmountClass } from '@/lib/money'
 import { useMoney } from '@/hooks/use-money'
@@ -134,6 +142,7 @@ export function AccountDetailPage() {
   const [showEditForm, setShowEditForm] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [showAddTx, setShowAddTx] = useState(false)
+  const [showSharing, setShowSharing] = useState(false)
   const { data: deletionImpact } = useAccountDeletionImpact(showDeleteConfirm ? accountId : null)
 
   const editDefaultValues: Partial<AccountFormData> | undefined = useMemo(() => {
@@ -246,6 +255,7 @@ export function AccountDetailPage() {
     setShowHistory(false)
     setShowEditForm(false)
     setShowDeleteConfirm(false)
+    setShowSharing(false)
     setDeleteAccountError(null)
     setSelectedTicker(null)
     setEditingHolding(null)
@@ -308,6 +318,8 @@ export function AccountDetailPage() {
   const isPeerLoan = account?.type === 'PEER_LOAN'
   const hidesLedger = isLoan || isPeerLoan
   const canStartPeerLoan = account ? CASH_ACCOUNT_TYPES.includes(account.type) : false
+  // Mirrors the backend: a Tricount budget account already holds the member's part only.
+  const canShare = account ? CASH_ACCOUNT_TYPES.includes(account.type) && account.provider !== 'Tricount' : false
   // A freshly bank-synced livret is typed CHECKING until configured, so also surface the
   // section when it already has a config or the detector flagged it as a savings candidate.
   const savingsSuggestion = Array.isArray(savingsSuggestions)
@@ -480,6 +492,12 @@ export function AccountDetailPage() {
                           <CalendarBlank className="size-4" aria-hidden="true" />
                           {t('accounts.snapshots')}
                         </DropdownMenuItem>
+                        {canShare && (
+                          <DropdownMenuItem onSelect={() => setShowSharing(true)}>
+                            <UsersThree className="size-4" aria-hidden="true" />
+                            {t('accounts.sharing.action')}
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuSeparator />
                       </>
                     )}
@@ -744,6 +762,19 @@ export function AccountDetailPage() {
           name={classifyingHolding.name ?? classifyingHolding.ticker}
           onClose={() => setClassifyingHolding(null)}
         />
+      )}
+
+      {/* Joint account: who holds which part */}
+      {account && canShare && (
+        <Dialog open={showSharing} onOpenChange={setShowSharing}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{t('accounts.sharing.title')}</DialogTitle>
+              <DialogDescription>{t('accounts.sharing.hint')}</DialogDescription>
+            </DialogHeader>
+            <OwnershipEditor accountId={account.id} canEdit joint onSaved={() => setShowSharing(false)} />
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* Delete holding confirmation */}
