@@ -7,10 +7,10 @@ production database.
 
 | Reference | Value |
 |---|---|
-| Upstream base of the fork | `3faa5222`, release 1.3.12 |
+| Upstream base of the fork | `bd84b83b`, release 1.3.13 and the three layout and font changes after it |
 | Delivered branch | `mauc` |
 | Images | `ghcr.io/tmauc/picsou-finance:mauc`, `ghcr.io/tmauc/picsou-finance/amundi-auth:mauc` |
-| Added migrations | PostgreSQL `V9171` to `V9179`, SQLite `V9018` to `V9025` |
+| Added migrations | PostgreSQL `V9171` to `V9180`, SQLite `V9018` to `V9026` |
 | New dependencies | none, neither Cargo nor npm |
 | Sent upstream | never: no push, no pull request |
 
@@ -135,6 +135,16 @@ Note: [docs/features/budget.md](docs/features/budget.md).
 - **Price-rise radar**, upcoming yearly renewals and charges smoothed by month
   (`budget/recurring.rs`, `SmoothedChargesCard.tsx`).
 - **12-month balance forecast** with a safety threshold (`budget/forecast.rs`).
+- **Early salaries** (`V9180`, `budget_settings.payday_snap_days`): a salary booked up to 3 days before a
+  payday cycle counts in the cycle it pays (`budget/cycle.rs`). 0 turns it off, and a cycle that starts on
+  the 1st never moves anything.
+- **Exceptional income** (`V9180`, `transaction.is_exceptional`), set from the transaction's detail: out of
+  the savings rates and of the money left to spend, shown apart.
+- **Several subscriptions of one merchant** (`budget/detection.rs`): one series per amount tier of 15%, when
+  they run side by side. A change of price stays one series.
+- **Duplicates and anomalies** (`budget/anomalies.rs`, `AnomaliesCard.tsx`): charges taken twice within 3
+  days and purchases above 2.5 times the median of their category, listed above the categorization inbox.
+  `V9180` `budget_anomaly_dismissal` keeps the ones a member called legitimate.
 
 ## 5. French connectors and net worth
 
@@ -153,8 +163,14 @@ Note: [docs/features/budget.md](docs/features/budget.md).
   worth over a period, split to the cent between savings, loan principal paid, and markets and property,
   with the liquid wealth and the safety cushion in months. `Me` or `Household`.
 - **FIRE simulator** (`pages/analysis/fire.ts`): filled in from the real spending, savings and loans; a
-  loan's payments leave the spending when it ends. Before or after latent tax.
+  loan's payments leave the spending when it ends. Before or after latent tax, at the French rates of 2026
+  (31.4% and 18.6%).
   Note: [docs/features/wealth-attribution.md](docs/features/wealth-attribution.md).
+- **True monthly cost of a property** (`HousingCostCard.tsx`): interest, insurance, property tax and charges
+  on one side, principal repaid on the other, for the member's share or the whole. The tax and the charges
+  are typed and stay in the browser.
+- **Early repayment and renegotiation simulator** (`components/loan/loan-simulation.ts`), on the loan and on
+  its property. It writes nothing.
 - **Real estate gain before the purchase**: the chart no longer shows a loss before the purchase date.
 
 ## 6. Fixes for upstream issues
@@ -179,8 +195,8 @@ but only to an image that knows every migration already applied.
 
 ### Migration inventory
 
-`V9171` to `V9178` are **deployed in production**, the first six under their former numbers `V171` to
-`V176`, and `V9179` ships with the next image: never change their content, not even a comment, because
+`V9171` to `V9179` are **deployed in production**, the first six under their former numbers `V171` to
+`V176`, and `V9180` ships with the next image: never change their content, not even a comment, because
 the checksum is verified at startup.
 
 | PostgreSQL | SQLite | Content | Flyway checksum |
@@ -194,6 +210,7 @@ the checksum is verified at startup.
 | `V9177__account_status_and_envelope_scope` | `V9023` | `account.status`, `account.closed_at`, `budget.scope` | `741542862` |
 | `V9178__tricount_multi_links` | `V9024` | `tricount_entry_transaction` (filled from the existing links), `tricount_entry_rejection` | `-937031009` |
 | `V9179__swile_wallets_and_envelope_kind` | `V9025` | `swile_connection.wallets_json`, `budget.kind`, `budget.rollover_enabled` | `987830529` |
+| `V9180__exceptional_income_payday_snap_and_anomalies` | `V9026` | `transaction.is_exceptional`, `budget_settings.payday_snap_days`, `budget_anomaly_dismissal` | `-270997068` |
 
 ### The V171 collision, solved
 
@@ -229,9 +246,14 @@ know the new numbers.
 5. **Publish**: a rebased branch needs `git push --force-with-lease origin mauc`.
 
 There is nothing left to renumber. A new migration of the fork takes the next number of the range:
-`V9180` for PostgreSQL, `V9026` for SQLite, which `make new-migration NAME=…` picks by itself.
+`V9181` for PostgreSQL, `V9027` for SQLite, which `make new-migration NAME=…` picks by itself.
 
-### Where the fork meets upstream 1.3.12
+### Where the fork meets upstream 1.3.13
+
+Upstream 1.3.13 and what follows it change no backend code and add no migration. They bring the install
+card in Settings, container-query layouts for narrow cards and tablets, and new fonts. `OverviewTab.tsx`,
+`RecurringTab.tsx` and `EnvelopesTab.tsx` take upstream's layout, with the fork's statuses, rollover and
+roll-up badges put back in it.
 
 Upstream lets a recurring payment be edited from its menu (#1282). Its form is filled from
 `rawAmount ?? expectedAmount`: the fork returns `expectedAmount` weighted, and saving that would halve a
@@ -276,6 +298,9 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F26 | Joint bank account synced by both partners without a duplicate | Fork-only | Medium: upstream may guard it in the connectors | none | Keep the fork's |
 | F27 | Joint account read by its co-owner, categories, transfers and envelopes shared | [`#1284`](https://github.com/Cloeille/picsou-finance/issues/1284) | High: upstream plans shared expenses | none | Keep the fork's, read `ledger/transfers.rs` and `budget/repo.rs` again |
 | F28 | Join a Tricount a partner already connected | Fork-only | Low | none | Keep the fork's |
+| F29 | Early salaries and exceptional income | Fork-only | Medium: upstream may rework the pay cycle | `V9180` `budget_settings.payday_snap_days`, `transaction.is_exceptional` | Keep the fork's |
+| F30 | Duplicates and anomalies, several subscriptions per merchant | Fork-only | Medium: `budget/detection.rs` is upstream's | `V9180` `budget_anomaly_dismissal` | Keep the fork's, read `budget/detection.rs` again |
+| F31 | True cost of a property, loan simulator, tax rates of 2026 | Fork-only | Low | none | Keep the fork's, update the rates each year |
 
 Before each sync, read the state of the issues above and the release notes. Then:
 

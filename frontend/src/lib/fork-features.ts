@@ -178,7 +178,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
   },
   {
     id: 'budget',
-    upstream: [null, null, null, null, null, 1284, null, null],
+    upstream: [null, null, null, null, null, 1284, null, null, null, null, null, null],
     title: {
       fr: 'Budget, récurrents et prévisionnel',
       en: 'Budget, recurring payments and forecast',
@@ -195,6 +195,10 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Part personnelle réglable sur chaque transaction, logos des marchands et récurrents ignorés repliés.',
         'Barre unique pour les onglets, la portée et la période, et des enveloppes propres à chaque portée.',
         'Enveloppes fixes suivies par statut, enveloppes variables avec un repère du jour, et report du reste au mois suivant. Elles suivent la période choisie.',
+        'Un salaire versé jusqu’à trois jours avant votre jour de paie compte dans le cycle qu’il finance ; le délai se règle.',
+        'Un revenu marqué exceptionnel (prime, vente) sort du taux d’épargne et du reste à vivre.',
+        'Plusieurs abonnements chez un même marchand sont suivis séparément, chacun à son prix.',
+        'Doublons et dépenses inhabituelles des 90 derniers jours à vérifier, à ouvrir ou à classer comme légitimes.',
       ],
       en: [
         'Type to search every category list, accents ignored.',
@@ -205,6 +209,10 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Your own share on any transaction, merchant logos, and ignored recurring payments folded away.',
         'One toolbar for the tabs, the scope and the period, and separate envelopes for each scope.',
         'Fixed envelopes followed by status, flexible ones with a mark for today, and the leftover carried into the next month. They follow the chosen period.',
+        'A salary paid up to three days before your payday counts in the cycle it pays; the delay can be changed.',
+        'An income marked as exceptional (bonus, sale) leaves the savings rate and the money left to spend.',
+        'Several subscriptions from one merchant are tracked apart, each at its own price.',
+        'Duplicates and unusual expenses of the last 90 days to check, open or mark as legitimate.',
       ],
       de: [
         'Suche per Tastatur in allen Kategorielisten, Akzente werden ignoriert.',
@@ -215,6 +223,10 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Eigener Anteil je Buchung, Händlerlogos und eingeklappte ignorierte Zahlungen.',
         'Eine Leiste für Tabs, Umfang und Zeitraum sowie eigene Envelopes je Umfang.',
         'Fixe Envelopes mit Status, variable mit einer Markierung für heute, und Übertrag des Rests in den nächsten Monat. Sie folgen dem gewählten Zeitraum.',
+        'Ein Gehalt, das bis zu drei Tage vor Ihrem Zahltag eingeht, zählt in dem Zyklus, den es bezahlt; die Frist ist einstellbar.',
+        'Eine als außergewöhnlich markierte Einnahme (Bonus, Verkauf) zählt weder zur Sparquote noch zum verfügbaren Betrag.',
+        'Mehrere Abos bei einem Händler werden getrennt verfolgt, jedes zu seinem Preis.',
+        'Doppelte und ungewöhnliche Ausgaben der letzten 90 Tage zum Prüfen, Öffnen oder als rechtmäßig Markieren.',
       ],
       es: [
         'Búsqueda con el teclado en todas las listas de categorías, sin tener en cuenta los acentos.',
@@ -225,12 +237,16 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Su parte en cada transacción, logotipos de comercios y recurrentes ignorados plegados.',
         'Una sola barra para las pestañas, el ámbito y el periodo, y envelopes propios de cada ámbito.',
         'Envelopes fijos con su estado, variables con una marca del día, y traslado de lo que queda al mes siguiente. Siguen el periodo elegido.',
+        'Un salario ingresado hasta tres días antes de su día de cobro cuenta en el ciclo que paga; el plazo se puede ajustar.',
+        'Un ingreso marcado como excepcional (prima, venta) sale de la tasa de ahorro y del dinero disponible.',
+        'Varias suscripciones de un mismo comercio se siguen por separado, cada una a su precio.',
+        'Duplicados y gastos inusuales de los últimos 90 días para revisar, abrir o marcar como legítimos.',
       ],
     },
   },
   {
     id: 'wealth',
-    upstream: [1277, null, 1281, null, null, null, null],
+    upstream: [1277, null, 1281, null, null, null, null, null, null],
     title: {
       fr: 'Connecteurs et patrimoine',
       en: 'Connectors and net worth',
@@ -246,6 +262,8 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Carte Dettes : capital, intérêts et assurance de chaque mensualité, et coût du crédit à ce jour.',
         'Plus-value immobilière dans l’historique du patrimoine, calculée sur le coût d’achat, frais et travaux compris.',
         'Attribution du patrimoine entre épargne, capital remboursé et marchés, et simulateur d’indépendance financière pour vous ou le foyer.',
+        'Coût réel mensuel d’un bien : intérêts, assurance, taxe foncière et charges d’un côté, capital amorti de l’autre, pour votre part ou pour tout le bien.',
+        'Simulateur de remboursement anticipé et de renégociation du taux ou de l’assurance : économies, mois gagnés, nouvelle mensualité et nouvelle date de fin.',
       ],
       en: [
         'Amundi employee savings: the Amundi-TC portal next to the usual one.',
@@ -255,6 +273,8 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Debts card: principal, interest and insurance of each monthly payment, and the cost of the loan so far.',
         'Property gains in the net-worth history, measured against the purchase cost, fees and works included.',
         'Net worth changes split between savings, loan principal and markets, and a financial independence simulator for you or the household.',
+        'The real monthly cost of a property: interest, insurance, property tax and charges on one side, principal repaid on the other, for your share or all of it.',
+        'A simulator for early repayment and a new rate or insurance: savings, months gained, new payment and new end date.',
       ],
       de: [
         'Amundi-Mitarbeitersparen: das Portal Amundi-TC neben dem üblichen Portal.',
@@ -264,6 +284,8 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Schuldenkarte: Tilgung, Zinsen und Versicherung jeder Monatsrate und die bisherigen Kreditkosten.',
         'Immobiliengewinn im Vermögensverlauf, gemessen an den Kaufkosten samt Nebenkosten und Arbeiten.',
         'Vermögensänderung aufgeteilt in Ersparnis, Tilgung und Märkte, und ein Simulator zur finanziellen Unabhängigkeit für Sie oder den Haushalt.',
+        'Die echten Monatskosten einer Immobilie: Zinsen, Versicherung, Grundsteuer und Nebenkosten auf der einen Seite, Tilgung auf der anderen, für Ihren Anteil oder das Ganze.',
+        'Simulator für vorzeitige Tilgung und neuen Zinssatz oder neue Versicherung: Ersparnis, gewonnene Monate, neue Rate und neues Enddatum.',
       ],
       es: [
         'Ahorro salarial Amundi: el portal Amundi-TC además del habitual.',
@@ -273,6 +295,8 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Tarjeta Deudas: capital, intereses y seguro de cada cuota, y el coste del préstamo hasta hoy.',
         'Plusvalía inmobiliaria en el historial del patrimonio, medida sobre el coste de compra, gastos y obras incluidos.',
         'Evolución del patrimonio repartida entre ahorro, capital amortizado y mercados, y un simulador de independencia financiera para usted o el hogar.',
+        'Coste mensual real de un inmueble: intereses, seguro, impuesto y gastos por un lado, capital amortizado por otro, para su parte o para todo el inmueble.',
+        'Simulador de amortización anticipada y de renegociación del tipo o del seguro: ahorro, meses ganados, nueva cuota y nueva fecha de fin.',
       ],
     },
   },
