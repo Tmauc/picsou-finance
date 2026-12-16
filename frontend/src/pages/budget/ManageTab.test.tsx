@@ -216,6 +216,7 @@ describe('ManageTab — categorization rules', () => {
 describe('ManageTab AI categorization', () => {
   const settings = (aiAvailable: boolean): BudgetSettings => ({
     cycleStartDay: 1,
+    paydaySnapDays: 3,
     logoFetchEnabled: false,
     aiAvailable,
     aiMode: 'SUGGEST',
@@ -242,6 +243,17 @@ describe('ManageTab AI categorization', () => {
     expect(screen.getByText('budget.settings.aiAvailableHint')).toBeInTheDocument()
     expect(screen.getByLabelText('budget.settings.aiModeLabel')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'budget.categorize.aiSettings' })).toBeInTheDocument()
+  })
+
+  it('offers the early salary on a payday cycle only: a calendar month has none', () => {
+    state.settings = settings(true)
+    const { unmount } = render(<MemoryRouter><ManageTab /></MemoryRouter>)
+    expect(screen.queryByLabelText('budget.settings.paydaySnap')).not.toBeInTheDocument()
+    unmount()
+
+    state.settings = { ...settings(true), cycleStartDay: 27 }
+    render(<MemoryRouter><ManageTab /></MemoryRouter>)
+    expect(screen.getByLabelText('budget.settings.paydaySnap')).toHaveTextContent('budget.settings.paydaySnapDays')
   })
 
   // The behaviour menu sat in an inset grey panel, offset from the rest of the card, with the

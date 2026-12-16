@@ -63,6 +63,8 @@ const KINDS: CategoryKind[] = ['INCOME', 'EXPENSE', 'TRANSFER']
 const MATCH_TYPES: RuleMatchType[] = ['COUNTERPARTY', 'KEYWORD']
 const AI_MODES: AiCategorizationMode[] = ['SUGGEST', 'AUTO_HIGH_CONFIDENCE', 'AUTO_ALL']
 const CYCLE_DAYS = Array.from({ length: 28 }, (_, i) => i + 1)
+/** 0 turns it off. */
+const SNAP_DAYS = Array.from({ length: 8 }, (_, i) => i)
 
 // ─── Unified budget preferences ──────────────────────────────────────────────
 
@@ -85,6 +87,7 @@ function BudgetPreferencesCard() {
 
   function save(patch: {
     cycleStartDay?: number
+    paydaySnapDays?: number
     logoFetchEnabled?: boolean
     aiMode?: AiCategorizationMode
     aiConfidenceThreshold?: number
@@ -139,6 +142,34 @@ function BudgetPreferencesCard() {
                 </NativeSelect>
               </div>
             </div>
+
+            {/* Early salary: a calendar month is no payday cycle, so it has none */}
+            {data.cycleStartDay > 1 && (
+              <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-0.5">
+                  <Label htmlFor="payday-snap" className="text-sm font-medium text-foreground">
+                    {t('budget.settings.paydaySnap')}
+                  </Label>
+                  <p className="text-sm text-muted-foreground">{t('budget.settings.paydaySnapHint')}</p>
+                </div>
+                <div className="w-32 shrink-0">
+                  <NativeSelect
+                    id="payday-snap"
+                    value={data.paydaySnapDays}
+                    disabled={update.isPending}
+                    onChange={(e) => save({ paydaySnapDays: Number(e.target.value) })}
+                  >
+                    {SNAP_DAYS.map((d) => (
+                      <option key={d} value={d}>
+                        {d === 0
+                          ? t('budget.settings.paydaySnapOff')
+                          : t('budget.settings.paydaySnapDays', { count: d })}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </div>
+              </div>
+            )}
 
             {/* Brand and bank logos */}
             <div className="flex items-center justify-between gap-4 py-4">

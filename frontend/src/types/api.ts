@@ -2004,8 +2004,16 @@ export interface Transaction {
   personalSharePercent?: number | null
   /** True when the member explicitly set the personal share (prevents auto-sync overwrite). */
   personalShareManual?: boolean
+  /** An income out of the ordinary, left out of the savings rate and the safe-to-spend. */
+  isExceptional?: boolean
   /** The peer loan this row belongs to, if any: hides the link actions, links to the loan. */
   peerLoanLink?: PeerLoanLink | null
+}
+
+/** `PATCH /transactions/:id`: an absent field keeps its value, a null share is the account's. */
+export interface TransactionPatch {
+  personalSharePercent?: number | null
+  isExceptional?: boolean
 }
 
 export interface TransactionRequest {
@@ -2183,6 +2191,8 @@ export type AiCategorizationMode = 'SUGGEST' | 'AUTO_HIGH_CONFIDENCE' | 'AUTO_AL
 
 export interface BudgetSettings {
   cycleStartDay: number
+  /** How many days early a salary may land and still count in the cycle it pays (0 to 7). */
+  paydaySnapDays: number
   logoFetchEnabled: boolean
   /**
    * An AI provider is configured, so "categorize with AI" is offered. There is no switch: the job
@@ -2199,6 +2209,8 @@ export interface BudgetSettings {
 
 export interface BudgetSettingsRequest {
   cycleStartDay: number
+  /** Absent, it keeps its value. */
+  paydaySnapDays?: number
   logoFetchEnabled: boolean
   aiMode: AiCategorizationMode
   aiConfidenceThreshold: number
@@ -2491,12 +2503,16 @@ export interface BudgetInsights {
   safeToSpend: {
     liquidCheckingBalance: number
     upcomingRecurringExpenses: number
+    /** Exceptional income and next cycle's salary still on the accounts, out of `safeToSpend`. */
+    heldBack: number
     safeToSpend: number
     cycleEnd: string
     daysRemainingInCycle: number
     dailySafeToSpend: number
   }
   savings: {
+    /** Left out of both rates. */
+    exceptionalIncome: number
     liquidSavingsRate?: number | null
     hasMortgage: boolean
     mortgagePrincipalAmortized: number

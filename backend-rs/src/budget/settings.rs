@@ -10,7 +10,7 @@ use axum::extract::State;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::cycle;
+use super::cycle::{self, Payday};
 use crate::AppState;
 use crate::auth::Auth;
 use crate::db::DbExec;
@@ -35,6 +35,21 @@ pub async fn cycle_start_day<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::R
     .fetch_optional(db)
     .await?
     .map_or(1, |day| u32::try_from(day).unwrap_or(1)))
+}
+
+/// The member's cycle start day and how early a salary may land, with the defaults of the columns.
+pub async fn payday<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::Result<Payday> {
+    let row: Option<(i16, i16)> = crate::db::query_as(
+        "SELECT cycle_start_day, payday_snap_days FROM budget_settings WHERE member_id = $1",
+    )
+    .bind(member_id)
+    .fetch_optional(db)
+    .await?;
+    let (start_day, snap_days) = row.unwrap_or((1, 3));
+    Ok(Payday {
+        start_day: u32::try_from(start_day).unwrap_or(1),
+        snap_days: u32::try_from(snap_days).unwrap_or(0),
+    })
 }
 
 /// Whether the member opted into online logo fetching; false without a settings row. A pure read.
@@ -76,6 +91,8 @@ pub async fn get_or_create(
 #[serde(rename_all = "camelCase")]
 pub struct BudgetSettingsResponse {
     pub cycle_start_day: i32,
+    /// How many days early a salary may land and still count in the cycle it pays.
+    pub payday_snap_days: i16,
     pub logo_fetch_enabled: bool,
     /// Whether an AI provider is configured, so "categorize with AI" can do something.
     pub ai_available: bool,
@@ -99,6 +116,7 @@ fn response(
     let cycle = cycle::cycle_for(on, u32::try_from(day).unwrap_or(1));
     BudgetSettingsResponse {
         cycle_start_day: day,
+        payday_snap_days: settings.payday_snap_days,
         logo_fetch_enabled: settings.logo_fetch_enabled,
         ai_available,
         ai_mode: settings.ai_mode,
@@ -126,6 +144,8 @@ async fn get(
 pub struct BudgetSettingsRequest {
     #[serde(default)]
     cycle_start_day: Option<i32>,
+    /// Absent, it keeps its value: a client that does not know it must not reset it.
+    payday_snap_days: Option<i16>,
     #[serde(default)]
     logo_fetch_enabled: Option<bool>,
     ai_mode: Option<AiCategorizationMode>,
@@ -140,6 +160,8 @@ impl Validate for BudgetSettingsRequest {
         errors
             .min("cycleStartDay", Some(day), 1)
             .max("cycleStartDay", Some(day), 28)
+            .min("paydaySnapDays", self.payday_snap_days.map(i64::from), 0)
+            .max("paydaySnapDays", self.payday_snap_days.map(i64::from), 7)
             .not_null("aiMode", self.ai_mode.as_ref())
             .min("aiConfidenceThreshold", Some(threshold), 0)
             .max("aiConfidenceThreshold", Some(threshold), 100);
@@ -154,6 +176,7 @@ async fn update(
     let now = state.clock.now();
     let mut settings = get_or_create(&state.db, auth.member_id, now).await?;
     settings.cycle_start_day = i16::try_from(req.cycle_start_day.unwrap_or(0)).unwrap_or(1);
+    settings.payday_snap_days = req.payday_snap_days.unwrap_or(settings.payday_snap_days);
     settings.logo_fetch_enabled = req.logo_fetch_enabled.unwrap_or(false);
     settings.ai_mode = req
         .ai_mode
@@ -162,7 +185,7 @@ async fn update(
     settings.updated_at = now;
     crate::db::query(
         "UPDATE budget_settings SET cycle_start_day = $2, logo_fetch_enabled = $3, \
-         ai_mode = $4, ai_confidence_threshold = $5, updated_at = $6 WHERE id = $1",
+         ai_mode = $4, ai_confidence_threshold = $5, updated_at = $6, payday_snap_days = $7 WHERE id = $1",
     )
     .bind(settings.id)
     .bind(settings.cycle_start_day)
@@ -170,6 +193,7 @@ async fn update(
     .bind(settings.ai_mode)
     .bind(settings.ai_confidence_threshold)
     .bind(now)
+    .bind(settings.payday_snap_days)
     .execute(&state.db)
     .await?;
     Ok(axum::Json(response(

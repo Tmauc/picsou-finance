@@ -372,7 +372,7 @@ pub async fn budget_settings_of_member<'e>(
 ) -> sqlx::Result<Option<BudgetSettings>> {
     crate::db::query_as(
         "SELECT id, member_id, cycle_start_day, logo_fetch_enabled, ai_categorization_enabled, ai_mode, \
-         ai_confidence_threshold, updated_at FROM budget_settings WHERE member_id = $1",
+         ai_confidence_threshold, payday_snap_days, updated_at FROM budget_settings WHERE member_id = $1",
     )
     .bind(member_id)
     .fetch_optional(db)

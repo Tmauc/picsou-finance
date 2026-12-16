@@ -519,3 +519,39 @@ async fn v9178_keeps_every_tricount_link() {
     .unwrap();
     assert_eq!(links, [(1, 901), (1, 902), (2, 903)]);
 }
+
+/// The production path: a database that stopped at V9179 gets V9180 alone, its rows untouched.
+#[tokio::test]
+async fn v9180_upgrades_a_database_that_stopped_at_v9179() {
+    let db = fresh_database().await;
+    let mut conn = connect(&db).await;
+    sqlx::raw_sql(
+        "ALTER TABLE \"transaction\" DROP COLUMN is_exceptional;
+         ALTER TABLE budget_settings DROP COLUMN payday_snap_days;
+         DROP TABLE budget_anomaly_dismissal;
+         DELETE FROM flyway_schema_history WHERE version = '9180';
+         INSERT INTO family_member (id, display_name) VALUES (900, 'Doe');
+         INSERT INTO budget_settings (member_id, cycle_start_day) VALUES (900, 27);
+         INSERT INTO account (id, member_id, name, type, currency, current_balance) VALUES (900, 900, 'Bank', 'CHECKING', 'EUR', 0);
+         INSERT INTO \"transaction\" (id, account_id, date, description, amount, personal_share_percent) VALUES
+             (901, 900, '2026-01-05', 'bonus', 25, 50);",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(
+        flyway::pending(&mut conn).await.unwrap(),
+        ["V9180__exceptional_income_payday_snap_and_anomalies.sql"]
+    );
+    assert_eq!(flyway::migrate(&mut conn).await.unwrap(), 1);
+    assert_eq!(flyway::migrate(&mut conn).await.unwrap(), 0);
+    picsou::db::schema::check(&mut conn).await.unwrap();
+    let row: (bool, bool, i16, i16) = sqlx::query_as(
+        "SELECT t.is_exceptional, t.personal_share_percent = 50, s.cycle_start_day, s.payday_snap_days \
+         FROM \"transaction\" t, budget_settings s WHERE t.id = 901 AND s.member_id = 900",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(row, (false, true, 27, 3));
+}

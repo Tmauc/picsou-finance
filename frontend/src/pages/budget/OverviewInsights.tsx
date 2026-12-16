@@ -48,6 +48,11 @@ function SafeToSpendCard({ safe }: { safe: BudgetInsights['safeToSpend'] }) {
             upcoming: money.amount(safe.upcomingRecurringExpenses),
           })}
         </p>
+        {safe.heldBack > 0 && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t('budget.insights.heldBack', { amount: money.amount(safe.heldBack) })}
+          </p>
+        )}
       </CardContent>
     </Card>
   )
@@ -79,6 +84,13 @@ function SavingsRateCard({ savings }: { savings: BudgetInsights['savings'] }) {
                 {t('budget.insights.savingsRateCapped', { rate: formatPercent(liquidSavingsRate * 100) })}
               </InfoTip>
             )}
+          </p>
+        )}
+        {savings.exceptionalIncome > 0 && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t('budget.insights.exceptionalIncome', {
+              amount: money.amount(savings.exceptionalIncome),
+            })}
           </p>
         )}
         {savings.hasMortgage && patrimonialSavingsRate != null && (

@@ -55,6 +55,7 @@ fn trade(tx_type: TransactionType, ticker: Option<&str>, qty: Option<&str>) -> T
         fees: None,
         personal_share_percent: None,
         personal_share_manual: false,
+        is_exceptional: false,
     }
 }
 

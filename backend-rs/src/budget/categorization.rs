@@ -286,12 +286,16 @@ pub async fn categorize(
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchTransactionRequest {
-    pub personal_share_percent: Option<rust_decimal::Decimal>,
+    /// Absent, the share stays; null gives it back to the account's split.
+    #[serde(default, with = "serde_with::rust::double_option")]
+    pub personal_share_percent: Option<Option<rust_decimal::Decimal>>,
+    /// Absent, the flag stays.
+    pub is_exceptional: Option<bool>,
 }
 
 impl Validate for PatchTransactionRequest {
     fn validate(&self, errors: &mut Errors) {
-        if let Some(share) = self.personal_share_percent
+        if let Some(Some(share)) = self.personal_share_percent
             && (share < rust_decimal::Decimal::ZERO || share > rust_decimal::Decimal::ONE_HUNDRED)
         {
             let message = errors.default_message(
@@ -310,25 +314,34 @@ pub async fn patch_transaction(
     Json(req): Json<PatchTransactionRequest>,
 ) -> AppResult<axum::Json<TransactionResponse>> {
     let member_id = auth.member_id;
-    let normalized = req.personal_share_percent.map(|p| {
-        crate::ledger::decimal::set_scale(p, 4, crate::ledger::decimal::HALF_UP).normalize()
-    });
-    let manual = normalized.is_some();
-
     let mut conn = state.db.begin().await?;
     let mut tx = transactions::find_by_id_and_member(&mut conn, id, member_id)
         .await?
         .ok_or_else(transaction_not_found)?;
+    if let Some(share) = req.personal_share_percent {
+        tx.personal_share_percent = share.map(|p| {
+            crate::ledger::decimal::set_scale(p, 4, crate::ledger::decimal::HALF_UP).normalize()
+        });
+        tx.personal_share_manual = share.is_some();
+    }
+    if let Some(exceptional) = req.is_exceptional {
+        if exceptional && tx.amount <= rust_decimal::Decimal::ZERO {
+            return Err(AppError::BadRequest(
+                "Only an income can be exceptional".to_owned(),
+            ));
+        }
+        tx.is_exceptional = exceptional;
+    }
     crate::db::query(
-        "UPDATE \"transaction\" SET personal_share_percent = $2, personal_share_manual = $3 WHERE id = $1",
+        "UPDATE \"transaction\" SET personal_share_percent = $2, personal_share_manual = $3, \
+         is_exceptional = $4 WHERE id = $1",
     )
     .bind(tx.id)
-    .bind(normalized)
-    .bind(manual)
+    .bind(tx.personal_share_percent)
+    .bind(tx.personal_share_manual)
+    .bind(tx.is_exceptional)
     .execute(&mut conn)
     .await?;
-    tx.personal_share_percent = normalized;
-    tx.personal_share_manual = manual;
     conn.commit().await?;
 
     let refs = Refs::load(&state.db, std::slice::from_ref(&tx)).await?;

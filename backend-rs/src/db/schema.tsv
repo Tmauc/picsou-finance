@@ -130,6 +130,11 @@ column	budget	monthly_limit	numeric
 column	budget	rollover_enabled	bool
 column	budget	scope	varchar
 column	budget	updated_at	timestamptz
+column	budget_anomaly_dismissal	created_at	timestamptz
+column	budget_anomaly_dismissal	fingerprint	varchar
+column	budget_anomaly_dismissal	id	int8
+column	budget_anomaly_dismissal	kind	varchar
+column	budget_anomaly_dismissal	member_id	int8
 column	budget_settings	ai_categorization_enabled	bool
 column	budget_settings	ai_confidence_threshold	int4
 column	budget_settings	ai_mode	varchar
@@ -138,6 +143,7 @@ column	budget_settings	id	int8
 column	budget_settings	kb_version	int4
 column	budget_settings	logo_fetch_enabled	bool
 column	budget_settings	member_id	int8
+column	budget_settings	payday_snap_days	int2
 column	budget_settings	updated_at	timestamptz
 column	categorization_rule	category_id	int8
 column	categorization_rule	created_at	timestamptz
@@ -700,6 +706,7 @@ column	transaction	external_id	varchar
 column	transaction	external_transaction_id	varchar
 column	transaction	fees	numeric
 column	transaction	id	int8
+column	transaction	is_exceptional	bool
 column	transaction	is_manual	bool
 column	transaction	merchant_brand_id	int8
 column	transaction	merchant_label	varchar

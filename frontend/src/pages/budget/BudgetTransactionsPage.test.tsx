@@ -12,7 +12,7 @@ vi.mock('@/features/budget/hooks', () => ({
   useTransactions: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
   useCategories: () => ({ data: [] }),
   useCategorize: () => ({ mutate: vi.fn() }),
-  useUpdateTransactionShare: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  usePatchTransaction: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useMerchantLogoUrl: () => () => null,
 }))
 

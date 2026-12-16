@@ -85,6 +85,11 @@ export const TransactionRow = memo(function TransactionRow({ transaction: tx, lo
                 {t('accounts.manual')}
               </span>
             )}
+            {tx.isExceptional && (
+              <Badge variant="outline" className="shrink-0">
+                {t('transactions.exceptional.badge')}
+              </Badge>
+            )}
             {shareLabel != null && (
               <Badge variant="secondary" className="shrink-0 tabular-nums">
                 {shareLabel}

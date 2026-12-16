@@ -19,6 +19,7 @@ interface TransactionsListProps {
   categories?: Category[]
   onCategorize?: (txId: number, categoryId: number) => void
   onUpdatePersonalShare?: (txId: number, personalSharePercent: number | null) => void | Promise<unknown>
+  onSetExceptional?: (txId: number, isExceptional: boolean) => void | Promise<unknown>
   /** Turns an outgoing transaction into a peer loan. Absent where the action has no route. */
   onCreatePeerLoan?: (tx: Transaction) => void
   /** Whether this row can start a loan; defaults to "any outgoing movement". */
@@ -45,6 +46,7 @@ export function TransactionsList({
   categories,
   onCategorize,
   onUpdatePersonalShare,
+  onSetExceptional,
   onCreatePeerLoan,
   canCreatePeerLoan,
   onAssignRepayment,
@@ -152,6 +154,7 @@ export function TransactionsList({
         categories={categories}
         onCategorize={onCategorize}
         onUpdatePersonalShare={onUpdatePersonalShare}
+        onSetExceptional={onSetExceptional}
         onCreatePeerLoan={onCreatePeerLoan}
         canCreatePeerLoan={canCreatePeerLoan}
         onAssignRepayment={onAssignRepayment}

@@ -176,6 +176,7 @@ export const mockBudgets: Budget[] = [
 
 export const mockBudgetSettings: BudgetSettings = {
   cycleStartDay: 1,
+  paydaySnapDays: 3,
   logoFetchEnabled: false,
   aiAvailable: true,
   aiMode: 'AUTO_HIGH_CONFIDENCE',
@@ -692,12 +693,12 @@ export function mockInsights(period: CashflowPeriod): BudgetInsights {
   const rate = (saved: number) => (income > 0 ? saved / income : null)
   return {
     safeToSpend: {
-      liquidCheckingBalance: 1840, upcomingRecurringExpenses: 320, safeToSpend: 1520,
+      liquidCheckingBalance: 1840, upcomingRecurringExpenses: 320, heldBack: 0, safeToSpend: 1520,
       cycleEnd: isoDate(CYCLE_END), daysRemainingInCycle,
       dailySafeToSpend: Math.round((1520 / daysRemainingInCycle) * 100) / 100,
     },
     savings: {
-      liquidSavingsRate: rate(net), hasMortgage: true, mortgagePrincipalAmortized: principal,
+      exceptionalIncome: 0, liquidSavingsRate: rate(net), hasMortgage: true, mortgagePrincipalAmortized: principal,
       patrimonialSavingsRate: rate(net + principal),
     },
     topMerchants: [

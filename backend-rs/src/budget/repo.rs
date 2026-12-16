@@ -6,10 +6,11 @@
 
 use std::collections::HashMap;
 
+use super::cycle::Payday;
 use super::lens::{Lens, Perimeter, RowAmount};
 use crate::AppState;
 use crate::db::{Db, DbFromRow};
-use chrono::NaiveDate;
+use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
 
 use crate::db::DbExec;
@@ -186,12 +187,15 @@ pub async fn member_between<'e>(
 pub(super) struct Movement {
     pub id: i64,
     pub account_id: i64,
+    /// The day it counts on: the day it was booked, except for a salary that landed early.
     pub date: NaiveDate,
+    pub booked: NaiveDate,
     pub amount: Decimal,
     native_currency: String,
     category_id: Option<i64>,
     pub external_id: Option<String>,
     personal_share_percent: Option<Decimal>,
+    pub is_exceptional: bool,
 }
 
 impl Movement {
@@ -234,7 +238,7 @@ pub(super) async fn movements(
     if account_ids.is_empty() {
         return Ok((Vec::new(), Refs::empty()));
     }
-    const FIELDS: &str = "t.id, t.account_id, t.date, t.amount, t.native_currency, t.category_id, t.external_id, t.personal_share_percent";
+    const FIELDS: &str = "t.id, t.account_id, t.date, t.date AS booked, t.amount, t.native_currency, t.category_id, t.external_id, t.personal_share_percent, t.is_exceptional";
     let sql = match selection {
         Selection::All => format!(
             "SELECT {FIELDS} {} WHERE t.account_id = ANY($1) AND a.hidden = false AND a.status <> 'ARCHIVED' AND t.budget_neutral = false \
@@ -248,9 +252,10 @@ pub(super) async fn movements(
             member_join()
         ),
     };
+    let window = PaydayWindow::load(&state.db, member_id, from, to).await?;
     let mut rows = crate::db::query_as::<Movement>(&sql)
         .bind(&account_ids)
-        .bind(from)
+        .bind(window.booked_from())
         .bind(to)
         .fetch_all(&state.db)
         .await?;
@@ -278,7 +283,76 @@ pub(super) async fn movements(
         rows.iter().filter_map(|t| t.category_id).collect(),
     )
     .await?;
+    for row in &mut rows {
+        row.date = window.counts_on(row.date, row.amount, row.category(&refs), &refs);
+    }
+    rows.retain(|row| window.takes(row.date));
     Ok((rows, refs))
+}
+
+/// The slug of the category the paydays are read from, with its sub-categories.
+const SALARY_SLUG: &str = "salaire";
+
+/// A range of days read with the member's payday: over whole cycles, a salary that landed a few
+/// days early leaves the cycle that ends for the one it pays. Any other range keeps every row it
+/// was booked in.
+pub(super) struct PaydayWindow {
+    payday: Payday,
+    from: NaiveDate,
+    to: NaiveDate,
+    whole_cycles: bool,
+}
+
+impl PaydayWindow {
+    pub async fn load(
+        db: &Db,
+        member_id: i64,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> sqlx::Result<Self> {
+        let payday = super::settings::payday(db, member_id).await?;
+        Ok(Self {
+            payday,
+            from,
+            to,
+            whole_cycles: payday.whole_cycles(from, to),
+        })
+    }
+
+    /// The first booking day to read: the salaries the range takes from the cycle before it.
+    pub fn booked_from(&self) -> NaiveDate {
+        if !self.whole_cycles {
+            return self.from;
+        }
+        self.from
+            .checked_sub_days(Days::new(self.payday.snap_days.into()))
+            .unwrap_or(self.from)
+    }
+
+    pub fn counts_on(
+        &self,
+        booked: NaiveDate,
+        amount: Decimal,
+        category: Option<&Category>,
+        refs: &Refs,
+    ) -> NaiveDate {
+        let is_salary = |c: &Category| c.slug.as_deref() == Some(SALARY_SLUG);
+        let salary = category.is_some_and(|c| {
+            is_salary(c)
+                || c.parent_id
+                    .and_then(|id| refs.by_id(id))
+                    .is_some_and(is_salary)
+        });
+        if salary && amount > Decimal::ZERO {
+            self.payday.salary_day(booked)
+        } else {
+            booked
+        }
+    }
+
+    pub fn takes(&self, counted: NaiveDate) -> bool {
+        !self.whole_cycles || (counted >= self.from && counted <= self.to)
+    }
 }
 
 /// Signed sum per category of the member within [from, to], in euros, as `lens` weighs them. A row

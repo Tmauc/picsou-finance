@@ -28,6 +28,7 @@ import type {
   SpendingByCategoryResponse,
   SpendingDetailResponse,
   Transaction,
+  TransactionPatch,
   UncategorizedTransaction,
 } from '@/types/api'
 
@@ -87,8 +88,8 @@ export const budgetApi = {
     api.get<UncategorizedTransaction[]>('/transactions/uncategorized').then(r => r.data),
   categorize: (id: number, data: CategorizeRequest) =>
     api.put(`/transactions/${id}/category`, data),
-  updatePersonalShare: (id: number, personalSharePercent: number | null) =>
-    api.patch<Transaction>(`/transactions/${id}`, { personalSharePercent }).then(r => r.data),
+  patchTransaction: (id: number, patch: TransactionPatch) =>
+    api.patch<Transaction>(`/transactions/${id}`, patch).then(r => r.data),
   /** Start an async AI categorization job (202 + AiJobStatus). */
   startCategorizeAi: () =>
     api.post<AiJobStatus>('/transactions/categorize-ai').then(r => r.data),

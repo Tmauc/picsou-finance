@@ -13,7 +13,7 @@ use super::categories::require;
 use super::cycle::CashflowPeriod;
 use super::lens::{Lens, Perimeter, RowAmount};
 use super::params::Params;
-use super::repo::{self, Movement, Refs, Selection};
+use super::repo::{self, Movement, PaydayWindow, Refs, Selection};
 use super::{jdec, settings};
 use crate::AppState;
 use crate::auth::Auth;
@@ -783,11 +783,12 @@ pub async fn category_detail_request(
     ids.extend(children.iter().map(|c| c.id));
     let perimeter = Perimeter::load(&state.db, member_id, req.lens).await?;
     let bridge = perimeter.categories(state, member_id).await?;
+    let window = PaydayWindow::load(&state.db, member_id, from, to).await?;
     let mut rows = repo::accounts_in_categories_between(
         &state.db,
         &perimeter.account_ids(),
         &bridge.with_foreign(&ids),
-        from,
+        window.booked_from(),
         to,
     )
     .await?;
@@ -810,6 +811,7 @@ pub async fn category_detail_request(
     }
     repo::amounts_in_eur(&*state.ledger.prices, state.clock.today(), &mut rows).await;
     let refs = Refs::load(&state.db, &rows).await?;
+    rows.retain(|tx| window.takes(window.counts_on(tx.date, tx.amount, refs.category(tx), &refs)));
     let kb = state.ledger.knowledge_base(&state.db).await?;
     let mut total = Decimal::ZERO;
     let mut per_child: HashMap<i64, (Decimal, i32)> = HashMap::new();

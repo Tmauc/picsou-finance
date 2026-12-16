@@ -239,3 +239,44 @@ describe('TransactionDetailSheet personal share editor', () => {
     await waitFor(() => expect(onUpdatePersonalShare).toHaveBeenCalledWith(88, null))
   })
 })
+
+describe('TransactionDetailSheet exceptional income', () => {
+  const NAME = { name: 'transactions.exceptional.title' }
+
+  function sheet(tx: Partial<Transaction>, onSetExceptional?: (id: number, on: boolean) => Promise<unknown>) {
+    return render(
+      <TransactionDetailSheet
+        transaction={{ ...transaction('2026-10-02'), ...tx }}
+        open
+        onClose={vi.fn()}
+        onSetExceptional={onSetExceptional}
+      />,
+    )
+  }
+
+  it('saves the flag on the spot and puts it back when the save fails', async () => {
+    const save = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('offline'))
+    sheet({}, save)
+    const toggle = screen.getByRole('switch', NAME)
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(save).toHaveBeenLastCalledWith(1, true)
+    expect(toggle).toBeChecked()
+
+    fireEvent.click(toggle)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(save).toHaveBeenLastCalledWith(1, false)
+    expect(toggle).toBeChecked()
+  })
+
+  it('is offered on a budgeted income only', () => {
+    const save = vi.fn()
+    for (const tx of [{ amount: -10 }, { budgetNeutral: true }]) {
+      const { unmount } = sheet(tx, save)
+      expect(screen.queryByRole('switch', NAME)).not.toBeInTheDocument()
+      unmount()
+    }
+    sheet({})
+    expect(screen.queryByRole('switch', NAME)).not.toBeInTheDocument()
+  })
+})

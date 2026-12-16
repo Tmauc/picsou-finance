@@ -6,6 +6,7 @@ import { ArrowDownLeft, Coins, PencilSimple, Trash } from '@phosphor-icons/react
 import type { Category, Transaction } from '@/types/api'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { ExceptionalIncomeSwitch } from '@/components/shared/ExceptionalIncomeSwitch'
 import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,6 +32,8 @@ interface TransactionDetailSheetProps {
   categories?: Category[]
   onCategorize?: (txId: number, categoryId: number) => void
   onUpdatePersonalShare?: (txId: number, personalSharePercent: number | null) => void | Promise<unknown>
+  /** Offered on an income that counts in the budget. */
+  onSetExceptional?: (txId: number, isExceptional: boolean) => void | Promise<unknown>
   onCreatePeerLoan?: (tx: Transaction) => void
   /** Whether this row can start a loan; defaults to "any outgoing movement". */
   canCreatePeerLoan?: (tx: Transaction) => boolean
@@ -56,6 +59,7 @@ export function TransactionDetailSheet({
   categories,
   onCategorize,
   onUpdatePersonalShare,
+  onSetExceptional,
   onCreatePeerLoan,
   canCreatePeerLoan,
   onAssignRepayment,
@@ -326,6 +330,17 @@ export function TransactionDetailSheet({
           <span className="font-medium">{tx.category}</span>
         </div>
       ) : null}
+
+      {onSetExceptional && tx.amount > 0 && !tx.budgetNeutral && (
+        <>
+          <Separator />
+          <ExceptionalIncomeSwitch
+            key={tx.id}
+            exceptional={tx.isExceptional ?? false}
+            onChange={(isExceptional) => onSetExceptional(tx.id, isExceptional)}
+          />
+        </>
+      )}
 
       {/* Per-transaction personal share */}
       {canEditPersonalShare && (

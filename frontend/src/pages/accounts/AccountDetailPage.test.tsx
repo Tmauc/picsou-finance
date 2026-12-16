@@ -67,7 +67,7 @@ vi.mock('@/features/savings/hooks', () => ({
 vi.mock('@/features/budget/hooks', () => ({
   useCategories: hooks.useCategories,
   useCategorize: hooks.useCategorize,
-  useUpdateTransactionShare: () => mutation(),
+  usePatchTransaction: () => mutation(),
   useMerchantLogoUrl: hooks.useMerchantLogoUrl,
 }))
 vi.mock('react-i18next', () => ({

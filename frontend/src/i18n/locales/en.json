@@ -206,7 +206,12 @@
     },
     "viewAll": "View all transactions",
     "deleteTitle": "Delete transaction",
-    "deleteConfirm": "Delete this transaction? This action cannot be undone."
+    "deleteConfirm": "Delete this transaction? This action cannot be undone.",
+    "exceptional": {
+      "title": "Exceptional income",
+      "hint": "A bonus, a 13th month or a one-off refund: left out of the savings rate and of what is left to live on.",
+      "badge": "Exceptional"
+    }
   },
   "accounts": {
     "sharing": {
@@ -1558,7 +1563,12 @@
       },
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
-      "error": "Couldn't load settings."
+      "error": "Couldn't load settings.",
+      "paydaySnap": "Early salary",
+      "paydaySnapHint": "A salary that lands just before the cycle, because of a weekend or a holiday, counts in the cycle it pays.",
+      "paydaySnapOff": "Never",
+      "paydaySnapDays_one": "{{count}} day",
+      "paydaySnapDays_other": "{{count}} days"
     },
     "scope": {
       "label": "Scope",
@@ -1639,7 +1649,9 @@
       "visits_other": "{{count}} purchases",
       "vsPrevious": "{{delta}} vs the previous period",
       "savingsRateCapped": "Spending is more than twice the income received over the period: some income may still be due. Exact rate: {{rate}}.",
-      "savingsRateLabel": "About the savings rate"
+      "savingsRateLabel": "About the savings rate",
+      "heldBack": "{{amount}} set apart: exceptional income or next cycle's salary.",
+      "exceptionalIncome": "+{{amount}} exceptional, not counted"
     },
     "forecast": {
       "title": "12-month balance forecast",

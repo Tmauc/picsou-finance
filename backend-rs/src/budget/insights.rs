@@ -8,7 +8,7 @@ use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
 use serde::Serialize;
 
-use super::cycle::{self, CashflowPeriod};
+use super::cycle::{self, CashflowPeriod, CycleRange};
 use super::flow::Sides;
 use super::lens::{Lens, Perimeter};
 use super::params::{Params, PeriodRequest};
@@ -20,7 +20,7 @@ use crate::auth::Auth;
 use crate::db::DbFromRow;
 use crate::error::AppResult;
 use crate::ledger::decimal::{HALF_UP, divide};
-use crate::ledger::model::AccountType;
+use crate::ledger::model::{AccountType, AssetClass};
 use crate::ledger::{liabilities, loans, merchants};
 use crate::routes::Routes;
 
@@ -39,6 +39,11 @@ pub struct SafeToSpend {
     /// The recurring charges still due before the cycle ends, as a positive amount.
     #[serde(with = "jdec")]
     pub upcoming_recurring_expenses: Decimal,
+    /// What the checking accounts hold that is not to live on until the cycle ends: the
+    /// exceptional income of the cycle and a salary that landed early, less what was set aside
+    /// since. Already out of `safe_to_spend`.
+    #[serde(with = "jdec")]
+    pub held_back: Decimal,
     #[serde(with = "jdec")]
     pub safe_to_spend: Decimal,
     pub cycle_end: NaiveDate,
@@ -48,11 +53,14 @@ pub struct SafeToSpend {
     pub daily_safe_to_spend: Decimal,
 }
 
-/// Rates are fractions of the income; absent without any.
+/// Rates are fractions of the income less the exceptional one; absent without any.
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavingsRates {
+    /// The period's income flagged as exceptional, which neither rate counts.
+    #[serde(with = "jdec")]
+    pub exceptional_income: Decimal,
     #[serde(with = "jdec::option")]
     pub liquid_savings_rate: Option<Decimal>,
     pub has_mortgage: bool,
@@ -86,6 +94,44 @@ pub struct InsightsResponse {
     pub top_merchants: Vec<TopMerchant>,
 }
 
+/// The money on the checking accounts that the rest of the cycle must not count on. What left
+/// them for savings from the day it came is no longer there to hold back.
+async fn held_back(
+    state: &AppState,
+    member_id: i64,
+    lens: Lens,
+    cycle: CycleRange,
+) -> AppResult<Decimal> {
+    let today = state.clock.today();
+    let (rows, refs) =
+        repo::movements(state, member_id, lens, cycle.start, today, Selection::All).await?;
+    let checking: Vec<&Movement> = rows
+        .iter()
+        .filter(|tx| {
+            refs.accounts.get(&tx.account_id).is_some_and(|a| {
+                a.is_live() && AssetClass::of(a.account_type) == AssetClass::Current
+            })
+        })
+        .collect();
+    let (transfers, others): (Vec<_>, Vec<_>) =
+        checking.into_iter().partition(|tx| tx.is_transfer(&refs));
+    // An early salary already counts on the day after the cycle.
+    let kept: Vec<_> = others
+        .into_iter()
+        .filter(|tx| tx.is_exceptional || tx.date > cycle.end)
+        .collect();
+    let Some(since) = kept.iter().map(|tx| tx.booked).min() else {
+        return Ok(Decimal::ZERO);
+    };
+    let moved: Decimal = transfers
+        .iter()
+        .filter(|tx| tx.booked >= since)
+        .map(|tx| tx.amount)
+        .sum();
+    let kept: Decimal = kept.iter().map(|tx| tx.amount).sum();
+    Ok((kept + moved.min(Decimal::ZERO)).max(Decimal::ZERO))
+}
+
 async fn safe_to_spend(state: &AppState, member_id: i64, lens: Lens) -> AppResult<SafeToSpend> {
     let today = state.clock.today();
     let day = settings::cycle_start_day(&state.db, member_id).await?;
@@ -105,11 +151,13 @@ async fn safe_to_spend(state: &AppState, member_id: i64, lens: Lens) -> AppResul
         .filter(|amount| *amount < Decimal::ZERO)
         .sum();
     let upcoming = jdec::negate(ahead + late);
-    let safe = balance - upcoming;
+    let held_back = held_back(state, member_id, lens, cycle).await?;
+    let safe = balance - upcoming - held_back;
     let days_remaining = days_left + 1;
     Ok(SafeToSpend {
         liquid_checking_balance: balance,
         upcoming_recurring_expenses: upcoming,
+        held_back,
         safe_to_spend: safe,
         cycle_end: cycle.end,
         days_remaining_in_cycle: days_remaining,
@@ -262,8 +310,13 @@ pub async fn compute(
         repo::movements(state, member_id, req.lens, from, to, Selection::All).await?;
 
     let mut sides = Sides::default();
+    let mut exceptional_income = Decimal::ZERO;
     for tx in rows.iter().filter(|tx| !tx.is_transfer(&refs)) {
-        sides.add(tx, &refs);
+        if tx.is_exceptional {
+            exceptional_income += tx.amount;
+        } else {
+            sides.add(tx, &refs);
+        }
     }
     let totals = sides.settle();
     let net = totals.total_income - totals.total_expense;
@@ -311,6 +364,7 @@ pub async fn compute(
     Ok(InsightsResponse {
         safe_to_spend: safe_to_spend(state, member_id, req.lens).await?,
         savings: SavingsRates {
+            exceptional_income,
             liquid_savings_rate: rate(net),
             has_mortgage,
             mortgage_principal_amortized: principal,

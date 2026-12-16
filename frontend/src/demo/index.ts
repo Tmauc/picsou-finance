@@ -2324,6 +2324,10 @@ handlers.set(key('PUT', '/transactions/:id/category'), (config, { id }) => {
   categorizeDemoTransaction(Number(id), categoryId)
   return {}
 })
+handlers.set(key('PATCH', '/transactions/:id'), (config, { id }) => {
+  const row = mockTransactionSearch({}).find((tx) => tx.id === Number(id))
+  return row ? Object.assign(row, JSON.parse(config.data || '{}')) : {}
+})
 
 // The budget ledger on the main checking account: the rows the Spending pages and the review
 // inbox summarize, so a search over any period lists what they count.
@@ -2380,6 +2384,7 @@ handlers.set(key('PUT', '/budget/settings'), (config) => {
   demoBudgetSettings = {
     ...demoBudgetSettings,
     cycleStartDay: body.cycleStartDay ?? demoBudgetSettings.cycleStartDay,
+    paydaySnapDays: body.paydaySnapDays ?? demoBudgetSettings.paydaySnapDays,
     logoFetchEnabled: body.logoFetchEnabled ?? demoBudgetSettings.logoFetchEnabled,
     aiMode: body.aiMode ?? demoBudgetSettings.aiMode,
     aiConfidenceThreshold: body.aiConfidenceThreshold ?? demoBudgetSettings.aiConfidenceThreshold,

@@ -15,7 +15,7 @@ import {
 import { extractErrorMessage } from '@/lib/errors'
 import { useMerchantLogoUrl } from '@/features/budget/hooks'
 import { useTransactions } from '@/features/budget/hooks'
-import { useCategories, useCategorize, useUpdateTransactionShare } from '@/features/budget/hooks'
+import { useCategories, useCategorize, usePatchTransaction } from '@/features/budget/hooks'
 import { useAccounts } from '@/features/accounts/hooks'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -50,7 +50,7 @@ export function BudgetTransactionsPage() {
   const { data: categories } = useCategories()
   const { data: transactions, isLoading, isError, refetch } = useTransactions({ from, to, accountId, categoryId })
   const categorizeMutation = useCategorize()
-  const updateShareMutation = useUpdateTransactionShare()
+  const patchTransaction = usePatchTransaction()
   const createPeerLoan = useCreatePeerLoanFromTransaction()
   const assignRepayment = useAssignPeerLoanRepayment()
   const openLoans = useOpenPeerLoans()
@@ -61,7 +61,11 @@ export function BudgetTransactionsPage() {
   }
 
   function handleUpdatePersonalShare(txId: number, personalSharePercent: number | null) {
-    return updateShareMutation.mutateAsync({ id: txId, personalSharePercent })
+    return patchTransaction.mutateAsync({ id: txId, personalSharePercent })
+  }
+
+  function handleSetExceptional(txId: number, isExceptional: boolean) {
+    return patchTransaction.mutateAsync({ id: txId, isExceptional })
   }
 
   return (
@@ -122,6 +126,7 @@ export function BudgetTransactionsPage() {
           categories={categories}
           onCategorize={handleCategorize}
           onUpdatePersonalShare={handleUpdatePersonalShare}
+          onSetExceptional={handleSetExceptional}
           onCreatePeerLoan={setPeerLoanTx}
           canCreatePeerLoan={(tx) => tx.amount < 0
             && !!accounts?.find(a => a.id === tx.accountId && CASH_ACCOUNT_TYPES.includes(a.type))}

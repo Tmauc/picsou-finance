@@ -174,3 +174,4 @@
 174	9177	account status and envelope scope	SQL	V9177__account_status_and_envelope_scope.sql	741542862	t
 175	9178	tricount multi links	SQL	V9178__tricount_multi_links.sql	-937031009	t
 176	9179	swile wallets and envelope kind	SQL	V9179__swile_wallets_and_envelope_kind.sql	987830529	t
+177	9180	exceptional income payday snap and anomalies	SQL	V9180__exceptional_income_payday_snap_and_anomalies.sql	-270997068	t

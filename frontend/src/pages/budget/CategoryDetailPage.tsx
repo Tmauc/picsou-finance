@@ -12,7 +12,7 @@ import {
   useCategories,
   useCategorize,
   useMerchantLogoUrl,
-  useUpdateTransactionShare,
+  usePatchTransaction,
 } from '@/features/budget/hooks'
 import type { ChildSpend } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
@@ -59,14 +59,18 @@ export function CategoryDetailPage() {
   const logoUrlFor = useMerchantLogoUrl()
   const { data: categories } = useCategories()
   const categorizeMutation = useCategorize()
-  const updateShareMutation = useUpdateTransactionShare()
+  const patchTransaction = usePatchTransaction()
 
   function handleCategorize(txId: number, categoryId: number) {
     categorizeMutation.mutate({ id: txId, data: { categoryId, createRule: false } })
   }
 
   function handleUpdatePersonalShare(txId: number, personalSharePercent: number | null) {
-    return updateShareMutation.mutateAsync({ id: txId, personalSharePercent })
+    return patchTransaction.mutateAsync({ id: txId, personalSharePercent })
+  }
+
+  function handleSetExceptional(txId: number, isExceptional: boolean) {
+    return patchTransaction.mutateAsync({ id: txId, isExceptional })
   }
 
   const backLink = <BackLink to="/budget/spending" />
@@ -145,6 +149,7 @@ export function CategoryDetailPage() {
               categories={categories}
               onCategorize={handleCategorize}
               onUpdatePersonalShare={handleUpdatePersonalShare}
+              onSetExceptional={handleSetExceptional}
             />
           )}
         </>

@@ -176,6 +176,26 @@ the member who moved it. `me` and `household` envelopes are never shared.
   and an edited one keeps its own, which is how the MCP tools leave them alone. The form hides the
   rollover of a fixed envelope and turns it off.
 
+### Payday and early salaries (`budget/cycle.rs`)
+
+`cycle_start_day` (1 to 28) already makes a cycle run from payday to payday. `payday_snap_days` (`V9180`,
+0 to 7, 3 by default) adds what it lacked: a bank pays before a weekend or a holiday, which left one cycle
+with two salaries and the next with none.
+
+- A credit in the `salaire` category, or one of its sub-categories, booked within that many days before
+  a cycle starts counts on the first day of that cycle. Any other row, and a salary with no category yet,
+  counts on the day it was booked. The row itself never changes: lists show the bank's date.
+- It applies to ranges made of whole cycles (cashflow, flow, category detail, averages) and to the
+  buckets of a longer range. A range that cuts a cycle, such as the year to date, keeps the booking days.
+- On day 1 the cycle is the calendar month, not a payday: nothing moves, and the setting is hidden.
+- A `PUT /api/budget/settings` without `paydaySnapDays` keeps the stored value.
+
+### Exceptional income (`transaction.is_exceptional`, `V9180`)
+
+`PATCH /api/transactions/{id}` takes `isExceptional` next to `personalSharePercent`; an absent field keeps
+its value, and only a positive amount can be flagged (400 otherwise). The flag changes the overview
+insights only: cashflow, flow and averages still count the income.
+
 ### Overview insights (`budget/insights.rs`)
 
 `GET /api/budget/insights` takes the period and scope of the other views.
@@ -184,9 +204,12 @@ the member who moved it. `me` and `household` envelopes are never shared.
   charges due until the cycle ends, over the days left, today included. A detected charge whose date
   passed without showing up on the account still counts; one entered by hand does not, since its
   date never moves.
+- **`heldBack`** is already out of it: the exceptional income of the cycle and a salary that landed for
+  the next one, less the net transfers that left the `CHECKING` accounts since the first of them came. What
+  was spent from a bonus is not told apart, so it lowers the safe-to-spend like any other expense.
 - A savings rate under -100% shows as `< -100 %`, the exact one in a tooltip: before the pay day the
   cycle has spending and hardly any income, and the figure means nothing.
-- **Savings rates** are fractions of the period's income. The second one adds the principal of the
+- **Savings rates** are fractions of the period's income, less `exceptionalIncome`. The second one adds the principal of the
   loan installments due so far, from the amortization schedule of every `LOAN` account in scope,
   weighted by share. It assumes the installment is booked as an expense: filed under a transfer, it
   already left the spending and its principal counts twice.

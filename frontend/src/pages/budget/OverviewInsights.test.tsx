@@ -25,12 +25,14 @@ const insights: BudgetInsights = {
   safeToSpend: {
     liquidCheckingBalance: 1500,
     upcomingRecurringExpenses: 430,
+    heldBack: 0,
     safeToSpend: 1070,
     cycleEnd: '2026-01-31',
     daysRemainingInCycle: 17,
     dailySafeToSpend: 62.94,
   },
   savings: {
+    exceptionalIncome: 0,
     liquidSavingsRate: 0.8,
     hasMortgage: true,
     mortgagePrincipalAmortized: 50,
@@ -60,6 +62,21 @@ describe('OverviewInsights', () => {
     renderInsights()
     expect(screen.getByText(/1,070/)).toBeInTheDocument()
     expect(screen.getByText(/budget\.insights\.perDay .*62\.94 17/)).toBeInTheDocument()
+  })
+
+  it('says which income it left out, and nothing when there is none', () => {
+    const { unmount } = renderInsights()
+    expect(screen.queryByText(/heldBack|exceptionalIncome/)).not.toBeInTheDocument()
+    unmount()
+
+    state.data = {
+      ...insights,
+      safeToSpend: { ...insights.safeToSpend, heldBack: 321 },
+      savings: { ...insights.savings, exceptionalIncome: 654 },
+    }
+    renderInsights()
+    expect(screen.getByText(/budget\.insights\.heldBack .*321/)).toBeInTheDocument()
+    expect(screen.getByText(/budget\.insights\.exceptionalIncome .*654/)).toBeInTheDocument()
   })
 
   it('leaves the money left out of a past period', () => {

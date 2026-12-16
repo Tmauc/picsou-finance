@@ -528,19 +528,21 @@ pub struct Transaction {
     pub personal_share_percent: Option<Decimal>,
     /// True when the member explicitly set the personal share; prevents automated syncs from overwriting it.
     pub personal_share_manual: bool,
+    /// An income out of the ordinary (a bonus, a 13th month): no part of what the member lives on.
+    pub is_exceptional: bool,
 }
 
 pub(crate) const TRANSACTION_COLUMNS: &str = "t.id, t.account_id, t.date, t.description, t.amount, t.type, \
     t.category, t.category_id, t.category_manual, t.counterparty, t.merchant_label, t.merchant_brand_id, \
     t.ai_suggested_category_id, t.ai_confidence, t.external_id, t.recurring_series_id, t.native_currency, \
     t.created_at, t.is_manual, t.budget_neutral, t.external_transaction_id, t.tx_type, t.ticker, t.name, \
-    t.quantity, t.price_per_unit, t.fees, t.personal_share_percent, t.personal_share_manual";
+    t.quantity, t.price_per_unit, t.fees, t.personal_share_percent, t.personal_share_manual, t.is_exceptional";
 
 pub(crate) const TRANSACTION_RETURNING: &str = "id, account_id, date, description, amount, type, \
     category, category_id, category_manual, counterparty, merchant_label, merchant_brand_id, \
     ai_suggested_category_id, ai_confidence, external_id, recurring_series_id, native_currency, \
     created_at, is_manual, budget_neutral, external_transaction_id, tx_type, ticker, name, \
-    quantity, price_per_unit, fees, personal_share_percent, personal_share_manual";
+    quantity, price_per_unit, fees, personal_share_percent, personal_share_manual, is_exceptional";
 
 /// A transaction to insert: every column but the id.
 #[derive(Debug, Clone, PartialEq)]
@@ -750,6 +752,8 @@ pub struct BudgetSettings {
     pub ai_categorization_enabled: bool,
     pub ai_mode: AiCategorizationMode,
     pub ai_confidence_threshold: i32,
+    /// 0 to 7 (smallint).
+    pub payday_snap_days: i16,
     pub updated_at: DateTime<Utc>,
 }
 

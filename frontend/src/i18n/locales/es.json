@@ -4114,7 +4114,12 @@
     },
     "viewAll": "View all transactions",
     "deleteTitle": "Eliminar transacción",
-    "deleteConfirm": "¿Eliminar esta transacción? Esta acción no se puede deshacer."
+    "deleteConfirm": "¿Eliminar esta transacción? Esta acción no se puede deshacer.",
+    "exceptional": {
+      "title": "Ingreso excepcional",
+      "hint": "Prima, paga extra o reembolso puntual: fuera de la tasa de ahorro y de lo que queda para vivir.",
+      "badge": "Excepcional"
+    }
   },
   "budget": {
     "surtitle": "FINANCES",
@@ -4488,7 +4493,12 @@
       },
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
-      "error": "No se pudieron cargar los ajustes."
+      "error": "No se pudieron cargar los ajustes.",
+      "paydaySnap": "Nómina anticipada",
+      "paydaySnapHint": "Una nómina que llega justo antes del ciclo, por un fin de semana o un festivo, cuenta en el ciclo que paga.",
+      "paydaySnapOff": "Nunca",
+      "paydaySnapDays_one": "{{count}} día",
+      "paydaySnapDays_other": "{{count}} días"
     },
     "scope": {
       "label": "Ámbito",
@@ -4569,7 +4579,9 @@
       "visits_other": "{{count}} compras",
       "vsPrevious": "{{delta}} respecto al período anterior",
       "savingsRateCapped": "Los gastos superan el doble de los ingresos recibidos en el período: puede que falten ingresos por llegar. Tasa exacta: {{rate}}.",
-      "savingsRateLabel": "Acerca de la tasa de ahorro"
+      "savingsRateLabel": "Acerca de la tasa de ahorro",
+      "heldBack": "{{amount}} aparte: ingreso excepcional o nómina del ciclo siguiente.",
+      "exceptionalIncome": "+{{amount}} excepcionales, no contados"
     },
     "forecast": {
       "title": "Previsión de saldo a 12 meses",

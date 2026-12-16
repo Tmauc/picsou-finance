@@ -1631,6 +1631,7 @@ mod tests {
             fees: None,
             personal_share_percent: None,
             personal_share_manual: false,
+            is_exceptional: false,
         }
     }
 
@@ -1671,6 +1672,7 @@ mod tests {
             fees: None,
             personal_share_percent: None,
             personal_share_manual: false,
+            is_exceptional: false,
         }
     }
 

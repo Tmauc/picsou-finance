@@ -45,6 +45,36 @@ pub fn cycle_for(date: NaiveDate, cycle_start_day: u32) -> CycleRange {
     CycleRange { start, end }
 }
 
+/// The day the member's cycles start, and how many days early a salary may land and still count
+/// in the cycle it pays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Payday {
+    pub start_day: u32,
+    pub snap_days: u32,
+}
+
+impl Payday {
+    /// The day a salary counts on. A payday on a weekend or a holiday lands a few days early, just
+    /// before the cycle it pays, which would leave one cycle with two salaries and the next with
+    /// none: it counts on the first day of that next cycle. Calendar months are no payday cycle
+    /// and never move one.
+    pub fn salary_day(self, date: NaiveDate) -> NaiveDate {
+        if self.start_day == 1 {
+            return date;
+        }
+        match cycle_for(date, self.start_day).end.succ_opt() {
+            Some(next) if (next - date).num_days() <= i64::from(self.snap_days) => next,
+            _ => date,
+        }
+    }
+
+    /// Whether [from, to] is made of whole cycles: only those can trade a salary with the cycle
+    /// next to them.
+    pub fn whole_cycles(self, from: NaiveDate, to: NaiveDate) -> bool {
+        cycle_for(from, self.start_day).start == from && cycle_for(to, self.start_day).end == to
+    }
+}
+
 /// The last `months` cycles complete before `today`, newest first, none older than the one
 /// holding `first`: what precedes the first movement is no month without spending.
 pub fn complete_since(
@@ -169,6 +199,24 @@ mod tests {
     #[should_panic(expected = "cycleStartDay must be between 1 and 28")]
     fn rejects_out_of_range_start_day() {
         cycle_for(d("2026-01-05"), 29);
+    }
+
+    #[test]
+    fn an_early_salary_counts_in_the_cycle_it_pays() {
+        let payday = |start_day, snap_days| Payday {
+            start_day,
+            snap_days,
+        };
+        // 27 June 2026 is a Saturday: the bank pays on the Friday, or earlier.
+        assert_eq!(payday(27, 3).salary_day(d("2026-06-26")), d("2026-06-27"));
+        assert_eq!(payday(27, 3).salary_day(d("2026-06-24")), d("2026-06-27"));
+        assert_eq!(payday(27, 3).salary_day(d("2026-06-23")), d("2026-06-23"));
+        assert_eq!(payday(27, 3).salary_day(d("2026-06-27")), d("2026-06-27"));
+        assert_eq!(payday(27, 0).salary_day(d("2026-06-26")), d("2026-06-26"));
+        assert_eq!(payday(2, 3).salary_day(d("2026-12-31")), d("2027-01-02"));
+        assert_eq!(payday(1, 3).salary_day(d("2026-06-30")), d("2026-06-30"));
+        assert!(payday(27, 3).whole_cycles(d("2026-05-27"), d("2026-07-26")));
+        assert!(!payday(27, 3).whole_cycles(d("2026-01-01"), d("2026-07-26")));
     }
 
     #[test]

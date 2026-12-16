@@ -66,6 +66,9 @@ const V9024_TRICOUNT_MULTI_LINKS: &str = include_str!("migrations/V9024__tricoun
 const V9025_SWILE_WALLETS_AND_ENVELOPE_KIND: &str =
     include_str!("migrations/V9025__swile_wallets_and_envelope_kind.sql");
 
+const V9026_EXCEPTIONAL_INCOME_PAYDAY_SNAP_AND_ANOMALIES: &str =
+    include_str!("migrations/V9026__exceptional_income_payday_snap_and_anomalies.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -311,6 +314,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "swile wallets and envelope kind",
             sql: V9025_SWILE_WALLETS_AND_ENVELOPE_KIND,
             checksum: sha256_checksum(V9025_SWILE_WALLETS_AND_ENVELOPE_KIND),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "9026",
+            description: "exceptional income payday snap and anomalies",
+            sql: V9026_EXCEPTIONAL_INCOME_PAYDAY_SNAP_AND_ANOMALIES,
+            checksum: sha256_checksum(V9026_EXCEPTIONAL_INCOME_PAYDAY_SNAP_AND_ANOMALIES),
             mode: MigrationMode::Transactional,
         },
     ]

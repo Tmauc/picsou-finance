@@ -13,6 +13,7 @@ import type {
   RecurringSeriesRequest,
   RecurringStatus,
   RuleMatchType,
+  TransactionPatch,
 } from '@/types/api'
 import { QUERY_STALE_TIMES } from '@/lib/constants'
 
@@ -157,11 +158,11 @@ export function useCategorize() {
   })
 }
 
-export function useUpdateTransactionShare() {
+export function usePatchTransaction() {
   const queryClient = useQueryClient()
   return useInvalidatingMutation({
-    mutationFn: ({ id, personalSharePercent }: { id: number; personalSharePercent: number | null }) =>
-      budgetApi.updatePersonalShare(id, personalSharePercent),
+    mutationFn: ({ id, ...patch }: { id: number } & TransactionPatch) =>
+      budgetApi.patchTransaction(id, patch),
     onSuccess: () => {
       void invalidateAccountTransactions(queryClient)
     },

@@ -136,6 +136,8 @@ pub struct TransactionResponse {
     pub personal_share_percent: Option<Decimal>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub personal_share_manual: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_exceptional: bool,
     pub peer_loan_link: Option<PeerLoanLink>,
 }
 
@@ -176,6 +178,7 @@ impl TransactionResponse {
             budget_neutral: tx.budget_neutral,
             personal_share_percent: tx.personal_share_percent.map(|d| d.normalize()),
             personal_share_manual: tx.personal_share_manual,
+            is_exceptional: tx.is_exceptional,
             peer_loan_link,
         }
     }

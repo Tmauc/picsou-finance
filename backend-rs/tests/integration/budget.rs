@@ -214,7 +214,7 @@ async fn settings_are_created_on_first_read_and_validated() {
     let s = c.get("/api/budget/settings").await;
     assert_eq!(
         s,
-        json!({"cycleStartDay": 1, "logoFetchEnabled": false, "aiAvailable": false,
+        json!({"cycleStartDay": 1, "paydaySnapDays": 3, "logoFetchEnabled": false, "aiAvailable": false,
         "aiMode": "AUTO_HIGH_CONFIDENCE", "aiConfidenceThreshold": 75,
         "currentCycleStart": "2026-01-01", "currentCycleEnd": "2026-01-31"})
     );
@@ -233,6 +233,21 @@ async fn settings_are_created_on_first_read_and_validated() {
         .await;
     assert_eq!(r.json()["currentCycleStart"], "2025-12-25");
     assert_eq!(r.json()["currentCycleEnd"], "2026-01-24");
+    for (sent, status, kept) in [
+        (json!(8), 422, 3),
+        (json!(0), 200, 0),
+        (Value::Null, 200, 0),
+    ] {
+        let r = c
+            .client
+            .put("/api/budget/settings")
+            .json(&json!({"cycleStartDay": 25, "paydaySnapDays": sent, "aiMode": "SUGGEST"}))
+            .send()
+            .await;
+        assert_eq!(r.status, status, "{}", r.text());
+        let stored = c.get("/api/budget/settings").await;
+        assert_eq!(stored["paydaySnapDays"], kept, "{sent}: absent keeps it");
+    }
     let r = c
         .client
         .put("/api/budget/settings")
@@ -4011,4 +4026,143 @@ async fn a_closed_account_keeps_its_spending_and_leaves_what_is_left_to_live_on(
     // The market cost 300 a month over the window, two of the three months on the closed account.
     let market = &couple["windows"][0]["categories"][0];
     assert_eq!(amount(&market["monthlyAmount"]), d("300"), "{couple}");
+}
+
+/// The id of a category the member was given at the start.
+async fn seeded(c: &Ctx, name: &str) -> i64 {
+    let all = c.get("/api/categories").await;
+    all.as_array()
+        .unwrap()
+        .iter()
+        .find(|category| category["name"] == name)
+        .unwrap_or_else(|| panic!("no {name} category"))["id"]
+        .as_i64()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_early_salary_counts_in_the_cycle_it_pays() {
+    let mut c = ctx().await;
+    let bank = c.account("Bank", AccountType::Checking).await;
+    let salary = seeded(&c, "Salaire").await;
+    // Today is the 15th of January 2026: the cycle runs from 27 December to 26 January.
+    let settings = |snap: i32| json!({"cycleStartDay": 27, "paydaySnapDays": snap, "aiMode": "SUGGEST", "aiConfidenceThreshold": 75});
+    let set = async |c: &Ctx, snap: i32| {
+        let r = c
+            .client
+            .put("/api/budget/settings")
+            .json(&settings(snap))
+            .send()
+            .await;
+        assert_eq!(r.status, 200, "{}", r.text());
+    };
+    set(&c, 3).await;
+    c.tx(&bank, "2025-11-27", "2000", "Acme", Some(salary))
+        .await;
+    // 27 December is a Saturday.
+    c.tx(&bank, "2025-12-26", "2100", "Acme", Some(salary))
+        .await;
+    c.tx(&bank, "2025-12-26", "40", "Flea market", None).await;
+    c.tx(&bank, "2025-12-23", "5", "Acme", Some(salary)).await;
+
+    let november = "/api/cashflow?anchor=2025-12-01";
+    assert_eq!(amount(&c.get(november).await["income"]), d("2045"));
+    let current = c.get("/api/cashflow").await;
+    assert_eq!(amount(&current["income"]), d("2100"), "{current}");
+    let detail = c.get(&format!("/api/spending/category/{salary}")).await;
+    assert_eq!(amount(&detail["total"]), d("2100"), "{detail}");
+    // The row itself keeps the day the bank gave it.
+    assert_eq!(detail["transactions"][0]["date"], "2025-12-26");
+    let flow = c.get("/api/cashflow/flow").await;
+    assert_eq!(amount(&flow["income"]), d("2100"), "{flow}");
+    // Over the whole history each cycle has its one salary, and nothing is lost.
+    let all = c.get("/api/cashflow?period=ALL").await;
+    assert_eq!(amount(&all["income"]), d("4145"), "{all}");
+    let buckets: Vec<Decimal> = all["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| amount(&b["income"]))
+        .collect();
+    assert_eq!(buckets, [d("2045"), d("2100")]);
+
+    set(&c, 0).await;
+    assert_eq!(amount(&c.get(november).await["income"]), d("4145"));
+    assert_eq!(amount(&c.get("/api/cashflow").await["income"]), d("0"));
+
+    // A salary for the next cycle is no money for the days left in this one.
+    c.app.clock.set(
+        "2026-01-24T10:00:00Z"
+            .parse()
+            .expect("an instant of the last days of the cycle"),
+    );
+    // The session of the 15th has expired.
+    c.client = c.app.login("alice", "password-1234").await;
+    set(&c, 3).await;
+    let before = c.get("/api/budget/insights").await["safeToSpend"].clone();
+    c.tx(&bank, "2026-01-24", "700", "Acme", Some(salary)).await;
+    let after = c.get("/api/budget/insights").await["safeToSpend"].clone();
+    assert_eq!(amount(&before["heldBack"]), d("0"));
+    assert_eq!(amount(&after["heldBack"]), d("700"), "{after}");
+}
+
+#[tokio::test]
+async fn an_exceptional_income_leaves_the_savings_rate_and_the_safe_to_spend() {
+    let c = ctx().await;
+    c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+    let bank = c.account("Bank", AccountType::Checking).await;
+    let livret = c.account("Livret", AccountType::LivretA).await;
+    let salary = seeded(&c, "Salaire").await;
+    let moves = c.category("Moves", "TRANSFER", None).await;
+    c.tx(&bank, "2026-01-02", "2000", "Acme", Some(salary))
+        .await;
+    let spent = c.tx(&bank, "2026-01-03", "-1500", "Rent", None).await;
+    // Set aside before the bonus came: it says nothing about the bonus.
+    c.tx(&bank, "2026-01-04", "-100", "Livret", Some(moves))
+        .await;
+    let bonus = c.tx(&bank, "2026-01-05", "800", "Acme", Some(salary)).await;
+    let patch = async |client: &Client, id: i64, body: Value| {
+        client
+            .patch(&format!("/api/transactions/{id}"))
+            .json(&body)
+            .send()
+            .await
+    };
+
+    let flag = json!({"isExceptional": true});
+    assert_eq!(patch(&bob, bonus, flag.clone()).await.status, 404);
+    assert_eq!(patch(&c.client, spent, flag.clone()).await.status, 400);
+    // A change of one field leaves the other alone.
+    let shared = patch(&c.client, bonus, json!({"personalSharePercent": 50})).await;
+    assert!(shared.json().get("isExceptional").is_none());
+    let flagged = patch(&c.client, bonus, flag).await.json();
+    assert_eq!(flagged["isExceptional"], true);
+    assert_eq!(num(&flagged["personalSharePercent"]), "50");
+    let reset = patch(&c.client, bonus, json!({"personalSharePercent": null})).await;
+    assert_eq!(reset.json()["isExceptional"], true);
+    assert!(reset.json().get("personalSharePercent").is_none());
+
+    let insights = c.get("/api/budget/insights").await;
+    let savings = &insights["savings"];
+    assert_eq!(amount(&savings["exceptionalIncome"]), d("800"));
+    assert_eq!(amount(&savings["liquidSavingsRate"]), d("0.25"));
+    let safe = &insights["safeToSpend"];
+    assert_eq!(amount(&safe["heldBack"]), d("800"));
+    assert_eq!(amount(&safe["safeToSpend"]), d("200"), "{safe}");
+    // It stays an income in the cashflow.
+    assert_eq!(amount(&c.get("/api/cashflow").await["income"]), d("2800"));
+
+    // What went to savings since is no longer on the checking account to hold back.
+    c.tx(&bank, "2026-01-06", "-600", "Livret", Some(moves))
+        .await;
+    c.tx(&livret, "2026-01-06", "600", "Bank", Some(moves))
+        .await;
+    let safe = c.get("/api/budget/insights").await["safeToSpend"].clone();
+    assert_eq!(amount(&safe["heldBack"]), d("200"), "{safe}");
+
+    let off = patch(&c.client, bonus, json!({"isExceptional": false})).await;
+    assert!(off.json().get("isExceptional").is_none());
+    let savings = c.get("/api/budget/insights").await["savings"].clone();
+    assert_eq!(amount(&savings["exceptionalIncome"]), d("0"));
 }

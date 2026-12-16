@@ -13,7 +13,7 @@ import {
   useCategories,
   useCategorize,
   useMerchantLogoUrl,
-  useUpdateTransactionShare,
+  usePatchTransaction,
 } from '@/features/budget/hooks'
 import { useHistory } from '@/features/history/hooks'
 import { NetWorthChart } from '@/components/shared/NetWorthChart'
@@ -137,7 +137,7 @@ export function AccountDetailPage() {
   const { data: savingsSuggestions } = useSavingsSuggestions()
   const { data: categories } = useCategories()
   const categorizeMutation = useCategorize()
-  const updateShareMutation = useUpdateTransactionShare()
+  const patchTransaction = usePatchTransaction()
   const logoUrlFor = useMerchantLogoUrl()
 
   const [showHistory, setShowHistory] = useState(false)
@@ -423,7 +423,10 @@ export function AccountDetailPage() {
             categories={categories}
             onCategorize={isOwner ? handleCategorize : undefined}
             onUpdatePersonalShare={isOwner ? (txId, personalSharePercent) =>
-              updateShareMutation.mutateAsync({ id: txId, personalSharePercent })
+              patchTransaction.mutateAsync({ id: txId, personalSharePercent })
+            : undefined}
+            onSetExceptional={isOwner ? (txId, isExceptional) =>
+              patchTransaction.mutateAsync({ id: txId, isExceptional })
             : undefined}
             onCreatePeerLoan={isOwner ? setPeerLoanTx : undefined}
             onAssignRepayment={isOwner ? setRepaymentTx : undefined}

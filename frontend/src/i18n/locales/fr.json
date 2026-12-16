@@ -206,7 +206,12 @@
     },
     "viewAll": "Voir toutes les transactions",
     "deleteTitle": "Supprimer la transaction",
-    "deleteConfirm": "Supprimer cette transaction ? Cette action est irréversible."
+    "deleteConfirm": "Supprimer cette transaction ? Cette action est irréversible.",
+    "exceptional": {
+      "title": "Revenu exceptionnel",
+      "hint": "Prime, 13e mois ou remboursement ponctuel : hors du taux d'épargne et du reste à vivre.",
+      "badge": "Exceptionnel"
+    }
   },
   "accounts": {
     "sharing": {
@@ -1558,7 +1563,12 @@
       },
       "aiThresholdLabel": "Seuil de confiance",
       "aiThresholdHint": "En dessous de ce seuil, l'intelligence artificielle propose une suggestion sans l'appliquer.",
-      "error": "Impossible de charger les réglages."
+      "error": "Impossible de charger les réglages.",
+      "paydaySnap": "Salaire en avance",
+      "paydaySnapHint": "Un salaire versé juste avant le cycle, à cause d'un week-end ou d'un jour férié, compte dans le cycle qu'il paie.",
+      "paydaySnapOff": "Jamais",
+      "paydaySnapDays_one": "{{count}} jour",
+      "paydaySnapDays_other": "{{count}} jours"
     },
     "scope": {
       "label": "Périmètre",
@@ -1639,7 +1649,9 @@
       "visits_other": "{{count}} achats",
       "vsPrevious": "{{delta}} par rapport à la période précédente",
       "savingsRateCapped": "Les dépenses dépassent le double des revenus reçus sur la période : des revenus sont peut-être encore attendus. Taux exact : {{rate}}.",
-      "savingsRateLabel": "À propos du taux d’épargne"
+      "savingsRateLabel": "À propos du taux d’épargne",
+      "heldBack": "{{amount}} mis à part : revenu exceptionnel ou salaire du cycle suivant.",
+      "exceptionalIncome": "+{{amount}} exceptionnels, non comptés"
     },
     "forecast": {
       "title": "Prévision de solde sur 12 mois",

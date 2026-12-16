@@ -4114,7 +4114,12 @@
     },
     "viewAll": "View all transactions",
     "deleteTitle": "Transaktion löschen",
-    "deleteConfirm": "Diese Transaktion löschen? Diese Aktion kann nicht rückgängig gemacht werden."
+    "deleteConfirm": "Diese Transaktion löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "exceptional": {
+      "title": "Außerordentliche Einnahme",
+      "hint": "Bonus, 13. Monatsgehalt oder einmalige Erstattung: zählt weder zur Sparquote noch zum verfügbaren Betrag.",
+      "badge": "Außerordentlich"
+    }
   },
   "budget": {
     "surtitle": "FINANCES",
@@ -4488,7 +4493,12 @@
       },
       "aiThresholdLabel": "Confidence threshold",
       "aiThresholdHint": "Below this, the AI leaves a suggestion instead of applying the category.",
-      "error": "Einstellungen konnten nicht geladen werden."
+      "error": "Einstellungen konnten nicht geladen werden.",
+      "paydaySnap": "Früher Gehaltseingang",
+      "paydaySnapHint": "Ein Gehalt, das wegen eines Wochenendes oder Feiertags kurz vor dem Zyklus eingeht, zählt zum Zyklus, für den es gezahlt wird.",
+      "paydaySnapOff": "Nie",
+      "paydaySnapDays_one": "{{count}} Tag",
+      "paydaySnapDays_other": "{{count}} Tage"
     },
     "scope": {
       "label": "Umfang",
@@ -4569,7 +4579,9 @@
       "visits_other": "{{count}} Einkäufe",
       "vsPrevious": "{{delta}} gegenüber dem vorherigen Zeitraum",
       "savingsRateCapped": "Die Ausgaben sind mehr als doppelt so hoch wie die im Zeitraum erhaltenen Einnahmen: Einnahmen stehen womöglich noch aus. Genaue Quote: {{rate}}.",
-      "savingsRateLabel": "Über die Sparquote"
+      "savingsRateLabel": "Über die Sparquote",
+      "heldBack": "{{amount}} zurückgelegt: außerordentliche Einnahme oder Gehalt des nächsten Zyklus.",
+      "exceptionalIncome": "+{{amount}} außerordentlich, nicht eingerechnet"
     },
     "forecast": {
       "title": "Saldoprognose für 12 Monate",

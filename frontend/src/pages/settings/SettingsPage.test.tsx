@@ -47,6 +47,7 @@ vi.mock('@/hooks/use-money', () => ({
 const budgetHooksState = {
   settings: {
     cycleStartDay: 5,
+    paydaySnapDays: 3,
     logoFetchEnabled: false,
     aiAvailable: true,
     aiMode: 'AUTO_HIGH_CONFIDENCE',
@@ -92,6 +93,7 @@ describe('SettingsPage', () => {
   beforeEach(() => {
     budgetHooksState.settings = {
       cycleStartDay: 5,
+      paydaySnapDays: 3,
       logoFetchEnabled: false,
       aiAvailable: true,
       aiMode: 'AUTO_HIGH_CONFIDENCE',
