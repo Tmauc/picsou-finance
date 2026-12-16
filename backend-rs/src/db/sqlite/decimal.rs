@@ -350,6 +350,8 @@ pub fn pg_numeric_column_scale(sql: &str, col_name: &str) -> Option<u32> {
         | "low_value"
         | "price_per_sqm"
         | "agency_fees"
+        | "annual_property_tax"
+        | "monthly_charges"
         | "notary_fees"
         | "purchase_price"
         | "rental_income"

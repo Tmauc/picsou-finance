@@ -100,9 +100,11 @@ the owner's. The loan part comes from the last paid instalment of each linked lo
 (`GET /api/accounts/{id}/loan-summary`); a repaid loan counts for nothing. Figures read in the loan's own
 currency.
 
-Property tax and charges are typed for the whole property and kept in `localStorage` on this device, like
-the other amounts of `stored-amount.ts`: signing out clears them. The toggle shows the member's part or
-100%, each loan by its own share, which can differ from the share of the property.
+Property tax (`real_estate_metadata.annual_property_tax`) and charges (`monthly_charges`, both `>= 0`) are
+stored for the whole property through `PUT /accounts/{id}/real-estate`. Owners edit and save them from the
+card; co-owners read them and can still switch between their share and 100%, each loan weighted by its own
+share, which can differ from the share of the property. Omitting the two fields on a metadata update keeps
+the stored values; sending `null` clears them.
 
 ### Data sources
 

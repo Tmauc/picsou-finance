@@ -159,7 +159,13 @@ export function PropertyDetailSection({ account }: PropertyDetailSectionProps) {
       {/* Not before the loans are read: a cost without their interest would be wrong. */}
       {line && !loanSummaries.isLoading && (
         <>
-          <HousingCostCard accountId={account.id} sharePercent={line.sharePercent} loans={loans} />
+          <HousingCostCard
+            accountId={account.id}
+            metadata={metadata}
+            canEdit={isOwner}
+            sharePercent={line.sharePercent}
+            loans={loans}
+          />
           <LoanSimulatorCard loans={loans} />
         </>
       )}

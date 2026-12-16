@@ -4564,7 +4564,8 @@
       "charges": "Charges",
       "taxField": "Taxe foncière annuelle",
       "chargesField": "Charges mensuelles",
-      "note": "Les chiffres du prêt sont ceux de la dernière échéance payée. La taxe foncière et les charges valent pour tout le bien et restent sur cet appareil."
+      "savedFeedback": "Enregistré",
+      "note": "Les chiffres du prêt sont ceux de la dernière échéance payée. La taxe foncière et les charges valent pour tout le bien."
     }
   },
   "export": {

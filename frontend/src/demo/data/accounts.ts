@@ -267,6 +267,8 @@ export const mockAccounts: Account[] = [
       valuationMode: 'ESTIMATED',
       lastValuedAt: monthStartFromToday(0),
       rentalIncome: 0,
+      annualPropertyTax: 1440,
+      monthlyCharges: 95,
     },
   },
   {

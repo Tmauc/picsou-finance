@@ -75,6 +75,8 @@ export interface RealEstateMetadata {
   /** Date of the newest valuation (`YYYY-MM-DD`), or null if the property was never valued. */
   lastValuedAt: string | null
   rentalIncome: number | null
+  annualPropertyTax?: number | null
+  monthlyCharges?: number | null
 }
 
 export interface PropertyAdjustment {
@@ -513,6 +515,8 @@ export interface RealEstateMetadataRequest {
   energyClass?: string | null
   valuationMode?: ValuationMode
   rentalIncome?: number | null
+  annualPropertyTax?: number | null
+  monthlyCharges?: number | null
 }
 
 export interface DebtRequest {

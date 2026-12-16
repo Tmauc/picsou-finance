@@ -59,6 +59,12 @@ pub struct RealEstateMetadataRequest {
     energy_class: Option<String>,
     valuation_mode: Option<ValuationMode>,
     rental_income: Option<Decimal>,
+    /// Absent keeps the stored value; explicit null clears it.
+    #[serde(default, with = "serde_with::rust::double_option")]
+    annual_property_tax: Option<Option<Decimal>>,
+    /// Absent keeps the stored value; explicit null clears it.
+    #[serde(default, with = "serde_with::rust::double_option")]
+    monthly_charges: Option<Option<Decimal>>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -108,6 +114,8 @@ impl ValidateAt for RealEstateMetadataRequest {
             ("surfaceArea", self.surface_area),
             ("landArea", self.land_area),
             ("rentalIncome", self.rental_income),
+            ("annualPropertyTax", self.annual_property_tax.flatten()),
+            ("monthlyCharges", self.monthly_charges.flatten()),
         ] {
             check.decimal_min(field, value, "0", true);
         }
@@ -189,6 +197,8 @@ pub async fn update_real_estate(
         energy_class: None,
         valuation_mode: ValuationMode::Estimated,
         rental_income: Some(Decimal::ZERO),
+        annual_property_tax: None,
+        monthly_charges: None,
     });
     m.purchase_price = req.purchase_price.unwrap_or_default();
     m.purchase_date = req.purchase_date;
@@ -231,6 +241,12 @@ pub async fn update_real_estate(
     m.energy_class = req.energy_class.clone();
     m.valuation_mode = req.valuation_mode.unwrap_or(ValuationMode::Estimated);
     m.rental_income = Some(req.rental_income.unwrap_or(Decimal::ZERO));
+    if let Some(annual_property_tax) = req.annual_property_tax {
+        m.annual_property_tax = annual_property_tax;
+    }
+    if let Some(monthly_charges) = req.monthly_charges {
+        m.monthly_charges = monthly_charges;
+    }
 
     // A property described but never valued starts at what was paid for it.
     let cost_basis = m.cost_basis();
@@ -256,24 +272,26 @@ async fn save_real_estate(
          insee_code, latitude, longitude, ban_id, geocode_score, geocoded_at, surface_area, land_area, \
          construction_year, rooms, bedrooms, bathrooms, floor_number, floors_total, has_elevator, garage_count, \
          parking_count, has_garden, has_terrace, has_balcony, energy_class, valuation_mode, rental_income, \
-         created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, \
-         $38, $38) ON CONFLICT (account_id) DO UPDATE SET purchase_price = EXCLUDED.purchase_price, \
-         purchase_date = EXCLUDED.purchase_date, agency_fees = EXCLUDED.agency_fees, \
-         notary_fees = EXCLUDED.notary_fees, works_cost = EXCLUDED.works_cost, \
-         property_type = EXCLUDED.property_type, category = EXCLUDED.category, \
-         description = EXCLUDED.description, address = EXCLUDED.address, postal_code = EXCLUDED.postal_code, \
-         city = EXCLUDED.city, country = EXCLUDED.country, insee_code = EXCLUDED.insee_code, \
-         latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude, ban_id = EXCLUDED.ban_id, \
-         geocode_score = EXCLUDED.geocode_score, geocoded_at = EXCLUDED.geocoded_at, \
-         surface_area = EXCLUDED.surface_area, land_area = EXCLUDED.land_area, \
-         construction_year = EXCLUDED.construction_year, rooms = EXCLUDED.rooms, bedrooms = EXCLUDED.bedrooms, \
-         bathrooms = EXCLUDED.bathrooms, floor_number = EXCLUDED.floor_number, \
-         floors_total = EXCLUDED.floors_total, has_elevator = EXCLUDED.has_elevator, \
-         garage_count = EXCLUDED.garage_count, parking_count = EXCLUDED.parking_count, \
-         has_garden = EXCLUDED.has_garden, has_terrace = EXCLUDED.has_terrace, \
-         has_balcony = EXCLUDED.has_balcony, energy_class = EXCLUDED.energy_class, \
-         valuation_mode = EXCLUDED.valuation_mode, rental_income = EXCLUDED.rental_income, updated_at = EXCLUDED.updated_at",
+         annual_property_tax, monthly_charges, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, \
+         $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, \
+         $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $40) ON CONFLICT (account_id) DO UPDATE SET \
+         purchase_price = EXCLUDED.purchase_price, purchase_date = EXCLUDED.purchase_date, \
+         agency_fees = EXCLUDED.agency_fees, notary_fees = EXCLUDED.notary_fees, \
+         works_cost = EXCLUDED.works_cost, property_type = EXCLUDED.property_type, \
+         category = EXCLUDED.category, description = EXCLUDED.description, address = EXCLUDED.address, \
+         postal_code = EXCLUDED.postal_code, city = EXCLUDED.city, country = EXCLUDED.country, \
+         insee_code = EXCLUDED.insee_code, latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude, \
+         ban_id = EXCLUDED.ban_id, geocode_score = EXCLUDED.geocode_score, \
+         geocoded_at = EXCLUDED.geocoded_at, surface_area = EXCLUDED.surface_area, \
+         land_area = EXCLUDED.land_area, construction_year = EXCLUDED.construction_year, \
+         rooms = EXCLUDED.rooms, bedrooms = EXCLUDED.bedrooms, bathrooms = EXCLUDED.bathrooms, \
+         floor_number = EXCLUDED.floor_number, floors_total = EXCLUDED.floors_total, \
+         has_elevator = EXCLUDED.has_elevator, garage_count = EXCLUDED.garage_count, \
+         parking_count = EXCLUDED.parking_count, has_garden = EXCLUDED.has_garden, \
+         has_terrace = EXCLUDED.has_terrace, has_balcony = EXCLUDED.has_balcony, \
+         energy_class = EXCLUDED.energy_class, valuation_mode = EXCLUDED.valuation_mode, \
+         rental_income = EXCLUDED.rental_income, annual_property_tax = EXCLUDED.annual_property_tax, \
+         monthly_charges = EXCLUDED.monthly_charges, updated_at = EXCLUDED.updated_at",
     )
     .bind(m.account_id)
     .bind(m.member_id)
@@ -312,6 +330,8 @@ async fn save_real_estate(
     .bind(&m.energy_class)
     .bind(m.valuation_mode)
     .bind(m.rental_income)
+    .bind(m.annual_property_tax)
+    .bind(m.monthly_charges)
     .bind(at)
     .execute(db)
     .await?;

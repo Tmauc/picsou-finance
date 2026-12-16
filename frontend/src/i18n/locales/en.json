@@ -4564,7 +4564,8 @@
       "charges": "Charges",
       "taxField": "Property tax, per year",
       "chargesField": "Charges, per month",
-      "note": "Loan figures are those of the last instalment paid. Property tax and charges are for the whole property and stay on this device."
+      "savedFeedback": "Saved",
+      "note": "Loan figures are those of the last instalment paid. Property tax and charges are for the whole property."
     }
   },
   "export": {

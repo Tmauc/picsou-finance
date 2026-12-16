@@ -496,6 +496,7 @@ column	property_valuation	valued_at	date
 column	real_estate_metadata	account_id	int8
 column	real_estate_metadata	address	varchar
 column	real_estate_metadata	agency_fees	numeric
+column	real_estate_metadata	annual_property_tax	numeric
 column	real_estate_metadata	ban_id	varchar
 column	real_estate_metadata	bathrooms	int2
 column	real_estate_metadata	bedrooms	int2
@@ -521,6 +522,7 @@ column	real_estate_metadata	land_area	numeric
 column	real_estate_metadata	latitude	numeric
 column	real_estate_metadata	longitude	numeric
 column	real_estate_metadata	member_id	int8
+column	real_estate_metadata	monthly_charges	numeric
 column	real_estate_metadata	notary_fees	numeric
 column	real_estate_metadata	parcel_id	varchar
 column	real_estate_metadata	parking_count	int2

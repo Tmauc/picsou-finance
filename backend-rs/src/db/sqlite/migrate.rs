@@ -69,6 +69,9 @@ const V9025_SWILE_WALLETS_AND_ENVELOPE_KIND: &str =
 const V9026_EXCEPTIONAL_INCOME_PAYDAY_SNAP_AND_ANOMALIES: &str =
     include_str!("migrations/V9026__exceptional_income_payday_snap_and_anomalies.sql");
 
+const V9027_REAL_ESTATE_HOUSING_COSTS: &str =
+    include_str!("migrations/V9027__real_estate_housing_costs.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -321,6 +324,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "exceptional income payday snap and anomalies",
             sql: V9026_EXCEPTIONAL_INCOME_PAYDAY_SNAP_AND_ANOMALIES,
             checksum: sha256_checksum(V9026_EXCEPTIONAL_INCOME_PAYDAY_SNAP_AND_ANOMALIES),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "9027",
+            description: "real estate housing costs",
+            sql: V9027_REAL_ESTATE_HOUSING_COSTS,
+            checksum: sha256_checksum(V9027_REAL_ESTATE_HOUSING_COSTS),
             mode: MigrationMode::Transactional,
         },
     ]

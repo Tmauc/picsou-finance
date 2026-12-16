@@ -3989,7 +3989,8 @@
       "charges": "Nebenkosten",
       "taxField": "Grundsteuer pro Jahr",
       "chargesField": "Nebenkosten pro Monat",
-      "note": "Die Darlehenswerte sind die der letzten gezahlten Rate. Grundsteuer und Nebenkosten gelten für die ganze Immobilie und bleiben auf diesem Gerät."
+      "savedFeedback": "Gespeichert",
+      "note": "Die Darlehenswerte sind die der letzten gezahlten Rate. Grundsteuer und Nebenkosten gelten für die ganze Immobilie."
     }
   },
   "export": {

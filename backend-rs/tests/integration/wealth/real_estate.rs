@@ -578,3 +578,169 @@ async fn foreign_currency_linked_loan_is_converted_to_eur_in_real_estate_and_pyr
     let pyramid = admin.get("/api/analysis/pyramid").send().await.json();
     assert_eq!(pyramid["score"]["loanToValue"].to_string(), "40.00");
 }
+
+#[tokio::test]
+async fn real_estate_housing_costs_persist_validate_and_respect_ownership() {
+    let app = TestApp::with_admin().await;
+    let admin = app.login_admin().await;
+    let owner = admin_member(&app).await;
+    let (_, partner_id) = app.create_member("partner", "password-1234").await;
+    let partner = app.login("partner", "password-1234").await;
+    app.create_member("stranger", "password-1234").await;
+    let stranger = app.login("stranger", "password-1234").await;
+
+    let mut flat = NewAccount::new(owner, "Appartement", AccountType::RealEstate);
+    flat.is_manual = true;
+    flat.current_balance = d("300000");
+    let flat_id = account(&app, flat).await.id;
+
+    // Share 50/50 with partner.
+    for member_id in [owner, partner_id] {
+        picsou::db::query(
+            "INSERT INTO account_ownership (account_id, member_id, share_percent) VALUES ($1, $2, 50)",
+        )
+        .bind(flat_id)
+        .bind(member_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+
+    // Owner saves property metadata including annualPropertyTax and monthlyCharges.
+    let saved = admin
+        .put(&format!("/api/accounts/{flat_id}/real-estate"))
+        .json(&json!({
+            "purchasePrice": 280000,
+            "city": "Colombes",
+            "annualPropertyTax": 1450.5,
+            "monthlyCharges": 185.25
+        }))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let saved_body = saved.json();
+    assert_eq!(saved_body["annualPropertyTax"].to_string(), "1450.5");
+    assert_eq!(saved_body["monthlyCharges"].to_string(), "185.25");
+
+    // GET /api/accounts/{id} returns them for both owner and co-owner.
+    let owner_get = admin
+        .get(&format!("/api/accounts/{flat_id}"))
+        .send()
+        .await
+        .json();
+    assert_eq!(
+        owner_get["realEstate"]["annualPropertyTax"].to_string(),
+        "1450.50000000"
+    );
+    assert_eq!(
+        owner_get["realEstate"]["monthlyCharges"].to_string(),
+        "185.25000000"
+    );
+
+    let partner_get = partner
+        .get(&format!("/api/accounts/{flat_id}"))
+        .send()
+        .await;
+    assert_eq!(partner_get.status, 200, "{}", partner_get.text());
+    let partner_body = partner_get.json();
+    assert_eq!(partner_body["isOwner"], false);
+    assert_eq!(
+        partner_body["realEstate"]["annualPropertyTax"].to_string(),
+        "1450.50000000"
+    );
+    assert_eq!(
+        partner_body["realEstate"]["monthlyCharges"].to_string(),
+        "185.25000000"
+    );
+
+    // Omitting the two fields in a later PUT preserves the stored values.
+    let kept = admin
+        .put(&format!("/api/accounts/{flat_id}/real-estate"))
+        .json(&json!({
+            "purchasePrice": 280000,
+            "city": "Nanterre"
+        }))
+        .send()
+        .await;
+    assert_eq!(kept.status, 200, "{}", kept.text());
+    let kept_body = kept.json();
+    assert_eq!(kept_body["city"], "Nanterre");
+    assert_eq!(kept_body["annualPropertyTax"].to_string(), "1450.50000000");
+    assert_eq!(kept_body["monthlyCharges"].to_string(), "185.25000000");
+
+    // Explicit null clears a field; 0 is valid and stored.
+    let cleared = admin
+        .put(&format!("/api/accounts/{flat_id}/real-estate"))
+        .json(&json!({
+            "purchasePrice": 280000,
+            "annualPropertyTax": null,
+            "monthlyCharges": 0
+        }))
+        .send()
+        .await;
+    assert_eq!(cleared.status, 200, "{}", cleared.text());
+    let cleared_body = cleared.json();
+    assert!(cleared_body.get("annualPropertyTax").is_none());
+    assert_eq!(cleared_body["monthlyCharges"].to_string(), "0");
+
+    // Negative values fail validation with 422.
+    let invalid = admin
+        .put(&format!("/api/accounts/{flat_id}/real-estate"))
+        .json(&json!({
+            "purchasePrice": 280000,
+            "annualPropertyTax": -1,
+            "monthlyCharges": -0.01
+        }))
+        .send()
+        .await;
+    assert_eq!(invalid.status, 422, "{}", invalid.text());
+    let errors = &invalid.json()["errors"];
+    assert!(errors["annualPropertyTax"].is_string());
+    assert!(errors["monthlyCharges"].is_string());
+
+    // Co-owner cannot write; stranger can neither read nor write.
+    let partner_put = partner
+        .put(&format!("/api/accounts/{flat_id}/real-estate"))
+        .json(&json!({
+            "purchasePrice": 280000,
+            "annualPropertyTax": 999
+        }))
+        .send()
+        .await;
+    assert_eq!(partner_put.status, 404);
+
+    assert_eq!(
+        stranger
+            .get(&format!("/api/accounts/{flat_id}"))
+            .send()
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        stranger
+            .put(&format!("/api/accounts/{flat_id}/real-estate"))
+            .json(&json!({ "purchasePrice": 280000, "annualPropertyTax": 999 }))
+            .send()
+            .await
+            .status,
+        404
+    );
+
+    // Database CHECK constraints also reject negative values directly on both engines.
+    let bad_tax = picsou::db::query(
+        "UPDATE real_estate_metadata SET annual_property_tax = -5 WHERE account_id = $1",
+    )
+    .bind(flat_id)
+    .execute(&app.state.db)
+    .await;
+    assert!(bad_tax.is_err());
+
+    let bad_charges = picsou::db::query(
+        "UPDATE real_estate_metadata SET monthly_charges = -1 WHERE account_id = $1",
+    )
+    .bind(flat_id)
+    .execute(&app.state.db)
+    .await;
+    assert!(bad_charges.is_err());
+}

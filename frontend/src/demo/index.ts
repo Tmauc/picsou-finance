@@ -1207,6 +1207,63 @@ handlers.set(key('POST', '/accounts/11/valuation/refresh'), () => ({
   ],
 }))
 
+handlers.set(key('PUT', '/accounts/:id/real-estate'), (config, { id }) => {
+  const accountId = Number(id)
+  const body = JSON.parse(config.data || '{}') as Record<string, unknown>
+  const existing = _demoAccounts.find(a => a.id === accountId)?.realEstate
+  const pick = <T,>(field: string, fallback: T): T =>
+    Object.prototype.hasOwnProperty.call(body, field) ? (body[field] as T) : fallback
+  const purchasePrice = Number(pick('purchasePrice', existing?.purchasePrice ?? 0))
+  const agencyFees = pick<number | null>('agencyFees', existing?.agencyFees ?? null)
+  const notaryFees = pick<number | null>('notaryFees', existing?.notaryFees ?? null)
+  const worksCost = pick<number | null>('worksCost', existing?.worksCost ?? null)
+  const updated = {
+    purchasePrice,
+    purchaseDate: pick<string | null>('purchaseDate', existing?.purchaseDate ?? null),
+    agencyFees,
+    notaryFees,
+    worksCost,
+    costBasis: purchasePrice + (agencyFees ?? 0) + (notaryFees ?? 0) + (worksCost ?? 0),
+    propertyType: pick<string | null>('propertyType', existing?.propertyType ?? null),
+    propertyKind: existing?.propertyKind ?? null,
+    category: pick('category', existing?.category ?? null),
+    description: pick<string | null>('description', existing?.description ?? null),
+    address: pick<string | null>('address', existing?.address ?? null),
+    postalCode: pick<string | null>('postalCode', existing?.postalCode ?? null),
+    city: pick<string | null>('city', existing?.city ?? null),
+    country: pick<string | null>('country', existing?.country ?? 'FR'),
+    inseeCode: existing?.inseeCode ?? null,
+    latitude: existing?.latitude ?? null,
+    longitude: existing?.longitude ?? null,
+    geocodeScore: existing?.geocodeScore ?? null,
+    geocodedAt: existing?.geocodedAt ?? null,
+    surfaceArea: pick<number | null>('surfaceArea', existing?.surfaceArea ?? null),
+    landArea: pick<number | null>('landArea', existing?.landArea ?? null),
+    constructionYear: pick<number | null>('constructionYear', existing?.constructionYear ?? null),
+    rooms: pick<number | null>('rooms', existing?.rooms ?? null),
+    bedrooms: pick<number | null>('bedrooms', existing?.bedrooms ?? null),
+    bathrooms: pick<number | null>('bathrooms', existing?.bathrooms ?? null),
+    floorNumber: pick<number | null>('floorNumber', existing?.floorNumber ?? null),
+    floorsTotal: pick<number | null>('floorsTotal', existing?.floorsTotal ?? null),
+    hasElevator: pick<boolean | null>('hasElevator', existing?.hasElevator ?? null),
+    garageCount: pick<number | null>('garageCount', existing?.garageCount ?? 0),
+    parkingCount: pick<number | null>('parkingCount', existing?.parkingCount ?? 0),
+    hasGarden: pick<boolean | null>('hasGarden', existing?.hasGarden ?? false),
+    hasTerrace: pick<boolean | null>('hasTerrace', existing?.hasTerrace ?? false),
+    hasBalcony: pick<boolean | null>('hasBalcony', existing?.hasBalcony ?? false),
+    energyClass: pick<string | null>('energyClass', existing?.energyClass ?? null),
+    valuationMode: pick('valuationMode', existing?.valuationMode ?? 'ESTIMATED'),
+    lastValuedAt: existing?.lastValuedAt ?? null,
+    rentalIncome: pick<number | null>('rentalIncome', existing?.rentalIncome ?? 0),
+    annualPropertyTax: pick<number | null>('annualPropertyTax', existing?.annualPropertyTax ?? null),
+    monthlyCharges: pick<number | null>('monthlyCharges', existing?.monthlyCharges ?? null),
+  }
+  _demoAccounts = _demoAccounts.map(a =>
+    a.id === accountId ? { ...a, realEstate: updated } : a,
+  )
+  return updated
+})
+
 handlers.set(key('GET', '/accounts/:id/ownership'), () => ({
   shares: [{ memberId: 1, displayName: 'Demo', avatarColor: '#6366f1', sharePercent: 100, isOwner: true }],
   totalAssigned: 100,

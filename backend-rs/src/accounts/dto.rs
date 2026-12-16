@@ -307,13 +307,15 @@ pub struct RealEstateMetadata {
     pub energy_class: Option<String>,
     pub valuation_mode: ValuationMode,
     pub rental_income: Option<Decimal>,
+    pub annual_property_tax: Option<Decimal>,
+    pub monthly_charges: Option<Decimal>,
 }
 
 pub const REAL_ESTATE_COLUMNS: &str = "id, account_id, member_id, purchase_price, purchase_date, agency_fees, \
     notary_fees, works_cost, property_type, category, description, address, postal_code, city, country, insee_code, \
     latitude, longitude, ban_id, geocode_score, geocoded_at, surface_area, land_area, construction_year, rooms, \
     bedrooms, bathrooms, floor_number, floors_total, has_elevator, garage_count, parking_count, has_garden, \
-    has_terrace, has_balcony, energy_class, valuation_mode, rental_income";
+    has_terrace, has_balcony, energy_class, valuation_mode, rental_income, annual_property_tax, monthly_charges";
 
 impl RealEstateMetadata {
     /// RealEstateMetadata.costBasis: the purchase price plus whichever fees are set.
@@ -391,6 +393,10 @@ pub struct RealEstateMetadataResponse {
     pub last_valued_at: Option<NaiveDate>,
     #[serde(with = "jdecimal::option")]
     pub rental_income: Option<Decimal>,
+    #[serde(with = "jdecimal::option")]
+    pub annual_property_tax: Option<Decimal>,
+    #[serde(with = "jdecimal::option")]
+    pub monthly_charges: Option<Decimal>,
 }
 
 impl RealEstateMetadataResponse {
@@ -433,6 +439,8 @@ impl RealEstateMetadataResponse {
             valuation_mode: m.valuation_mode,
             last_valued_at,
             rental_income: m.rental_income,
+            annual_property_tax: m.annual_property_tax,
+            monthly_charges: m.monthly_charges,
         }
     }
 }
@@ -575,6 +583,8 @@ fn fix_real_estate(mut m: RealEstateMetadata) -> RealEstateMetadata {
     m.notary_fees = column_opt(m.notary_fees, 8);
     m.works_cost = column_opt(m.works_cost, 8);
     m.rental_income = column_opt(m.rental_income, 8);
+    m.annual_property_tax = column_opt(m.annual_property_tax, 8);
+    m.monthly_charges = column_opt(m.monthly_charges, 8);
     m.surface_area = column_opt(m.surface_area, 2);
     m.land_area = column_opt(m.land_area, 2);
     m.latitude = column_opt(m.latitude, 6);

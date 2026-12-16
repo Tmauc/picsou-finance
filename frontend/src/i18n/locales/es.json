@@ -3989,7 +3989,8 @@
       "charges": "Gastos",
       "taxField": "Impuesto sobre bienes inmuebles anual",
       "chargesField": "Gastos mensuales",
-      "note": "Las cifras del préstamo son las de la última cuota pagada. El impuesto y los gastos son los de todo el inmueble y se quedan en este dispositivo."
+      "savedFeedback": "Guardado",
+      "note": "Las cifras del préstamo son las de la última cuota pagada. El impuesto y los gastos son los de todo el inmueble."
     }
   },
   "export": {
