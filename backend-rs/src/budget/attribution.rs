@@ -34,9 +34,11 @@ use crate::routes::Routes;
 /// The complete pay cycles the average spending and saving read.
 const TRAILING_MONTHS: usize = 12;
 /// What is taken on a gain withdrawn today, in percent, at the French rates of 2026: 12.8% of income
-/// tax and 18.6% of social levies, or the levies alone. Orders of magnitude, not a tax return.
+/// tax and 18.6% of social levies on CTO, 18.6% of social levies on PEA / PER / employee savings,
+/// and 17.2% on life insurance. Orders of magnitude, not a tax return.
 const CTO_RATE: Decimal = Decimal::from_parts(314, 0, 0, false, 1);
-const PEA_AV_RATE: Decimal = Decimal::from_parts(186, 0, 0, false, 1);
+const PEA_RATE: Decimal = Decimal::from_parts(186, 0, 0, false, 1);
+const ASSURANCE_VIE_RATE: Decimal = Decimal::from_parts(172, 0, 0, false, 1);
 
 pub fn register(routes: &mut Routes) {
     routes.get("/api/wealth/attribution", attribution);
@@ -80,7 +82,8 @@ impl Period {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum TaxBucketKind {
     Cto,
-    PeaAv,
+    Pea,
+    AssuranceVie,
     TaxFree,
 }
 
@@ -234,8 +237,18 @@ fn tax_bucket(kind: AccountType) -> TaxBucketKind {
         CompteTitres | Brokerage | Crypto | PreciousMetals | Scpi | Crowdfunding => {
             TaxBucketKind::Cto
         }
-        Pea | AssuranceVie | Per | EmployeeSavings => TaxBucketKind::PeaAv,
+        Pea | Per | EmployeeSavings => TaxBucketKind::Pea,
+        AssuranceVie => TaxBucketKind::AssuranceVie,
         _ => TaxBucketKind::TaxFree,
+    }
+}
+
+fn tax_rate(kind: TaxBucketKind) -> Decimal {
+    match kind {
+        TaxBucketKind::Cto => CTO_RATE,
+        TaxBucketKind::Pea => PEA_RATE,
+        TaxBucketKind::AssuranceVie => ASSURANCE_VIE_RATE,
+        TaxBucketKind::TaxFree => Decimal::ZERO,
     }
 }
 
@@ -522,8 +535,12 @@ pub async fn attribution(
     let mut cash = Decimal::ZERO;
     let mut real_estate = Decimal::ZERO;
     let mut active_loans = Vec::new();
-    let mut taxed =
-        [TaxBucketKind::Cto, TaxBucketKind::PeaAv].map(|kind| (kind, Decimal::ZERO, Decimal::ZERO));
+    let mut taxed = [
+        TaxBucketKind::Cto,
+        TaxBucketKind::Pea,
+        TaxBucketKind::AssuranceVie,
+    ]
+    .map(|kind| (kind, Decimal::ZERO, Decimal::ZERO));
     for account in accounts.iter().filter(|a| !a.is_closed_on(from)) {
         let share = shares[&account.id];
         let weigh = |amount: Decimal| access::weigh(amount, share);
@@ -566,11 +583,7 @@ pub async fn attribution(
     let mut tax_buckets: Vec<TaxBucket> = taxed
         .into_iter()
         .map(|(kind, amount, gain)| {
-            let rate = if kind == TaxBucketKind::Cto {
-                CTO_RATE
-            } else {
-                PEA_AV_RATE
-            };
+            let rate = tax_rate(kind);
             TaxBucket {
                 kind,
                 amount: cents(amount),
@@ -685,5 +698,24 @@ mod tests {
         assert_eq!(start("YTD"), NaiveDate::from_ymd_opt(2025, 12, 31));
         assert_eq!(start("all"), None);
         assert!("2w".parse::<Period>().is_err());
+    }
+
+    #[test]
+    fn tax_buckets_separate_cto_pea_and_assurance_vie_at_2026_rates() {
+        assert_eq!(tax_bucket(AccountType::CompteTitres), TaxBucketKind::Cto);
+        assert_eq!(tax_bucket(AccountType::Crypto), TaxBucketKind::Cto);
+        assert_eq!(tax_bucket(AccountType::Pea), TaxBucketKind::Pea);
+        assert_eq!(tax_bucket(AccountType::Per), TaxBucketKind::Pea);
+        assert_eq!(tax_bucket(AccountType::EmployeeSavings), TaxBucketKind::Pea);
+        assert_eq!(
+            tax_bucket(AccountType::AssuranceVie),
+            TaxBucketKind::AssuranceVie
+        );
+        assert_eq!(tax_bucket(AccountType::LivretA), TaxBucketKind::TaxFree);
+
+        assert_eq!(tax_rate(TaxBucketKind::Cto).to_string(), "31.4");
+        assert_eq!(tax_rate(TaxBucketKind::Pea).to_string(), "18.6");
+        assert_eq!(tax_rate(TaxBucketKind::AssuranceVie).to_string(), "17.2");
+        assert_eq!(tax_rate(TaxBucketKind::TaxFree), Decimal::ZERO);
     }
 }

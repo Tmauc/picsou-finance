@@ -682,7 +682,7 @@
       "targetAuto": "Computed",
       "withdrawalRate": "Withdrawal rate",
       "realReturn": "Return above inflation",
-      "tax": "Taxes on gains ({{pfu}} / {{social}})",
+      "tax": "Taxes on gains ({{pfu}} / {{social}} / {{life}})",
       "gross": "Before tax",
       "net": "After tax",
       "noExpenses": "No spending recorded yet: enter your yearly spending or a target.",
@@ -696,9 +696,9 @@
       "loansTitle": "Spending that stops with your loans",
       "perMonthLess": "{{amount}} less a month",
       "expensesAfterLoans": "Yearly spending once the loans are repaid",
-      "disclaimer": "In today's euros. Loan payments are taken as part of the spending. The capital leaves out property. After tax, the gains of today are taxed at {{pfu}} (securities accounts) or {{social}} (PEA, life insurance); future gains are not. This is a simulation, not advice.",
+      "disclaimer": "In today's euros. Loan payments are taken as part of the spending. The capital leaves out property. After tax, the gains of today are taxed at {{pfu}} (securities accounts), {{social}} (PEA, PER, employee savings) or {{life}} (life insurance); future gains are not. This is a simulation, not advice.",
       "taxDetail": "Rates used",
-      "taxHint": "French rates of 2026. Flat tax of {{pfu}} on securities accounts, crypto, metals and SCPI. Social levies of {{social}} on a PEA over 5 years old, life insurance, PER and employee savings; some life insurance contracts may still be at 17.2%. 0% on regulated savings accounts and the main home."
+      "taxHint": "French rates of 2026. Flat tax of {{pfu}} on securities accounts, crypto, metals and SCPI. Social levies of {{social}} on a PEA over 5 years old, PER and employee savings, and {{life}} on life insurance. 0% on regulated savings accounts and the main home."
     }
   },
   "accountTypes": {

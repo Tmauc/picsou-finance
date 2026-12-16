@@ -214,15 +214,15 @@ async fn the_net_worth_move_splits_to_the_cent_in_each_scope() {
             ("sharePercent", "50"),
         ],
     );
-    let life = &me["taxBuckets"][1];
-    assert_eq!(life["kind"], "PEA_AV");
+    let life = &me["taxBuckets"][2];
+    assert_eq!(life["kind"], "ASSURANCE_VIE");
     assert_amounts(
         life,
         &[
             ("amount", "10900"),
             ("latentGain", "2399.90"),
-            ("taxRatePercent", "18.6"),
-            ("latentTax", "446.38"),
+            ("taxRatePercent", "17.2"),
+            ("latentTax", "412.78"),
         ],
     );
 
@@ -315,4 +315,87 @@ async fn an_account_connected_during_the_period_is_no_saving_unless_it_was_opene
     );
     let body = read(&c.client, "period=all&scope=me").await;
     assert_eq!(body["from"], "2025-12-01");
+}
+
+#[tokio::test]
+async fn tax_buckets_apply_distinct_rates_for_cto_pea_and_assurance_vie() {
+    let c = ctx().await;
+    let cto = c.holds("CTO", AccountType::CompteTitres, "11000").await;
+    picsou::db::query(
+        "INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in, current_price, \
+         quote_currency, provider_value_eur, created_at, updated_at) \
+         VALUES ($1, 'CW8.PA', 100, 100, 110, 'EUR', 11000, $2, $2)",
+    )
+    .bind(cto)
+    .bind(epoch())
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+    let pea = c.holds("PEA", AccountType::Pea, "21000").await;
+    picsou::db::query(
+        "INSERT INTO account_holding (account_id, ticker, quantity, average_buy_in, current_price, \
+         quote_currency, provider_value_eur, created_at, updated_at) \
+         VALUES ($1, 'EWLD.PA', 200, 100, 105, 'EUR', 21000, $2, $2)",
+    )
+    .bind(pea)
+    .bind(epoch())
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+    let av = c.holds("AV", AccountType::AssuranceVie, "31000").await;
+    c.set(
+        "UPDATE account SET is_manual = FALSE, external_account_id = 'yomoni_life_2', \
+         provider_invested_eur = 30000 WHERE id = $1",
+        av,
+    )
+    .await;
+    c.holds("Livret A", AccountType::LivretA, "5000").await;
+
+    let body = read(&c.client, "period=1m&scope=me").await;
+    let buckets = body["taxBuckets"].as_array().unwrap();
+    assert_eq!(buckets.len(), 4);
+
+    assert_eq!(buckets[0]["kind"], "CTO");
+    assert_amounts(
+        &buckets[0],
+        &[
+            ("amount", "11000"),
+            ("latentGain", "1000"),
+            ("taxRatePercent", "31.4"),
+            ("latentTax", "314"),
+        ],
+    );
+
+    assert_eq!(buckets[1]["kind"], "PEA");
+    assert_amounts(
+        &buckets[1],
+        &[
+            ("amount", "21000"),
+            ("latentGain", "1000"),
+            ("taxRatePercent", "18.6"),
+            ("latentTax", "186"),
+        ],
+    );
+
+    assert_eq!(buckets[2]["kind"], "ASSURANCE_VIE");
+    assert_amounts(
+        &buckets[2],
+        &[
+            ("amount", "31000"),
+            ("latentGain", "1000"),
+            ("taxRatePercent", "17.2"),
+            ("latentTax", "172"),
+        ],
+    );
+
+    assert_eq!(buckets[3]["kind"], "TAX_FREE");
+    assert_amounts(
+        &buckets[3],
+        &[
+            ("amount", "5000"),
+            ("latentGain", "0"),
+            ("taxRatePercent", "0"),
+            ("latentTax", "0"),
+        ],
+    );
 }

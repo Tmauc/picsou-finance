@@ -682,7 +682,7 @@
       "targetAuto": "Calculé",
       "withdrawalRate": "Taux de retrait",
       "realReturn": "Rendement hors inflation",
-      "tax": "Fiscalité latente ({{pfu}} / {{social}})",
+      "tax": "Fiscalité latente ({{pfu}} / {{social}} / {{life}})",
       "gross": "Brut",
       "net": "Net",
       "noExpenses": "Aucune dépense enregistrée : saisissez vos dépenses annuelles ou un capital visé.",
@@ -696,9 +696,9 @@
       "loansTitle": "Charges qui s'arrêtent avec vos prêts",
       "perMonthLess": "{{amount}} de moins par mois",
       "expensesAfterLoans": "Dépenses annuelles une fois les prêts remboursés",
-      "disclaimer": "En euros d'aujourd'hui. Les mensualités de prêt sont supposées comprises dans les dépenses. Le capital ne compte pas l'immobilier. En net, les plus-values actuelles sont taxées à {{pfu}} (compte-titres) ou {{social}} (PEA, assurance-vie) ; les gains futurs ne le sont pas. Ceci est une simulation, pas un conseil.",
+      "disclaimer": "En euros d'aujourd'hui. Les mensualités de prêt sont supposées comprises dans les dépenses. Le capital ne compte pas l'immobilier. En net, les plus-values actuelles sont taxées à {{pfu}} (compte-titres), {{social}} (PEA, PER, épargne salariale) ou {{life}} (assurance-vie) ; les gains futurs ne le sont pas. Ceci est une simulation, pas un conseil.",
       "taxDetail": "Taux utilisés",
-      "taxHint": "Taux français 2026. PFU de {{pfu}} sur compte-titres, crypto, métaux et SCPI. Prélèvements sociaux de {{social}} sur PEA de plus de 5 ans, assurance-vie, PER et épargne salariale ; certains contrats d'assurance-vie peuvent rester à 17,2 %. 0 % sur les livrets réglementés et la résidence principale."
+      "taxHint": "Taux français 2026. PFU de {{pfu}} sur compte-titres, crypto, métaux et SCPI. Prélèvements sociaux de {{social}} sur PEA de plus de 5 ans, PER et épargne salariale, et {{life}} sur assurance-vie. 0 % sur les livrets réglementés et la résidence principale."
     }
   },
   "accountTypes": {

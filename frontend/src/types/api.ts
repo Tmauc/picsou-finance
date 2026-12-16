@@ -895,7 +895,7 @@ export interface ActiveLoan {
 }
 
 export interface TaxBucket {
-  kind: 'CTO' | 'PEA_AV' | 'TAX_FREE'
+  kind: 'CTO' | 'PEA' | 'ASSURANCE_VIE' | 'TAX_FREE'
   amount: number
   latentGain: number
   taxRatePercent: number

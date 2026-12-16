@@ -32,8 +32,9 @@ const data: WealthAttribution = {
   }],
   taxBuckets: [
     { kind: 'CTO', amount: 20000, latentGain: 10000, taxRatePercent: 31.4, latentTax: 3140 },
-    { kind: 'PEA_AV', amount: 0, latentGain: 0, taxRatePercent: 18.6, latentTax: 0 },
-    { kind: 'TAX_FREE', amount: 92000, latentGain: 0, taxRatePercent: 0, latentTax: 0 },
+    { kind: 'PEA', amount: 10000, latentGain: 1000, taxRatePercent: 18.6, latentTax: 186 },
+    { kind: 'ASSURANCE_VIE', amount: 10000, latentGain: 1000, taxRatePercent: 17.2, latentTax: 172 },
+    { kind: 'TAX_FREE', amount: 72000, latentGain: 0, taxRatePercent: 0, latentTax: 0 },
   ],
 }
 
@@ -71,9 +72,10 @@ describe('AttributionSection', () => {
     render(<AttributionSection />)
     expect(screen.getAllByText(/60,000\.00/)).toHaveLength(2)
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'analysis.fire.net' }), { button: 0 })
-    expect(screen.getByText(/56,860\.00/)).toBeInTheDocument()
+    // 60000 - (3140 + 186 + 172) = 56502
+    expect(screen.getByText(/56,502\.00/)).toBeInTheDocument()
     expect(screen.getByText('Home loan')).toBeInTheDocument()
-    expect(screen.getByText('analysis.fire.tax:31.4%,18.6%')).toBeInTheDocument()
+    expect(screen.getByText('analysis.fire.tax:31.4%,18.6%,17.2%')).toBeInTheDocument()
   })
 
   it('follows what the member types over the real figures', () => {

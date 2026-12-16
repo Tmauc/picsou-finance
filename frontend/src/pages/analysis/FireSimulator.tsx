@@ -89,9 +89,9 @@ export function FireSimulator({ data }: { data: WealthAttribution }) {
   const monthlySavings = stated(savingsRaw, data.trailingMonthlySavings)
   const customTarget = stated(targetRaw, null)
   const capital = startingCapital(data, netOfTax)
-  const rateOf = (kind: 'CTO' | 'PEA_AV') =>
+  const rateOf = (kind: 'CTO' | 'PEA' | 'ASSURANCE_VIE') =>
     formatPercent(data.taxBuckets.find((bucket) => bucket.kind === kind)?.taxRatePercent ?? 0)
-  const rates = { pfu: rateOf('CTO'), social: rateOf('PEA_AV') }
+  const rates = { pfu: rateOf('CTO'), social: rateOf('PEA'), life: rateOf('ASSURANCE_VIE') }
   // An invalid field shows no result rather than a figure computed from half the input.
   const result =
     annualExpenses === undefined || monthlySavings === undefined || customTarget === undefined

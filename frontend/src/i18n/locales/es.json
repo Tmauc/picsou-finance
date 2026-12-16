@@ -655,7 +655,7 @@
       "targetAuto": "Calculado",
       "withdrawalRate": "Tasa de retirada",
       "realReturn": "Rentabilidad sobre la inflación",
-      "tax": "Impuestos latentes ({{pfu}} / {{social}})",
+      "tax": "Impuestos latentes ({{pfu}} / {{social}} / {{life}})",
       "gross": "Bruto",
       "net": "Neto",
       "noExpenses": "Aún no hay gastos registrados: indique sus gastos anuales o un capital objetivo.",
@@ -669,9 +669,9 @@
       "loansTitle": "Gastos que terminan con sus préstamos",
       "perMonthLess": "{{amount}} menos al mes",
       "expensesAfterLoans": "Gastos anuales con los préstamos pagados",
-      "disclaimer": "En euros de hoy. Las cuotas de los préstamos se consideran parte de los gastos. El capital no incluye inmuebles. En neto, las plusvalías actuales tributan al {{pfu}} (cuenta de valores) o al {{social}} (PEA, seguro de vida); las futuras, no. Es una simulación, no un consejo.",
+      "disclaimer": "En euros de hoy. Las cuotas de los préstamos se consideran parte de los gastos. El capital no incluye inmuebles. En neto, las plusvalías actuales tributan al {{pfu}} (cuenta de valores), al {{social}} (PEA, PER, ahorro salarial) o al {{life}} (seguro de vida); las futuras, no. Es una simulación, no un consejo.",
       "taxDetail": "Tipos utilizados",
-      "taxHint": "Tipos franceses de 2026. Impuesto único del {{pfu}} en cuenta de valores, cripto, metales y SCPI. Cotizaciones sociales del {{social}} en PEA de más de 5 años, seguro de vida, PER y ahorro salarial; algunos seguros de vida pueden seguir al 17,2 %. 0 % en las libretas reguladas y la vivienda habitual."
+      "taxHint": "Tipos franceses de 2026. Impuesto único del {{pfu}} en cuenta de valores, cripto, metales y SCPI. Cotizaciones sociales del {{social}} en PEA de más de 5 años, PER y ahorro salarial, y {{life}} en seguro de vida. 0 % en las libretas reguladas y la vivienda habitual."
     }
   },
   "accountTypes": {

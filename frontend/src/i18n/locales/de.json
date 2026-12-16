@@ -655,7 +655,7 @@
       "targetAuto": "Berechnet",
       "withdrawalRate": "Entnahmerate",
       "realReturn": "Rendite über der Inflation",
-      "tax": "Latente Steuern ({{pfu}} / {{social}})",
+      "tax": "Latente Steuern ({{pfu}} / {{social}} / {{life}})",
       "gross": "Brutto",
       "net": "Netto",
       "noExpenses": "Noch keine Ausgaben erfasst: Geben Sie Ihre jährlichen Ausgaben oder ein Zielkapital ein.",
@@ -669,9 +669,9 @@
       "loansTitle": "Ausgaben, die mit Ihren Darlehen enden",
       "perMonthLess": "{{amount}} weniger pro Monat",
       "expensesAfterLoans": "Jährliche Ausgaben nach Tilgung der Darlehen",
-      "disclaimer": "In heutigen Euro. Die Darlehensraten gelten als Teil der Ausgaben. Das Kapital enthält keine Immobilien. Netto werden die heutigen Gewinne mit {{pfu}} (Wertpapierdepot) oder {{social}} (PEA, Lebensversicherung) besteuert, künftige Gewinne nicht. Dies ist eine Simulation, keine Beratung.",
+      "disclaimer": "In heutigen Euro. Die Darlehensraten gelten als Teil der Ausgaben. Das Kapital enthält keine Immobilien. Netto werden die heutigen Gewinne mit {{pfu}} (Wertpapierdepot), {{social}} (PEA, PER, Mitarbeitersparen) oder {{life}} (Lebensversicherung) besteuert, künftige Gewinne nicht. Dies ist eine Simulation, keine Beratung.",
       "taxDetail": "Verwendete Sätze",
-      "taxHint": "Französische Sätze 2026. Pauschalsteuer von {{pfu}} auf Wertpapierdepot, Krypto, Metalle und SCPI. Sozialabgaben von {{social}} auf PEA über 5 Jahre, Lebensversicherung, PER und Mitarbeitersparen; manche Lebensversicherungen können bei 17,2 % bleiben. 0 % auf regulierte Sparkonten und den Hauptwohnsitz."
+      "taxHint": "Französische Sätze 2026. Pauschalsteuer von {{pfu}} auf Wertpapierdepot, Krypto, Metalle und SCPI. Sozialabgaben von {{social}} auf PEA über 5 Jahre, PER und Mitarbeitersparen sowie {{life}} auf Lebensversicherungen. 0 % auf regulierte Sparkonten und den Hauptwohnsitz."
     }
   },
   "accountTypes": {

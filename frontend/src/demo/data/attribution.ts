@@ -35,14 +35,16 @@ export function mockAttribution(
   const cashReserve = of(CASH_TYPES)
   const monthlyBurnRate = 2850
 
-  const bucket = (kind: 'CTO' | 'PEA_AV', amount: number, taxRatePercent: number) => {
+  const bucket = (kind: 'CTO' | 'PEA' | 'ASSURANCE_VIE', amount: number, taxRatePercent: number) => {
     const latentGain = round2(amount * 0.18)
     return { kind, amount, latentGain, taxRatePercent, latentTax: round2((latentGain * taxRatePercent) / 100) }
   }
   const taxed = [
-    bucket('CTO', of(['COMPTE_TITRES', 'CRYPTO', 'SCPI']), 31.4),
-    bucket('PEA_AV', of(['PEA']), 18.6),
+    bucket('CTO', of(['COMPTE_TITRES', 'BROKERAGE', 'CRYPTO', 'PRECIOUS_METALS', 'SCPI', 'CROWDFUNDING']), 31.4),
+    bucket('PEA', of(['PEA', 'PER', 'EMPLOYEE_SAVINGS']), 18.6),
+    bucket('ASSURANCE_VIE', of(['ASSURANCE_VIE']), 17.2),
   ]
+  const taxedAmount = taxed.reduce((sum, b) => sum + b.amount, 0)
   return {
     scope, from: start.date, to: isoDate(now),
     startNetWorth: start.total, endNetWorth: end, totalDelta, financialSavings, mortgagePrincipalPaid,
@@ -55,7 +57,7 @@ export function mockAttribution(
     taxBuckets: [
       ...taxed,
       {
-        kind: 'TAX_FREE', amount: round2(end - taxed[0].amount - taxed[1].amount),
+        kind: 'TAX_FREE', amount: round2(end - taxedAmount),
         latentGain: 0, taxRatePercent: 0, latentTax: 0,
       },
     ],
