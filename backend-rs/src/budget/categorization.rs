@@ -161,7 +161,7 @@ impl Validate for CategorizeRequest {
     }
 }
 
-fn transaction_not_found() -> AppError {
+pub(super) fn transaction_not_found() -> AppError {
     AppError::NotFound("Transaction not found".into())
 }
 

@@ -49,6 +49,7 @@ import {
   mockCategoryDetail,
   mockCoupleBalance,
   mockFlow,
+  mockAnomalies,
   mockForecast,
   mockInsights,
   mockLedger,
@@ -2404,6 +2405,13 @@ handlers.set(key('GET', '/budget/insights'), (config) =>
   mockInsights(((config.params?.period as CashflowPeriod) ?? 'CYCLE')))
 handlers.set(key('GET', '/budget/forecast'), (config) =>
   mockForecast(config.params?.include_variable !== false, config.params?.scope === 'joint'))
+const dismissedAnomalies = new Set<string>()
+handlers.set(key('GET', '/budget/anomalies'), () =>
+  mockAnomalies().filter((a) => !dismissedAnomalies.has(a.fingerprint)))
+handlers.set(key('POST', '/budget/anomalies/dismiss'), (config) => {
+  dismissedAnomalies.add(JSON.parse(config.data || '{}').fingerprint)
+  return {}
+})
 handlers.set(key('GET', '/budget/couple-balance'), () => mockCoupleBalance)
 
 // Spending breakdown & per-category drill (one handler per known category id)

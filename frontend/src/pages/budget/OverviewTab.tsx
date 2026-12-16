@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
-import { ArrowRight, Tray } from '@phosphor-icons/react'
+import { ArrowRight, Tray, WarningCircle } from '@phosphor-icons/react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -9,6 +9,7 @@ import { ErrorState } from '@/components/shared/ErrorState'
 import { useMoney } from '@/hooks/use-money'
 import {
   useAllocation,
+  useBudgetAnomalies,
   useBudgets,
   useCashflow,
   useRecurringCalendar,
@@ -135,6 +136,26 @@ function OverviewSkeleton() {
   )
 }
 
+/** A link to the review page with what waits there. Hidden when nothing does. */
+function ReviewNudge({ icon, count, labelKey }: { icon: React.ReactNode; count: number; labelKey: string }) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  if (count === 0) return null
+  return (
+    <button type="button" onClick={() => navigate('review')} className="block w-full text-left">
+      <Card className="border-border/80 bg-card py-3 transition-colors hover:bg-muted/40">
+        <CardContent className="flex items-center gap-3">
+          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+            {icon}
+          </span>
+          <span className="text-sm font-medium">{t(labelKey, { count })}</span>
+          <ArrowRight className="ml-auto size-4 text-muted-foreground" />
+        </CardContent>
+      </Card>
+    </button>
+  )
+}
+
 export function OverviewTab() {
   const { t } = useTranslation()
   // Recap cards deep-link into the nested budget routes (relative to `/budget`).
@@ -146,12 +167,12 @@ export function OverviewTab() {
   const upcomingQ = useRecurringCalendar(30)
   const allocationQ = useAllocation(period, anchor, customRange)
   const uncategorizedQ = useUncategorized()
+  const anomaliesQ = useBudgetAnomalies()
 
   const cashflow = cashflowQ.data
   const budgets = budgetsQ.data
   const upcoming = upcomingQ.data
   const allocation = allocationQ.data
-  const uncategorized = uncategorizedQ.data
 
   // Upcoming charges and forecasts are always server-computed from today, so they can't follow the
   // period navigator's anchor. When the displayed cycle has already ended (its `to` is before
@@ -159,8 +180,8 @@ export function OverviewTab() {
   const todayIso = new Date().toLocaleDateString('en-CA')
   const viewingPast = !!cashflowQ.data?.to && cashflowQ.data.to < todayIso
 
-  // The four recap cards are the page's core; the to-categorize nudge is a non-blocking extra,
-  // so its query is deliberately excluded from the loading/error gate below.
+  // The four recap cards are the page's core; the review nudges are non-blocking extras,
+  // so their queries are deliberately excluded from the loading/error gate below.
   const coreQueries = [cashflowQ, budgetsQ, upcomingQ, allocationQ]
   const isLoading = coreQueries.some((q) => q.isLoading)
   const isError = coreQueries.some((q) => q.isError)
@@ -241,22 +262,17 @@ export function OverviewTab() {
       {/* Capital-income forecast — current window only, and never part of the core gate. */}
       {!viewingPast && <CapitalIncomeAhead />}
 
-      {/* To-categorize nudge */}
-      {(uncategorized?.length ?? 0) > 0 && (
-        <button type="button" onClick={() => navigate('review')} className="block w-full text-left">
-          <Card className="border-border/80 bg-card py-3 transition-colors hover:bg-muted/40">
-            <CardContent className="flex items-center gap-3">
-              <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
-                <Tray className="size-4" />
-              </span>
-              <span className="text-sm font-medium">
-                {t('budget.overview.toCategorize', { count: uncategorized!.length })}
-              </span>
-              <ArrowRight className="ml-auto size-4 text-muted-foreground" />
-            </CardContent>
-          </Card>
-        </button>
-      )}
+      {/* What waits on the review page */}
+      <ReviewNudge
+        icon={<WarningCircle className="size-4" />}
+        count={anomaliesQ.data?.length ?? 0}
+        labelKey="budget.overview.toCheck"
+      />
+      <ReviewNudge
+        icon={<Tray className="size-4" />}
+        count={uncategorizedQ.data?.length ?? 0}
+        labelKey="budget.overview.toCategorize"
+      />
 
       {/* Top envelopes preview */}
       {topEnvelopes.length > 0 && (

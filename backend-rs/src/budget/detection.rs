@@ -1,12 +1,10 @@
-//! RecurringDetectionService: groups the member's recent rows by merchant identity and upserts a
-//! series for every regular one, with a confidence score, silent auto-confirmation of a
+//! RecurringDetectionService: groups the member's recent rows by merchant identity, then by amount
+//! when a merchant bills several subscriptions, and upserts a series for every regular group, with a confidence score, silent auto-confirmation of a
 //! high-confidence fixed amount, price-change tracking and transaction back-links. An IGNORED
 //! series is never resurrected and auto-confirmation only promotes a SUGGESTED one.
 //!
 //! Java computes the ratios and the score in double; they are computed here in Decimal, which
 //! agrees except where a value lands within rounding noise of a threshold.
-
-use std::collections::HashMap;
 
 use chrono::{Days, NaiveDate};
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -317,6 +315,77 @@ pub fn analyse(txs: &[Transaction]) -> Option<Candidate> {
     })
 }
 
+/// The charges of one merchant by amount tier: same direction, and at most 15% above the smallest
+/// one of the tier. Two subscriptions billed under one name land in two tiers.
+fn amount_tiers(group: &[Transaction]) -> Vec<Vec<Transaction>> {
+    let mut sorted: Vec<&Transaction> = group.iter().collect();
+    sorted.sort_by_key(|t| (t.amount > Decimal::ZERO, t.amount.abs(), t.id));
+    let mut tiers: Vec<Vec<Transaction>> = Vec::new();
+    for tx in sorted {
+        let fits = tiers.last().and_then(|t| t.first()).is_some_and(|first| {
+            (first.amount > Decimal::ZERO) == (tx.amount > Decimal::ZERO)
+                && tx.amount.abs() <= first.amount.abs() * (Decimal::ONE + fixed_tolerance())
+        });
+        match tiers.last_mut() {
+            Some(tier) if fits => tier.push(tx.clone()),
+            _ => tiers.push(vec![tx.clone()]),
+        }
+    }
+    for tier in &mut tiers {
+        tier.sort_by_key(|t| (t.date, t.id));
+    }
+    tiers
+}
+
+/// Whether the latest charges are the same to the cent, as a subscription's are.
+fn is_steady(group: &[Transaction]) -> bool {
+    let recent = &group[group.len().saturating_sub(MIN_OCCURRENCES)..];
+    recent.iter().all(|t| t.amount == recent[0].amount)
+}
+
+/// The regular series of one merchant: one for the whole group, or one per amount tier when
+/// several subscriptions run side by side.
+///
+/// ponytail: a tier takes three charges to show, so one of several subscriptions that moves by
+/// more than 15% keeps its old price until the third new charge.
+pub fn series_of_group(group: Vec<Transaction>) -> Vec<(Candidate, Vec<Transaction>)> {
+    let mut tiers: Vec<(Candidate, Vec<Transaction>)> = amount_tiers(&group)
+        .into_iter()
+        .filter_map(|tier| {
+            let candidate = analyse(&tier).filter(|c| !c.is_variable)?;
+            Some((candidate, tier))
+        })
+        .collect();
+    // A tier that ends before another one starts is the same subscription at its former price.
+    tiers.sort_by_key(|(_, tier)| (tier[0].date, tier[0].id));
+    let mut running: Vec<(Candidate, Vec<Transaction>)> = Vec::new();
+    for (mut candidate, tier) in tiers {
+        let former = running
+            .iter()
+            .enumerate()
+            .filter(|(_, (c, _))| {
+                c.last_seen < tier[0].date
+                    && (c.expected_amount > Decimal::ZERO) == (tier[0].amount > Decimal::ZERO)
+            })
+            .min_by_key(|(_, (c, _))| (c.expected_amount - candidate.expected_amount).abs())
+            .map(|(i, _)| i);
+        candidate.auto_confirm &= is_steady(&tier);
+        let mut charges = former.map_or_else(Vec::new, |i| running.remove(i).1);
+        charges.extend(tier);
+        running.push((candidate, charges));
+    }
+    let explained = running.iter().map(|(_, t)| t.len()).sum::<usize>() == group.len();
+    if running.len() > 1 && explained {
+        return running;
+    }
+    if let Some(candidate) = analyse(&group) {
+        return vec![(candidate, group)];
+    }
+    // Other purchases from the merchant are around: only a price repeated to the cent stands out.
+    running.retain(|(_, charges)| is_steady(charges));
+    running
+}
+
 /// Scans the last 400 days and upserts the detected series; returns how many were written.
 pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppResult<i32> {
     let from = today
@@ -326,82 +395,159 @@ pub async fn detect(state: &AppState, member_id: i64, today: NaiveDate) -> AppRe
     repo::amounts_in_eur(&*state.ledger.prices, today, &mut transactions).await;
     // The grouping and the analysis are CPU only: done before the write transaction, so
     // SQLite's writer is held for the writes alone.
-    let candidates: Vec<(Candidate, Vec<Transaction>)> = group_by_identity(transactions)
+    let merchants: Vec<Vec<(Candidate, Vec<Transaction>)>> = group_by_identity(transactions)
         .into_iter()
-        .filter_map(|group| analyse(&group).map(|candidate| (candidate, group)))
-        .filter(|(candidate, _)| !java_is_blank(&candidate.label))
+        .map(|group| {
+            let mut found = series_of_group(group);
+            found.retain(|(candidate, _)| !java_is_blank(&candidate.label));
+            found
+        })
+        .filter(|found| !found.is_empty())
         .collect();
-    if candidates.is_empty() {
+    if merchants.is_empty() {
         return Ok(0);
     }
     let mut upserted = 0;
     let mut conn = state.db.begin().await?;
     // Read once, then kept current as candidates are saved, so a later candidate with the
     // same label sees the series an earlier one wrote, as a fresh read would.
-    let mut series = recurring::by_label(&mut conn.as_handle(), member_id).await?;
-    for (candidate, group) in &candidates {
-        if upsert(
-            state,
-            &mut conn.as_handle(),
-            &mut series,
-            member_id,
-            candidate,
-            group,
-        )
-        .await?
-        {
-            upserted += 1;
+    let mut known = recurring::series_of_member(&mut conn.as_handle(), member_id, None).await?;
+    known.sort_by_key(|s| s.id);
+    for found in &merchants {
+        for ((candidate, group), existing) in found.iter().zip(match_known(&known, found)) {
+            let existing = existing.map(|i| known[i].clone());
+            if let Some(saved) = upsert(
+                state,
+                &mut conn.as_handle(),
+                &known,
+                existing,
+                member_id,
+                candidate,
+                group,
+            )
+            .await?
+            {
+                known.retain(|s| s.id != saved.id);
+                known.push(saved);
+                known.sort_by_key(|s| s.id);
+                upserted += 1;
+            }
         }
     }
     conn.commit().await?;
     Ok(upserted)
 }
 
+/// The known series each candidate of one merchant continues, as an index in `known`: the one of
+/// that name at about that price, else the one its charges are already linked to, else, for a
+/// merchant with one series on each side, the one of that name whatever its price.
+fn match_known(known: &[Series], found: &[(Candidate, Vec<Transaction>)]) -> Vec<Option<usize>> {
+    let same_name = |s: &Series, c: &Candidate| {
+        recurring::label_key(recurring::base_label(&s.label)) == recurring::label_key(&c.label)
+    };
+    let mut matched: Vec<Option<usize>> = vec![None; found.len()];
+    for (slot, (candidate, _)) in found.iter().enumerate() {
+        let expected = candidate.expected_amount;
+        matched[slot] = known
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| {
+                !matched.contains(&Some(*i))
+                    && same_name(s, candidate)
+                    && (s.expected_amount - expected).abs() <= expected.abs() * fixed_tolerance()
+            })
+            .min_by_key(|(_, s)| (s.expected_amount - expected).abs())
+            .map(|(i, _)| i);
+    }
+    for (slot, (candidate, group)) in found.iter().enumerate() {
+        if matched[slot].is_some() {
+            continue;
+        }
+        let linked = group.iter().rev().find_map(|t| t.recurring_series_id);
+        matched[slot] = known
+            .iter()
+            .position(|s| {
+                // One ignored series never hides the several a merchant turns out to have.
+                Some(s.id) == linked && (found.len() == 1 || s.status != RecurringStatus::Ignored)
+            })
+            .filter(|i| !matched.contains(&Some(*i)));
+        if matched[slot].is_none() && found.len() == 1 {
+            let mut named = (0..known.len()).filter(|i| same_name(&known[*i], candidate));
+            matched[slot] = named.next().filter(|_| named.next().is_none());
+        }
+    }
+    matched
+}
+
+/// Labels are unique per member: the first series of a merchant takes its name, the next ones
+/// add their price. None when both are taken, or too long for the column.
+fn free_label(known: &[Series], own_id: i64, c: &Candidate) -> Option<String> {
+    let priced = recurring::priced_label(&c.label, c.expected_amount);
+    [c.label.clone(), priced].into_iter().find(|label| {
+        let key = recurring::label_key(label);
+        label.chars().count() <= 255
+            && !known
+                .iter()
+                .any(|s| s.id != own_id && recurring::label_key(&s.label) == key)
+    })
+}
+
 async fn upsert(
     state: &AppState,
     conn: &mut DbHandle<'_>,
-    known: &mut HashMap<String, Series>,
+    known: &[Series],
+    existing: Option<Series>,
     member_id: i64,
     c: &Candidate,
     group: &[Transaction],
-) -> AppResult<bool> {
-    let key = recurring::label_key(&c.label);
-    let existing = known.get(&key).cloned();
+) -> AppResult<Option<Series>> {
     if existing
         .as_ref()
         .is_some_and(|s| s.status == RecurringStatus::Ignored)
     {
-        return Ok(false);
+        return Ok(None);
     }
     let mut series = match existing {
         Some(mut s) => {
             if is_price_change(Some(s.expected_amount), c.expected_amount) {
                 s.previous_amount = Some(s.expected_amount);
                 s.price_changed_at = Some(c.last_seen);
+                // A price in the name follows the price, unless the member renamed the series.
+                let base = recurring::base_label(&s.label);
+                if s.label == recurring::priced_label(base, s.expected_amount)
+                    && let Some(label) = free_label(known, s.id, c)
+                {
+                    s.label = label;
+                }
             }
             s
         }
-        None => Series {
-            id: 0,
-            label: c.label.clone(),
-            counterparty: None,
-            expected_amount: c.expected_amount,
-            cadence: c.cadence,
-            status: RecurringStatus::Suggested,
-            next_due_date: None,
-            last_seen_date: None,
-            category_id: None,
-            category_name: None,
-            category_color: None,
-            category_icon: None,
-            confidence: None,
-            amount_min: None,
-            amount_max: None,
-            is_variable: false,
-            previous_amount: None,
-            price_changed_at: None,
-            auto_confirmed: false,
-        },
+        None => {
+            let Some(label) = free_label(known, 0, c) else {
+                return Ok(None);
+            };
+            Series {
+                id: 0,
+                label,
+                counterparty: None,
+                expected_amount: c.expected_amount,
+                cadence: c.cadence,
+                status: RecurringStatus::Suggested,
+                next_due_date: None,
+                last_seen_date: None,
+                category_id: None,
+                category_name: None,
+                category_color: None,
+                category_icon: None,
+                confidence: None,
+                amount_min: None,
+                amount_max: None,
+                is_variable: false,
+                previous_amount: None,
+                price_changed_at: None,
+                auto_confirmed: false,
+            }
+        }
     };
     let latest = group.last().expect("a detected group is never empty");
     series.counterparty.clone_from(&latest.counterparty);
@@ -419,7 +565,6 @@ async fn upsert(
     }
     let id = recurring::save(&mut *conn, member_id, &series, state.clock.now()).await?;
     series.id = id;
-    known.insert(key, series);
     let to_link: Vec<i64> = group
         .iter()
         .filter(|t| t.recurring_series_id != Some(id))
@@ -432,7 +577,7 @@ async fn upsert(
             .execute(&mut *conn)
             .await?;
     }
-    Ok(true)
+    Ok(Some(series))
 }
 
 #[cfg(test)]
@@ -651,5 +796,72 @@ mod tests {
         assert_eq!(groups.len(), 3);
         assert!(groups.iter().all(|g| g.len() == 1));
         assert!(groups.iter().all(|g| analyse(g).is_none()));
+    }
+
+    fn charges(amounts: &[(&str, &str)]) -> Vec<Transaction> {
+        (1..)
+            .zip(amounts)
+            .map(|(id, (date, amount))| {
+                let mut tx = make_tx(id, date, "x", None, Some("FREE"));
+                tx.amount = dec(amount);
+                tx
+            })
+            .collect()
+    }
+
+    fn expected(group: Vec<Transaction>) -> Vec<(String, usize)> {
+        let mut found: Vec<(String, usize)> = series_of_group(group)
+            .iter()
+            .map(|(c, charges)| (c.expected_amount.to_string(), charges.len()))
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn two_subscriptions_of_one_merchant_are_two_series_and_a_new_price_is_not() {
+        let both = [
+            ("2025-10-02", "-19.99"),
+            ("2025-10-15", "-39.99"),
+            ("2025-11-02", "-19.99"),
+            ("2025-11-15", "-39.99"),
+            ("2025-12-02", "-19.99"),
+            ("2025-12-15", "-39.99"),
+        ];
+        assert_eq!(
+            expected(charges(&both)),
+            [("-19.99".to_owned(), 3), ("-39.99".to_owned(), 3)]
+        );
+
+        let risen = [
+            ("2025-07-02", "-10.00"),
+            ("2025-08-02", "-10.00"),
+            ("2025-09-02", "-10.00"),
+            ("2025-10-02", "-19.99"),
+            ("2025-11-02", "-19.99"),
+            ("2025-12-02", "-19.99"),
+            ("2026-01-02", "-19.99"),
+        ];
+        assert_eq!(expected(charges(&risen)), [("-19.99".to_owned(), 7)]);
+    }
+
+    #[test]
+    fn a_subscription_shows_among_purchases_but_purchases_never_look_like_one() {
+        let store = [
+            ("2025-10-02", "-2.99"),
+            ("2025-10-09", "-49.00"),
+            ("2025-11-02", "-2.99"),
+            ("2025-11-28", "-7.99"),
+            ("2025-12-02", "-2.99"),
+        ];
+        assert_eq!(expected(charges(&store)), [("-2.99".to_owned(), 3)]);
+
+        let groceries = [
+            ("2025-12-01", "-51.20"),
+            ("2025-12-03", "-12.40"),
+            ("2025-12-08", "-54.80"),
+            ("2025-12-15", "-49.90"),
+        ];
+        assert_eq!(expected(charges(&groceries)), []);
     }
 }

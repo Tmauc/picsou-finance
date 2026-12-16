@@ -1263,7 +1263,9 @@
       "capitalIncomeEmpty": "No capital income expected in the next 60 days.",
       "reinvested": "Reinvested",
       "staysInEnvelope": "Stays in the envelope",
-      "capitalizedOutside": "capitalized, outside the budget"
+      "capitalizedOutside": "capitalized, outside the budget",
+      "toCheck_one": "{{count}} duplicate or unusual charge to check",
+      "toCheck_other": "{{count}} duplicate or unusual charges to check"
     },
     "cashflow": {
       "income": "Income",
@@ -1665,6 +1667,18 @@
       "belowBecause": "{{month}}: projected balance of {{amount}}, below your {{threshold}} threshold ({{cause}}).",
       "basis": "Starts from {{balance}} on the current accounts. Average variable spending: {{variable}} per month.",
       "error": "The forecast could not be loaded."
+    },
+    "anomalies": {
+      "title": "Duplicates and unusual charges",
+      "hint": "Charges of the last 90 days worth a check. A legitimate one never comes back.",
+      "duplicate": "Duplicate?",
+      "outlier": "Unusual",
+      "duplicateReason": "Same amount on the same account on {{date}}",
+      "outlierReason": "{{category}} usually costs {{amount}}",
+      "dismiss": "Legitimate (ignore)",
+      "view": "View transaction",
+      "showAll": "Show all {{count}}",
+      "showLess": "Show less"
     }
   },
   "addAccount": {

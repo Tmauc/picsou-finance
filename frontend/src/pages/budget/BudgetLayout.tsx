@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { prefetchRoute } from '@/app/route-prefetch'
-import { useUncategorized } from '@/features/budget/hooks'
+import { useBudgetAnomalies, useUncategorized } from '@/features/budget/hooks'
 import { BUDGET_NAV } from './budget-nav'
 import { BudgetPeriodProvider } from './BudgetPeriodContext'
 import { BudgetToolbar } from './BudgetToolbar'
@@ -39,9 +39,10 @@ export function BudgetLayout() {
   const { t } = useTranslation()
   const location = useLocation()
   const { data: uncategorized } = useUncategorized()
+  const { data: anomalies } = useBudgetAnomalies()
   const section = location.pathname.split('/')[2] ?? ''
   const current = BUDGET_NAV.find((item) => item.to === section)
-  const toReview = uncategorized?.length ?? 0
+  const toReview = (uncategorized?.length ?? 0) + (anomalies?.length ?? 0)
 
   return (
     <div className="space-y-6">

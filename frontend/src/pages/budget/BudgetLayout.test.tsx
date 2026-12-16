@@ -16,6 +16,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/app/route-prefetch', () => ({ prefetchRoute: vi.fn() }))
 vi.mock('@/features/budget/hooks', () => ({
   useUncategorized: () => ({ data: [{}, {}] }),
+  useBudgetAnomalies: () => ({ data: [{}] }),
   useCashflow: () => ({ data: { from: '2026-01-01', to: '2026-01-31' } }),
   useBudgetSettings: () => ({ data: { cycleStartDay: 1 } }),
 }))
@@ -55,6 +56,11 @@ describe('BudgetLayout', () => {
     choose('budget.period.ytd')
     expect(screen.getByText('joint YTD undefined')).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'budget.scope.offNetWorth' })).toBeChecked()
+  })
+
+  it('counts the anomalies with what is left to categorize', () => {
+    renderAt('/budget')
+    expect(screen.getByRole('link', { name: /budget\.tab\.categorize/ })).toHaveTextContent('3')
   })
 
   it('keeps the period where the figures follow it, and the scope where it applies', () => {

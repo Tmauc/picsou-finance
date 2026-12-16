@@ -144,6 +144,22 @@ export function useUncategorized() {
   })
 }
 
+/** The member's own view everywhere, so the counter never depends on the selector. */
+export function useBudgetAnomalies() {
+  return useQuery({
+    queryKey: ['budget', 'anomalies'],
+    queryFn: budgetApi.listAnomalies,
+    staleTime: QUERY_STALE_TIMES.budget,
+  })
+}
+
+export function useDismissAnomaly() {
+  return useInvalidatingMutation({
+    mutationFn: budgetApi.dismissAnomaly,
+    invalidates: [['budget', 'anomalies']],
+  })
+}
+
 export function useCategorize() {
   const queryClient = useQueryClient()
   return useInvalidatingMutation({

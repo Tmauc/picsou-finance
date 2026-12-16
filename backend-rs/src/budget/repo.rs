@@ -399,6 +399,25 @@ pub(super) async fn sums_by_categories_between(
     Ok(out)
 }
 
+/// Transactions across the given visible accounts within [from, to], oldest first.
+pub(super) async fn accounts_between<'e>(
+    db: impl DbExec<'e>,
+    account_ids: &[i64],
+    from: NaiveDate,
+    to: NaiveDate,
+) -> sqlx::Result<Vec<Transaction>> {
+    crate::db::query_as::<Transaction>(&format!(
+        "SELECT {TX} {} WHERE t.account_id = ANY($1) AND a.hidden = false AND a.status <> 'ARCHIVED' AND t.budget_neutral = false \
+         AND t.date BETWEEN $2 AND $3 ORDER BY t.date, t.id",
+        member_join()
+    ))
+    .bind(account_ids)
+    .bind(from)
+    .bind(to)
+    .fetch_all(db)
+    .await
+}
+
 /// Transactions in `category_ids` across the given visible accounts within [from, to], newest first.
 pub(super) async fn accounts_in_categories_between<'e>(
     db: impl DbExec<'e>,

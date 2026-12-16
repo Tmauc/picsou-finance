@@ -84,6 +84,8 @@ const FRAMEWORK_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/budget/couple-balance"),
     ("GET", "/api/budget/insights"),
     ("GET", "/api/budget/forecast"),
+    ("GET", "/api/budget/anomalies"),
+    ("POST", "/api/budget/anomalies/dismiss"),
     ("GET", "/api/wealth/attribution"),
     ("POST", "/api/swile/connect/verify"),
     ("POST", "/api/swile/sync"),

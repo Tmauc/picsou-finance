@@ -6,6 +6,7 @@ import type {
   AllocationStock,
   AssetClass,
   Budget,
+  BudgetAnomaly,
   BudgetForecast,
   BudgetInsights,
   BudgetSettings,
@@ -681,6 +682,25 @@ export function mockTransactionSearch(params: {
       (params.accountId == null || tx.accountId === Number(params.accountId)) &&
       (params.categoryId == null || tx.categoryId === Number(params.categoryId)))
     .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
+}
+
+// ── Anomalies ─────────────────────────────────────────────────────────────────
+
+/** The latest categorized purchase taken twice, and the largest one as an unusual expense. */
+export function mockAnomalies(): BudgetAnomaly[] {
+  const purchases = mockTransactionSearch({}).filter((tx) =>
+    tx.amount < 0 && tx.date <= isoDate(NOW) && categoryById(tx.categoryId)?.kind === 'EXPENSE')
+    .map((tx) => ({ ...tx, categoryName: categoryById(tx.categoryId)?.name }))
+  const twice = purchases[0]
+  const largest = purchases.reduce((a, b) => (b.amount < a.amount ? b : a), purchases[0])
+  if (!twice) return []
+  return [
+    { kind: 'DUPLICATE', fingerprint: `${twice.id}-900001`, transaction: twice, duplicateOf: { ...twice, id: 900001 } },
+    {
+      kind: 'OUTLIER', fingerprint: String(largest.id), transaction: largest,
+      categoryMedian: Math.round(largest.amount * -25) / 100,
+    },
+  ]
 }
 
 // ── Insights ──────────────────────────────────────────────────────────────────

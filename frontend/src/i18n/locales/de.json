@@ -4193,7 +4193,9 @@
       "capitalIncomeEmpty": "Keine Kapitaleinkünfte in den nächsten 60 Tagen erwartet.",
       "reinvested": "Reinvestiert",
       "staysInEnvelope": "Bleibt im Mantel",
-      "capitalizedOutside": "thesauriert, außerhalb des Budgets"
+      "capitalizedOutside": "thesauriert, außerhalb des Budgets",
+      "toCheck_one": "{{count}} doppelte oder ungewöhnliche Buchung zu prüfen",
+      "toCheck_other": "{{count}} doppelte oder ungewöhnliche Buchungen zu prüfen"
     },
     "cashflow": {
       "income": "Income",
@@ -4595,6 +4597,18 @@
       "belowBecause": "{{month}}: voraussichtlicher Saldo von {{amount}}, unter Ihrer Schwelle von {{threshold}} ({{cause}}).",
       "basis": "Ausgehend von {{balance}} auf den Girokonten. Durchschnittliche variable Ausgaben: {{variable}} pro Monat.",
       "error": "Die Prognose konnte nicht geladen werden."
+    },
+    "anomalies": {
+      "title": "Doppelte und ungewöhnliche Buchungen",
+      "hint": "Buchungen der letzten 90 Tage, die eine Prüfung wert sind. Eine rechtmäßige erscheint nicht wieder.",
+      "duplicate": "Doppelt?",
+      "outlier": "Ungewöhnlich",
+      "duplicateReason": "Gleicher Betrag auf demselben Konto am {{date}}",
+      "outlierReason": "{{category}}: üblicherweise {{amount}}",
+      "dismiss": "Rechtmäßig (ignorieren)",
+      "view": "Buchung ansehen",
+      "showAll": "Alle {{count}} anzeigen",
+      "showLess": "Weniger anzeigen"
     }
   },
   "oauthConsent": {

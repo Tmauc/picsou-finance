@@ -1263,7 +1263,9 @@
       "capitalIncomeEmpty": "Aucun revenu du capital prévu sur 60 jours.",
       "reinvested": "Réinvesti",
       "staysInEnvelope": "Reste dans l'enveloppe",
-      "capitalizedOutside": "capitalisés, hors budget"
+      "capitalizedOutside": "capitalisés, hors budget",
+      "toCheck_one": "{{count}} doublon ou dépense inhabituelle à vérifier",
+      "toCheck_other": "{{count}} doublons ou dépenses inhabituelles à vérifier"
     },
     "cashflow": {
       "income": "Entrées",
@@ -1665,6 +1667,18 @@
       "belowBecause": "{{month}} : solde projeté de {{amount}}, sous votre seuil de {{threshold}} ({{cause}}).",
       "basis": "Part de {{balance}} sur les comptes courants. Dépenses variables moyennes : {{variable}} par mois.",
       "error": "Impossible de charger la prévision."
+    },
+    "anomalies": {
+      "title": "Doublons et anomalies",
+      "hint": "Opérations des 90 derniers jours à vérifier. Une opération légitime ne revient plus.",
+      "duplicate": "Doublon ?",
+      "outlier": "Inhabituelle",
+      "duplicateReason": "Même montant sur le même compte le {{date}}",
+      "outlierReason": "{{category}} : {{amount}} d'habitude",
+      "dismiss": "Légitime (Ignorer)",
+      "view": "Voir l'opération",
+      "showAll": "Voir les {{count}}",
+      "showLess": "Voir moins"
     }
   },
   "addAccount": {

@@ -4193,7 +4193,9 @@
       "capitalIncomeEmpty": "Ningún ingreso de capital previsto en los próximos 60 días.",
       "reinvested": "Reinvertido",
       "staysInEnvelope": "Permanece en la envoltura",
-      "capitalizedOutside": "capitalizados, fuera del presupuesto"
+      "capitalizedOutside": "capitalizados, fuera del presupuesto",
+      "toCheck_one": "{{count}} cargo duplicado o inusual por revisar",
+      "toCheck_other": "{{count}} cargos duplicados o inusuales por revisar"
     },
     "cashflow": {
       "income": "Income",
@@ -4595,6 +4597,18 @@
       "belowBecause": "{{month}}: saldo previsto de {{amount}}, por debajo de su umbral de {{threshold}} ({{cause}}).",
       "basis": "Parte de {{balance}} en las cuentas corrientes. Gastos variables medios: {{variable}} al mes.",
       "error": "No se ha podido cargar la previsión."
+    },
+    "anomalies": {
+      "title": "Duplicados y anomalías",
+      "hint": "Operaciones de los últimos 90 días por revisar. Una operación legítima no vuelve a aparecer.",
+      "duplicate": "¿Duplicado?",
+      "outlier": "Inusual",
+      "duplicateReason": "Mismo importe en la misma cuenta el {{date}}",
+      "outlierReason": "{{category}}: normalmente {{amount}}",
+      "dismiss": "Legítimo (ignorar)",
+      "view": "Ver la operación",
+      "showAll": "Ver los {{count}}",
+      "showLess": "Ver menos"
     }
   },
   "oauthConsent": {

@@ -1978,6 +1978,8 @@ export interface Transaction {
   type: string | null
   category: string | null
   categoryId?: number | null
+  /** The managed category's name (omitted without one). */
+  categoryName?: string | null
   nativeCurrency: string
   isManual: boolean
   /** Omitted from the JSON for a plain cash movement (`non_null`). */
@@ -2529,6 +2531,18 @@ export interface TopMerchant {
   visits: number
   total: number
   deltaPercent?: number | null
+}
+
+/** `GET /budget/anomalies`: a charge of the last 90 days worth a check. */
+export interface BudgetAnomaly {
+  kind: 'DUPLICATE' | 'OUTLIER'
+  /** What the dismissal sends back. */
+  fingerprint: string
+  transaction: Transaction
+  /** The earlier charge a duplicate repeats. */
+  duplicateOf?: Transaction
+  /** What an outlier's category usually costs. */
+  categoryMedian?: number
 }
 
 /** `GET /budget/forecast`: the projected balance of the current accounts. */

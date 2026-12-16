@@ -26,6 +26,14 @@ pub async fn find_by_id_and_account<'e>(
         .await
 }
 
+/// The account of each of these transactions, missing ones left out.
+pub async fn accounts_of<'e>(db: impl DbExec<'e>, ids: &[i64]) -> sqlx::Result<Vec<i64>> {
+    crate::db::query_scalar("SELECT account_id FROM \"transaction\" WHERE id = ANY($1)")
+        .bind(ids)
+        .fetch_all(db)
+        .await
+}
+
 /// A transaction on any account the member owns.
 pub async fn find_by_id_and_member<'e>(
     db: impl DbExec<'e>,

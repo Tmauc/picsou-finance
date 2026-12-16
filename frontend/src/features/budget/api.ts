@@ -4,6 +4,7 @@ import type {
   AiJobStatus,
   AllocationResponse,
   Budget,
+  BudgetAnomaly,
   BudgetForecast,
   BudgetInsights,
   BudgetRequest,
@@ -122,6 +123,9 @@ export const budgetApi = {
     api.get<BudgetInsights>('/budget/insights', { params: periodParams(period, lens, anchor, range) }).then(r => r.data),
   getForecast: (includeVariable: boolean, lens: BudgetLens) =>
     api.get<BudgetForecast>('/budget/forecast', { params: { include_variable: includeVariable, ...lensParams(lens) } }).then(r => r.data),
+  listAnomalies: () => api.get<BudgetAnomaly[]>('/budget/anomalies').then(r => r.data),
+  dismissAnomaly: ({ kind, fingerprint }: Pick<BudgetAnomaly, 'kind' | 'fingerprint'>) =>
+    api.post('/budget/anomalies/dismiss', { kind, fingerprint }),
   getCoupleBalance: () => api.get<CoupleBalance>('/budget/couple-balance').then(r => r.data),
 
   // ─── Spending breakdown & drill ───────────────────────────────────────────

@@ -148,30 +148,30 @@ pub async fn series_of_member<'e>(
     .map(|rows: Vec<Series>| rows.into_iter().map(with_column_scales).collect())
 }
 
-/// The member's series keyed by [`label_key`], the oldest series first when two labels match.
-/// One read for a whole detection pass instead of one per candidate.
-pub async fn by_label<'e>(
-    db: impl DbExec<'e>,
-    member_id: i64,
-) -> sqlx::Result<HashMap<String, Series>> {
-    let rows: Vec<Series> =
-        crate::db::query_as::<Series>(&format!("{SELECT} WHERE s.member_id = $1 ORDER BY s.id"))
-            .bind(member_id)
-            .fetch_all(db)
-            .await?;
-    let mut series = HashMap::with_capacity(rows.len());
-    for row in rows {
-        series
-            .entry(label_key(&row.label))
-            .or_insert_with(|| with_column_scales(row));
-    }
-    Ok(series)
-}
-
 /// Labels match in Rust via [`str::to_lowercase`] instead of SQL `upper()` because SQLite's
 /// built-in `upper()` is ASCII-only (which would treat `"Élodie"` and `"élodie"` as distinct).
 pub fn label_key(label: &str) -> String {
     label.to_lowercase()
+}
+
+/// What tells two series of one merchant apart: "APPLE.COM/BILL · 11.99 €".
+pub fn priced_label(label: &str, amount: Decimal) -> String {
+    let sign = if amount > Decimal::ZERO { "+" } else { "" };
+    format!("{label} · {sign}{:.2} €", amount.abs())
+}
+
+/// The merchant's name in a label [`priced_label`] may have completed.
+pub fn base_label(label: &str) -> &str {
+    match label.rsplit_once(" · ") {
+        Some((name, price))
+            if price
+                .strip_suffix(" €")
+                .is_some_and(|p| p.parse::<Decimal>().is_ok()) =>
+        {
+            name
+        }
+        _ => label,
+    }
 }
 
 /// Restores the NUMERIC(20, 2) scale of zero amounts, as JDBC reads them.
@@ -357,6 +357,7 @@ pub(super) fn resolve_brand<'a>(
     counterparty: Option<&str>,
     label: &str,
 ) -> Option<&'a MerchantBrand> {
+    let label = base_label(label);
     counterparty
         .and_then(|c| kb.find_match(&merchants::match_key(c)))
         .or_else(|| kb.find_match(&merchants::match_key(label)))
@@ -440,13 +441,13 @@ async fn named_like(
     if series.is_empty() {
         return Ok(Vec::new());
     }
-    let mut by_name: HashMap<String, i64> = HashMap::new();
+    let mut by_name: HashMap<String, Vec<&Series>> = HashMap::new();
     for s in series {
-        for name in [Some(&s.label), s.counterparty.as_ref()]
+        for name in [Some(base_label(&s.label)), s.counterparty.as_deref()]
             .into_iter()
             .flatten()
         {
-            by_name.entry(label_key(name)).or_insert(s.id);
+            by_name.entry(label_key(name)).or_default().push(s);
         }
     }
     let accounts: Vec<i64> = access::readable_accounts(&mut state.db.pool_handle(), member_id)
@@ -474,7 +475,11 @@ async fn named_like(
             let series_id = [&row.merchant_label, &row.counterparty, &row.description]
                 .into_iter()
                 .flatten()
-                .find_map(|name| by_name.get(&label_key(name)).copied())?;
+                .find_map(|name| by_name.get(&label_key(name)))?
+                .iter()
+                // Several subscriptions of one merchant share a name: the price tells which.
+                .min_by_key(|s| (s.expected_amount - row.amount).abs())?
+                .id;
             Some(Named {
                 series_id,
                 transaction_id: row.id,

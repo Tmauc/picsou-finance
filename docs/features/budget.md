@@ -216,6 +216,27 @@ insights only: cashflow, flow and averages still count the income.
 - **Top merchants** group the spending by brand, else by label, refunds taken off. The change
   compares with the window just before, cut to the same number of elapsed days while the period runs.
 
+### Duplicates and unusual charges (`budget/anomalies.rs`)
+
+`GET /api/budget/anomalies` lists the charges of the **last 90 days** worth a check, newest first.
+Amounts are what the bank booked, in euros, before any share; transfers and budget-neutral rows are
+left out.
+
+- `DUPLICATE`: the same account, the same direction, at most 0.05 € apart and at most 3 days apart.
+  A charge is paired with the nearest earlier one only, so three in a row give two pairs. The
+  merchant is not compared: a pending charge and its booked version often carry two names.
+- `OUTLIER`: an expense of at least 50 €, above 2.5 times the **median of its category over twelve
+  months**, when the category has at least 4 expenses in that window.
+
+Nothing is stored but the dismissals: `POST /api/budget/anomalies/dismiss` takes back the `kind` and
+the `fingerprint` (the transaction ids), writes `budget_anomaly_dismissal` (`V9180`) for the member
+who dismissed it, and answers 404 for a transaction they cannot read. On a joint account each
+partner dismisses for themselves.
+
+`AnomaliesCard` shows them above the categorization inbox, with "Legitimate" and "View transaction"
+(the usual transaction sheet). They count in the badge of that tab, and the overview links to them.
+The card always reads the member's own view, whatever the scope selector says.
+
 ### Price rises, renewals and smoothed charges (`budget/recurring.rs`)
 
 `GET /api/recurring` adds these to each series, weighed like `expectedAmount`:
@@ -607,11 +628,28 @@ silently**, with a safety net so silent ≠ unexplained.
   `analyse(transactions)` then scores a `Candidate`:
   `confidence = 0.45·regularity + 0.35·amountStability + 0.20·volume`. Amounts are classified
   `FIXED` (≤ 0.15 spread) / `VARIABLE` (≤ 0.40) / `UNSTABLE` (rejected). A series **auto-confirms**
-  only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `upsert`
-  matches existing series case-insensitively by label (`recurring::by_label` /
-  `(member_id, lower(label))`), **never resurrects an `IGNORED` series**, auto-confirms only what
-  is still `SUGGESTED`, and on a price step stamps `previous_amount` + `price_changed_at`, while
+  only with **≥ 3 occurrences, regular intervals, FIXED amount, and confidence ≥ 0.80**. `match_known`
+  finds the series a candidate continues (see below) and `upsert` **never resurrects an `IGNORED`
+  series**, auto-confirms only what is still `SUGGESTED`, and on a price step stamps `previous_amount` + `price_changed_at`, while
   linking every grouped row via `transaction.recurring_series_id`.
+- **Several subscriptions under one merchant** (`series_of_group`) — `APPLE.COM/BILL` bills iCloud
+  at 2.99 € and CapCut at 11.99 €, `FREE` a phone and a box. Each group is split in amount tiers
+  (same direction, at most 15% above the smallest charge of the tier):
+  - two or more tiers that are regular, fixed and **run at the same time** are as many series, when
+    they explain every charge of the merchant;
+  - a tier that ends before another starts is a **price change**: the new tier inherits its charges
+    and its series;
+  - otherwise the group is analysed whole, as a single subscription or a variable bill is. When that
+    fails because one-off purchases surround a subscription, the tiers whose last three charges are
+    equal to the cent are kept.
+
+  A split series auto-confirms only when its last three charges are equal to the cent, so regular
+  groceries stay suggestions. Labels are unique per member: the first series keeps the merchant's
+  name, the next ones add their price (`APPLE.COM/BILL · 11.99 €`, `recurring::priced_label`), which
+  follows a price change unless the member renamed the series. `match_known` pairs a candidate with
+  the series of that name within 15% of its price, else with the one its charges are linked to, else
+  with the only one of that name. Known limit: one of several subscriptions that moves by more than
+  15% keeps its former price until the third new charge.
 - **Price-change detection** — `isPriceChange(prev, curr)` fires only on a step that is **both**
   ≥ 0.01 absolute **and** > 5% relative, so cent-level drift on a "fixed" subscription stays quiet.
 - **Runtime status is computed, never stored** — `recurring_status` is a native PG enum

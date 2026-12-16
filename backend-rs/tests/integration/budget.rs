@@ -1327,6 +1327,69 @@ async fn detection_auto_confirms_a_fixed_monthly_series_and_never_resurrects_an_
 }
 
 #[tokio::test]
+async fn detection_keeps_the_subscriptions_of_one_merchant_apart() {
+    let mut c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    for month in ["2025-10", "2025-11", "2025-12"] {
+        for (day, amount) in [("03", "-2.99"), ("11", "-11.99")] {
+            let date = format!("{month}-{day}");
+            c.tx(&checking, &date, amount, "APPLE.COM/BILL", None).await;
+        }
+    }
+    let r = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(r, json!({"detected": 2}));
+    let series = |list: Value| {
+        let mut rows: Vec<(String, String, i64)> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["label"].as_str().unwrap().to_owned(),
+                    num(&s["expectedAmount"]),
+                    s["id"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    let first = series(c.get("/api/recurring?status=CONFIRMED").await);
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert_eq!(
+        (first[0].0.as_str(), first[0].1.as_str()),
+        ("APPLE.COM/BILL", "-2.99")
+    );
+    assert_eq!(
+        (first[1].0.as_str(), first[1].1.as_str()),
+        ("APPLE.COM/BILL · 11.99 €", "-11.99")
+    );
+
+    // A second run continues both, and the next charges join the series of their price.
+    c.tx(&checking, "2026-01-03", "-2.99", "APPLE.COM/BILL", None)
+        .await;
+    c.tx(&checking, "2026-01-11", "-11.99", "APPLE.COM/BILL", None)
+        .await;
+    c.client.post("/api/recurring/detect").send().await;
+    assert_eq!(series(c.get("/api/recurring").await), first);
+
+    // Ignoring one leaves the other running, run after run.
+    let capcut = first[1].2;
+    c.client
+        .post(&format!("/api/recurring/{capcut}/ignore"))
+        .send()
+        .await;
+    let r = c.client.post("/api/recurring/detect").send().await.json();
+    assert_eq!(r, json!({"detected": 1}));
+    let left = series(c.get("/api/recurring?status=CONFIRMED").await);
+    assert_eq!(left, first[..1]);
+
+    c.app.create_member("bob", "password-1234").await;
+    c.client = c.app.login("bob", "password-1234").await;
+    assert_eq!(c.get("/api/recurring").await, json!([]));
+}
+
+#[tokio::test]
 async fn detection_falls_back_to_description_without_merchant_label_or_counterparty() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;
@@ -1446,10 +1509,13 @@ async fn recurring_label_matching_is_unicode_case_insensitive() {
     let series_id = created.json()["id"].as_i64().unwrap();
 
     // Direct lookup with lowercase accented equivalent must find the exact same row on both PG and SQLite.
-    let by_label = picsou::budget::recurring::by_label(&c.app.state.db, c.member)
+    let known = picsou::budget::recurring::series_of_member(&c.app.state.db, c.member, None)
         .await
         .unwrap();
-    let found = by_label.get(&picsou::budget::recurring::label_key("élodie"));
+    let key = picsou::budget::recurring::label_key("élodie");
+    let found = known
+        .iter()
+        .find(|s| picsou::budget::recurring::label_key(&s.label) == key);
     assert_eq!(found.map(|s| s.id), Some(series_id));
 
     // Detection on transactions with lowercase accented label updates the existing series instead of duplicating it.
@@ -4165,4 +4231,128 @@ async fn an_exceptional_income_leaves_the_savings_rate_and_the_safe_to_spend() {
     assert!(off.json().get("isExceptional").is_none());
     let savings = c.get("/api/budget/insights").await["savings"].clone();
     assert_eq!(amount(&savings["exceptionalIncome"]), d("0"));
+}
+
+/// The kind and the fingerprint of each listed anomaly.
+fn flagged(list: &Value) -> Vec<(String, String)> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            (
+                a["kind"].as_str().unwrap().to_owned(),
+                a["fingerprint"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_charge_taken_twice_is_listed_until_dismissed() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let savings = c.account("Autre", AccountType::Checking).await;
+    let transfer = c.category("Virements", "TRANSFER", None).await;
+    let first = c
+        .tx(&checking, "2026-01-08", "-42.00", "GARAGE", None)
+        .await;
+    let second = c
+        .tx(&checking, "2026-01-11", "-42.05", "Garage", None)
+        .await;
+    // Four days later, six cents off, the other way, another account, a transfer: no duplicate.
+    c.tx(&checking, "2026-01-15", "-42.00", "GARAGE", None)
+        .await;
+    c.tx(&checking, "2026-01-09", "-42.11", "GARAGE", None)
+        .await;
+    c.tx(&checking, "2026-01-09", "42.00", "GARAGE", None).await;
+    c.tx(&savings, "2026-01-09", "-42.00", "GARAGE", None).await;
+    for _ in 0..2 {
+        c.tx(&checking, "2026-01-09", "-300", "VIR", Some(transfer))
+            .await;
+    }
+    // Too old to be worth a check.
+    for _ in 0..2 {
+        c.tx(&checking, "2025-09-09", "-17", "CAFE", None).await;
+    }
+
+    let list = c.get("/api/budget/anomalies").await;
+    let fingerprint = format!("{first}-{second}");
+    assert_eq!(
+        flagged(&list),
+        [("DUPLICATE".to_owned(), fingerprint.clone())]
+    );
+    assert_eq!(list[0]["transaction"]["id"], second);
+    assert_eq!(list[0]["duplicateOf"]["id"], first);
+
+    // Another member neither sees it nor can dismiss it.
+    c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+    let body = json!({"kind": "DUPLICATE", "fingerprint": fingerprint});
+    let path = "/api/budget/anomalies/dismiss";
+    assert_eq!(
+        bob.get("/api/budget/anomalies").send().await.json(),
+        json!([])
+    );
+    let r = bob.post(path).json(&body).send().await;
+    assert_eq!(r.status, 404);
+    assert_eq!(r.json()["detail"], "Transaction not found");
+    for wrong in [
+        json!({"kind": "OUTLIER", "fingerprint": fingerprint}),
+        json!({"kind": "DUPLICATE", "fingerprint": format!("{second}-{first}")}),
+        json!({"kind": "DUPLICATE", "fingerprint": "x"}),
+    ] {
+        assert_eq!(c.client.post(path).json(&wrong).send().await.status, 422);
+    }
+
+    for _ in 0..2 {
+        assert_eq!(c.client.post(path).json(&body).send().await.status, 204);
+    }
+    assert_eq!(c.get("/api/budget/anomalies").await, json!([]));
+}
+
+#[tokio::test]
+async fn an_expense_far_above_its_category_is_an_outlier() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let shop = c.category("Magasin", "EXPENSE", None).await;
+    let rare = c.category("Rare", "EXPENSE", None).await;
+    for (date, amount) in [
+        ("2025-03-01", "-40"),
+        ("2025-06-01", "-60"),
+        ("2025-12-01", "-50"),
+    ] {
+        c.tx(&checking, date, amount, "SHOP", Some(shop)).await;
+    }
+    for (date, amount) in [
+        ("2025-06-02", "-10"),
+        ("2025-12-02", "-12"),
+        ("2026-01-02", "-900"),
+    ] {
+        c.tx(&checking, date, amount, "RARE", Some(rare)).await;
+    }
+    let big = c
+        .tx(&checking, "2026-01-05", "-400", "SHOP", Some(shop))
+        .await;
+
+    let list = c.get("/api/budget/anomalies").await;
+    assert_eq!(flagged(&list), [("OUTLIER".to_owned(), big.to_string())]);
+    assert_eq!(num(&list[0]["categoryMedian"]), "55.00");
+    assert!(list[0].get("duplicateOf").is_none());
+
+    let body = json!({"kind": "OUTLIER", "fingerprint": big.to_string()});
+    let r = c.client.post("/api/budget/anomalies/dismiss").json(&body);
+    assert_eq!(r.send().await.status, 204);
+    assert_eq!(c.get("/api/budget/anomalies").await, json!([]));
+
+    // Under 50 euros nothing is worth a check, however far from the median.
+    for (date, amount) in [
+        ("2025-10-01", "-3"),
+        ("2025-11-01", "-3"),
+        ("2025-12-03", "-3"),
+        ("2026-01-03", "-49"),
+    ] {
+        c.tx(&checking, date, amount, "CAFE", Some(rare)).await;
+    }
+    let left = flagged(&c.get("/api/budget/anomalies").await);
+    assert_eq!(left.len(), 1, "{left:?}");
 }

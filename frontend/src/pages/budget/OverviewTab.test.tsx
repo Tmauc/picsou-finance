@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   cashflowTo: '2099-12-31',
   cashflowNet: 60,
   upcoming: [] as Array<{ seriesId: number; dueDate: string; label: string; expectedAmount: number }>,
+  anomalies: [] as unknown[],
   coreError: false,
   coreLoading: false,
   dividends: {
@@ -74,6 +75,7 @@ vi.mock('@/features/budget/hooks', () => ({
     refetch: vi.fn(),
   }),
   useUncategorized: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
+  useBudgetAnomalies: () => ({ data: state.anomalies }),
 }))
 vi.mock('@/features/dividends/hooks', () => ({ useUpcomingDividends }))
 
@@ -269,5 +271,15 @@ describe('OverviewTab signed amount colours', () => {
     const zeroAmount = within(items[2]).getByText('0')
     expect(zeroAmount).not.toHaveClass(POSITIVE_AMOUNT_CLASS)
     expect(zeroAmount).not.toHaveClass(NEGATIVE_AMOUNT_CLASS)
+  })
+
+  it('links to the anomalies only when there are some', () => {
+    const { unmount } = render(<OverviewTab />)
+    expect(screen.queryByText('budget.overview.toCheck')).not.toBeInTheDocument()
+    unmount()
+    state.anomalies = [{}]
+    render(<OverviewTab />)
+    expect(screen.getByRole('button', { name: 'budget.overview.toCheck' })).toBeInTheDocument()
+    state.anomalies = []
   })
 })
