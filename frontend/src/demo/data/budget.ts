@@ -618,15 +618,19 @@ export function mockSpendingByCategory(period: CashflowPeriod): SpendingByCatego
   return { period, from, to, totalExpense, categories }
 }
 
-export function mockCategoryDetail(categoryId: number, period: CashflowPeriod): SpendingDetailResponse {
+export function mockCategoryDetail(
+  categoryId: number,
+  period: CashflowPeriod,
+  direct = false,
+): SpendingDetailResponse {
   const { from, to } = periodRange(period)
   const cat = categoryById(categoryId)
   const ledger = ledgerIn(period)
 
   // A drill spans the category's subtree, as CashflowFlowService.categoryDetail does: the rows
-  // filed under it plus every (non-archived) child's, newest first as the ledger is. `children`
-  // carries each child's signed subtotal + count, and is empty for a leaf.
-  const childCats = mockCategories.filter((c) => c.parentId === categoryId && !c.archived)
+  // filed under it plus every (non-archived) child's, newest first as the ledger is. When `direct`
+  // is true, only transactions filed directly on `categoryId` are returned.
+  const childCats = direct ? [] : mockCategories.filter((c) => c.parentId === categoryId && !c.archived)
   const subtree = new Set([categoryId, ...childCats.map((c) => c.id)])
   const transactions = ledger.filter((tx) => tx.categoryId != null && subtree.has(tx.categoryId))
   const children: ChildSpend[] = childCats.map((child) => {
@@ -641,6 +645,7 @@ export function mockCategoryDetail(categoryId: number, period: CashflowPeriod): 
     }
   })
 
+  const directTxns = childCats.length > 0 ? ledger.filter((tx) => tx.categoryId === categoryId) : []
   const total = r2(transactions.reduce((acc, t) => acc + t.amount, 0))
 
   return {
@@ -656,6 +661,12 @@ export function mockCategoryDetail(categoryId: number, period: CashflowPeriod): 
     count: transactions.length,
     transactions,
     children,
+    ...(directTxns.length > 0
+      ? {
+          directTotal: r2(directTxns.reduce((acc, t) => acc + t.amount, 0)),
+          directCount: directTxns.length,
+        }
+      : {}),
   }
 }
 

@@ -13,6 +13,7 @@ import { useCashflowFlow, useSpendingByCategory } from '@/features/budget/hooks'
 import type { CategorySpend } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
 import { useBudgetPeriod } from './BudgetPeriodContext'
+import { buildSpendingDisplay, type ParentGroup } from './spending-breakdown'
 
 /**
  * `/budget/spending` — where the money goes. A flow diagram (Sankey where the card is
@@ -47,10 +48,20 @@ function FlowSummary({ income, expense, net }: { income: number; expense: number
   )
 }
 
-function BreakdownRow({ row, total }: { row: CategorySpend; total: number }) {
+function BreakdownRow({
+  row,
+  total,
+  labelOverride,
+  toOverride,
+}: {
+  row: CategorySpend
+  total: number
+  labelOverride?: string
+  toOverride?: string
+}) {
   const { t } = useTranslation()
   const color = row.color || FALLBACK_COLOR
-  const name = row.name ?? t('budget.flow.node.uncategorized')
+  const name = labelOverride ?? row.name ?? t('budget.flow.node.uncategorized')
   const share = total > 0 ? row.amount / total : 0
 
   const content = (
@@ -95,7 +106,7 @@ function BreakdownRow({ row, total }: { row: CategorySpend; total: number }) {
 
   return (
     <Link
-      to={`/budget/spending/${row.categoryId}`}
+      to={toOverride ?? `/budget/spending/${row.categoryId}`}
       className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-muted/60"
     >
       {content}
@@ -104,52 +115,9 @@ function BreakdownRow({ row, total }: { row: CategorySpend; total: number }) {
   )
 }
 
-const round2 = (n: number): number => Math.round(n * 100) / 100
-
-/** A parent and the leaf rows that roll up into it, with the subtree's summed amount/count. */
-interface ParentGroup {
-  parentId: number
-  parentName: string | null
-  parentColor: string | null
-  children: CategorySpend[]
-  amount: number
-  count: number
-}
-
-type DisplayItem =
-  | { kind: 'leaf'; amount: number; row: CategorySpend }
-  | { kind: 'group'; amount: number; group: ParentGroup }
-
-/**
- * Fold the flat, leaf-scoped breakdown into a ranked list of display items: standalone leaves and
- * parent groups (each gathering its children). Groups rank at their rolled-up total, so the list
- * still reads biggest-spend-first while keeping a subtree visually together.
- */
-function buildDisplay(categories: CategorySpend[]): DisplayItem[] {
-  const standalone: CategorySpend[] = []
-  const groups = new Map<number, ParentGroup>()
-  for (const row of categories) {
-    if (row.parentId == null) {
-      standalone.push(row)
-      continue
-    }
-    let g = groups.get(row.parentId)
-    if (!g) {
-      g = { parentId: row.parentId, parentName: row.parentName, parentColor: row.parentColor, children: [], amount: 0, count: 0 }
-      groups.set(row.parentId, g)
-    }
-    g.children.push(row)
-    g.amount = round2(g.amount + row.amount)
-    g.count += row.count
-  }
-  return [
-    ...standalone.map((row): DisplayItem => ({ kind: 'leaf', amount: row.amount, row })),
-    ...[...groups.values()].map((group): DisplayItem => ({ kind: 'group', amount: group.amount, group })),
-  ].sort((a, b) => b.amount - a.amount)
-}
-
-/** Render the parent as a (drillable) header row, then its children indented beneath a guide line. */
+/** Render the parent as a (drillable) header row, then its children (and direct spend) indented. */
 function ParentGroupRows({ group, total }: { group: ParentGroup; total: number }) {
+  const { t } = useTranslation()
   const header: CategorySpend = {
     categoryId: group.parentId,
     slug: null,
@@ -167,8 +135,14 @@ function ParentGroupRows({ group, total }: { group: ParentGroup; total: number }
     <div>
       <BreakdownRow row={header} total={total} />
       <div className="ml-4 border-l border-border/60 pl-1 sm:ml-6">
-        {group.children.map((c) => (
-          <BreakdownRow key={c.categoryId} row={c} total={total} />
+        {group.rows.map(({ row, direct }) => (
+          <BreakdownRow
+            key={direct ? `direct-${row.categoryId}` : row.categoryId}
+            row={row}
+            total={total}
+            labelOverride={direct ? t('budget.flow.directCategory') : undefined}
+            toOverride={direct && row.categoryId != null ? `/budget/spending/${row.categoryId}?direct=true` : undefined}
+          />
         ))}
       </div>
     </div>
@@ -251,7 +225,7 @@ export function SpendingPage() {
             <CardTitle className="text-base">{t('budget.flow.breakdown')}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-0.5">
-            {buildDisplay(breakdown.data.categories).map((item) =>
+            {buildSpendingDisplay(breakdown.data.categories).map((item) =>
               item.kind === 'leaf' ? (
                 <BreakdownRow
                   key={item.row.categoryId ?? 'uncategorized'}

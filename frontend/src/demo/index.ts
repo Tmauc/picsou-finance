@@ -2476,7 +2476,11 @@ handlers.set(key('GET', '/spending/by-category'), (config) =>
   mockSpendingByCategory(((config.params?.period as CashflowPeriod) ?? 'CYCLE')))
 for (const c of mockCategories) {
   handlers.set(key('GET', `/spending/category/${c.id}`), (config) =>
-    mockCategoryDetail(c.id, ((config.params?.period as CashflowPeriod) ?? 'CYCLE')))
+    mockCategoryDetail(
+      c.id,
+      ((config.params?.period as CashflowPeriod) ?? 'CYCLE'),
+      config.params?.direct === true || config.params?.direct === 'true',
+    ))
 }
 
 // Recurring series

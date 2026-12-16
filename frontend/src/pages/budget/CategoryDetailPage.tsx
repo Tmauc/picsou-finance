@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from 'react-router'
+import { Link, useParams, useSearchParams } from 'react-router'
 import { CaretRight } from '@phosphor-icons/react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -26,11 +26,17 @@ import { useBudgetPeriod } from './BudgetPeriodContext'
  */
 
 /** A tappable per-sub-category rollup row shown when drilling a parent category. */
-function SubcategoryRow({ child }: { child: ChildSpend }) {
+function SubcategoryRow({
+  child,
+  to,
+}: {
+  child: Pick<ChildSpend, 'categoryId' | 'name' | 'color' | 'total' | 'count'>
+  to?: string
+}) {
   const { t } = useTranslation()
   return (
     <Link
-      to={`/budget/spending/${child.categoryId}`}
+      to={to ?? `/budget/spending/${child.categoryId}`}
       className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-muted/60"
     >
       <span
@@ -53,9 +59,11 @@ function SubcategoryRow({ child }: { child: ChildSpend }) {
 export function CategoryDetailPage() {
   const { t } = useTranslation()
   const { categoryId } = useParams()
+  const [searchParams] = useSearchParams()
+  const direct = searchParams.get('direct') === 'true'
   const { period, anchor, customRange } = useBudgetPeriod()
   const id = Number(categoryId)
-  const { data, isLoading, isError, refetch } = useCategoryDetail(id, period, anchor, customRange)
+  const { data, isLoading, isError, refetch } = useCategoryDetail(id, period, anchor, customRange, direct)
   const logoUrlFor = useMerchantLogoUrl()
   const { data: categories } = useCategories()
   const categorizeMutation = useCategorize()
@@ -109,7 +117,9 @@ export function CategoryDetailPage() {
                   style={{ backgroundColor: data.color || FALLBACK_COLOR }}
                 />
                 <div className="min-w-0">
-                  <p className="truncate text-lg font-semibold">{data.name}</p>
+                  <p className="truncate text-lg font-semibold">
+                    {direct ? `${data.name} · ${t('budget.flow.directCategory')}` : data.name}
+                  </p>
                   <p className="text-sm text-muted-foreground">
                     {t('budget.flow.transactionsCount', { count: data.count })}
                   </p>
@@ -125,7 +135,7 @@ export function CategoryDetailPage() {
             </CardContent>
           </Card>
 
-          {data.children.length > 0 && (
+          {!direct && data.children.length > 0 && (
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">{t('budget.detail.subcategories')}</CardTitle>
@@ -134,6 +144,19 @@ export function CategoryDetailPage() {
                 {data.children.map((child) => (
                   <SubcategoryRow key={child.categoryId} child={child} />
                 ))}
+                {data.directCount != null && data.directCount > 0 && data.directTotal != null && (
+                  <SubcategoryRow
+                    key={`direct-${data.categoryId}`}
+                    child={{
+                      categoryId: data.categoryId,
+                      name: t('budget.flow.directCategory'),
+                      color: data.color,
+                      total: data.directTotal,
+                      count: data.directCount,
+                    }}
+                    to={`/budget/spending/${data.categoryId}?direct=true`}
+                  />
+                )}
               </CardContent>
             </Card>
           )}

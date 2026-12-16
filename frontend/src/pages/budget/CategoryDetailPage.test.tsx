@@ -119,4 +119,40 @@ describe('CategoryDetailPage back control', () => {
     )
     expect(screen.getByText('budget.detail.notFound')).toBeInTheDocument()
   })
+
+  it('passes direct=true when ?direct=true is set and shows the parent · General title', () => {
+    renderPage('/budget/spending/12?direct=true')
+
+    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(12, 'CYCLE', undefined, undefined, true)
+    expect(screen.getByText('Groceries · budget.flow.directCategory')).toBeInTheDocument()
+  })
+
+  it('shows a General sub-row in the subcategories card when a parent has direct transactions', () => {
+    hooks.useCategoryDetail.mockReturnValue({
+      data: {
+        categoryId: 5,
+        name: 'Loisirs',
+        color: '#ec4899',
+        total: -150,
+        count: 4,
+        from: '2026-10-01',
+        to: '2026-10-31',
+        children: [{ categoryId: 51, name: 'Sport', color: '#f472b6', total: -100, count: 2 }],
+        directTotal: -50,
+        directCount: 2,
+        transactions: [],
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+
+    renderPage('/budget/spending/5')
+
+    expect(screen.getByRole('link', { name: /Sport/ })).toHaveAttribute('href', '/budget/spending/51')
+    expect(screen.getByRole('link', { name: /budget\.flow\.directCategory/ })).toHaveAttribute(
+      'href',
+      '/budget/spending/5?direct=true',
+    )
+  })
 })

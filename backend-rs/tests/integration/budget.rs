@@ -813,6 +813,109 @@ async fn spending_ranks_leaves_with_parents_and_drills_a_subtree() {
 }
 
 #[tokio::test]
+async fn spending_parent_with_direct_and_children_drills_subtree_and_direct_only() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let loisirs = c.category("Loisirs", "EXPENSE", None).await;
+    let sport = c.category("Sport", "EXPENSE", Some(loisirs)).await;
+    let cinema = c.category("Cinéma", "EXPENSE", Some(loisirs)).await;
+    let credit = c.category("Crédit", "EXPENSE", None).await;
+    let sante = c.category("Santé", "EXPENSE", None).await;
+    let _pharma = c.category("Pharmacie", "EXPENSE", Some(sante)).await;
+
+    c.tx(&checking, "2026-01-03", "-30", "FNAC", Some(loisirs))
+        .await;
+    c.tx(&checking, "2026-01-04", "-20", "BILLET", Some(loisirs))
+        .await;
+    c.tx(&checking, "2026-01-05", "-60", "BASIC FIT", Some(sport))
+        .await;
+    c.tx(&checking, "2026-01-06", "-40", "UGC", Some(cinema))
+        .await;
+    c.tx(&checking, "2026-01-07", "-120", "PRET", Some(credit))
+        .await;
+    c.tx(&checking, "2026-01-08", "-25", "MEDECIN", Some(sante))
+        .await;
+    c.tx(&checking, "2026-01-02", "1000", "SALAIRE", None).await;
+
+    // Breakdown stays leaf-scoped (no double-counting), totalExpense = 295.
+    let by_cat = c.get("/api/spending/by-category").await;
+    assert_eq!(num(&by_cat["totalExpense"]), "295.00000000");
+    let cats = by_cat["categories"].as_array().unwrap();
+    assert_eq!(cats.len(), 5);
+    assert_eq!(cats[0]["categoryId"], credit);
+    assert_eq!(cats[1]["categoryId"], sport);
+    assert_eq!(cats[1]["parentId"], loisirs);
+    assert_eq!(cats[2]["categoryId"], loisirs);
+    assert!(cats[2].get("parentId").is_none());
+    assert_eq!(num(&cats[2]["amount"]), "50.00000000");
+    assert_eq!(cats[2]["count"], 2);
+    assert_eq!(cats[3]["categoryId"], cinema);
+    assert_eq!(cats[3]["parentId"], loisirs);
+    assert_eq!(cats[4]["categoryId"], sante);
+
+    // Sankey flow sums to the exact same 295 without duplicating any category node.
+    let flow = c.get("/api/cashflow/flow").await;
+    assert_eq!(num(&flow["expense"]), "295.00000000");
+    let expense_keys: Vec<_> = flow["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["type"] == "EXPENSE")
+        .map(|n| n["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(expense_keys.len(), 5);
+    let unique_keys: std::collections::HashSet<_> = expense_keys.iter().copied().collect();
+    assert_eq!(unique_keys.len(), 5);
+
+    // Parent drill (default direct=false): includes parent direct + all children, plus directTotal/directCount.
+    let subtree = c.get(&format!("/api/spending/category/{loisirs}")).await;
+    assert_eq!(num(&subtree["total"]), "-150.00000000");
+    assert_eq!(subtree["count"], 4);
+    assert_eq!(num(&subtree["directTotal"]), "-50.00000000");
+    assert_eq!(subtree["directCount"], 2);
+    assert_eq!(subtree["children"].as_array().unwrap().len(), 2);
+
+    // Parent direct-only drill (?direct=true): returns ONLY the 2 direct parent transactions.
+    let direct = c
+        .get(&format!("/api/spending/category/{loisirs}?direct=true"))
+        .await;
+    assert_eq!(num(&direct["total"]), "-50.00000000");
+    assert_eq!(direct["count"], 2);
+    assert!(direct["children"].as_array().unwrap().is_empty());
+    assert!(direct.get("directTotal").is_none());
+    assert!(direct.get("directCount").is_none());
+    let direct_txs = direct["transactions"].as_array().unwrap();
+    assert_eq!(direct_txs.len(), 2);
+    assert!(direct_txs.iter().all(|tx| tx["categoryId"] == loisirs));
+
+    // A leaf category never reports directTotal/directCount.
+    let leaf = c.get(&format!("/api/spending/category/{credit}")).await;
+    assert!(leaf.get("directTotal").is_none());
+    assert!(leaf.get("directCount").is_none());
+
+    // Invalid direct query param is rejected with 400.
+    assert_eq!(
+        c.client
+            .get(&format!("/api/spending/category/{loisirs}?direct=invalid"))
+            .send()
+            .await
+            .status,
+        400
+    );
+
+    // Member isolation: another member cannot read this category with direct=true.
+    c.app.create_member("bob", "password-1234").await;
+    let bob = c.app.login("bob", "password-1234").await;
+    assert_eq!(
+        bob.get(&format!("/api/spending/category/{loisirs}?direct=true"))
+            .send()
+            .await
+            .status,
+        404
+    );
+}
+
+#[tokio::test]
 async fn allocation_caps_pockets_at_the_parent_balance_and_skips_excluded_parents() {
     let c = ctx().await;
     let wallet = c.account("Wallet", AccountType::Checking).await;

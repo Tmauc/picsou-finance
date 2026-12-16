@@ -1310,6 +1310,7 @@
       "colAmount": "Montant",
       "transactionsCount_one": "{{count}} transaction",
       "transactionsCount_other": "{{count}} transactions",
+      "directCategory": "Général",
       "includeTransfers": "Épargne et virements",
       "node": {
         "hub": "Budget",

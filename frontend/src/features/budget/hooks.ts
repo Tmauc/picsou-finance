@@ -370,11 +370,26 @@ export function useSpendingByCategory(period: CashflowPeriod, anchor?: string, r
   })
 }
 
-export function useCategoryDetail(categoryId: number, period: CashflowPeriod, anchor?: string, range?: CustomDateRange) {
+export function useCategoryDetail(
+  categoryId: number,
+  period: CashflowPeriod,
+  anchor?: string,
+  range?: CustomDateRange,
+  direct = false,
+) {
   const lens = useBudgetLens()
   return useQuery({
-    queryKey: ['budget', 'spending', 'category', categoryId, period, rangeKey(period, anchor, range), lens],
-    queryFn: () => budgetApi.getCategoryDetail(categoryId, period, lens, anchor, range),
+    queryKey: [
+      'budget',
+      'spending',
+      'category',
+      categoryId,
+      direct ? 'direct' : 'all',
+      period,
+      rangeKey(period, anchor, range),
+      lens,
+    ],
+    queryFn: () => budgetApi.getCategoryDetail(categoryId, period, lens, anchor, range, direct),
     staleTime: QUERY_STALE_TIMES.budget,
     placeholderData: keepPreviousData,
     enabled: Number.isFinite(categoryId) && categoryId > 0 && isRangeReady(period, range),

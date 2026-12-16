@@ -745,6 +745,12 @@ pub struct SpendingDetailResponse {
     pub count: usize,
     pub transactions: Vec<TransactionResponse>,
     pub children: Vec<ChildSpend>,
+    /// Weighted signed sum of transactions filed directly on this parent category (present only
+    /// on a parent drill when direct transactions exist alongside sub-categories).
+    #[serde(with = "jdec::option")]
+    pub direct_total: Option<Decimal>,
+    /// Number of transactions filed directly on this parent category.
+    pub direct_count: Option<i32>,
 }
 
 pub async fn category_detail(
@@ -765,6 +771,7 @@ pub async fn category_detail(
             to: None,
             lens: Lens::default(),
         },
+        false,
     )
     .await
 }
@@ -774,11 +781,16 @@ pub async fn category_detail_request(
     member_id: i64,
     category_id: i64,
     req: super::params::PeriodRequest,
+    direct: bool,
 ) -> AppResult<SpendingDetailResponse> {
     let category = require(&state.db, category_id, member_id).await?;
     let day = settings::cycle_start_day(&state.db, member_id).await?;
     let (period, from, to) = repo::resolve_period(&state.db, member_id, req, day).await?;
-    let children = repo::children(&state.db, member_id, category_id).await?;
+    let children = if direct {
+        Vec::new()
+    } else {
+        repo::children(&state.db, member_id, category_id).await?
+    };
     let mut ids = vec![category_id];
     ids.extend(children.iter().map(|c| c.id));
     let perimeter = Perimeter::load(&state.db, member_id, req.lens).await?;
@@ -829,6 +841,14 @@ pub async fn category_detail_request(
             entry.1 += 1;
         }
     }
+    let (direct_total, direct_count) = if !children.is_empty() {
+        match per_child.get(&category_id).copied() {
+            Some((sum, count)) if count > 0 => (Some(sum), Some(count)),
+            _ => (None, None),
+        }
+    } else {
+        (None, None)
+    };
     let children = children
         .iter()
         .map(|child| {
@@ -859,6 +879,8 @@ pub async fn category_detail_request(
         count: transactions.len(),
         transactions,
         children,
+        direct_total,
+        direct_count,
     })
 }
 
@@ -889,7 +911,8 @@ async fn category_detail_handler(
     params: Params,
 ) -> AppResult<axum::Json<SpendingDetailResponse>> {
     let req = params.period_request(state.clock.today())?;
+    let direct = params.or_default("direct", false)?;
     Ok(axum::Json(
-        category_detail_request(&state, auth.member_id, category_id, req).await?,
+        category_detail_request(&state, auth.member_id, category_id, req, direct).await?,
     ))
 }

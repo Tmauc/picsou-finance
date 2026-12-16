@@ -345,6 +345,18 @@ describe('demo categorization updates every budget view', () => {
       expect(drill.transactions.map(tx => tx.id).sort()).toEqual(expected.map(tx => tx.id).sort())
       expect(drill.count).toBe(expected.length)
       expect(drill.total).toBe(sum(expected.map(tx => tx.amount)))
+      if (categoryId === 3) {
+        expect(drill.directCount).toBe(assigned.length)
+        expect(drill.directTotal).toBe(sum(assigned.map(tx => tx.amount)))
+        const directDrill = await get<SpendingDetailResponse>(`/spending/category/${categoryId}`, {
+          period,
+          direct: true,
+        })
+        expect(directDrill.transactions.map(tx => tx.id).sort()).toEqual(assigned.map(tx => tx.id).sort())
+        expect(directDrill.count).toBe(assigned.length)
+        expect(directDrill.total).toBe(sum(assigned.map(tx => tx.amount)))
+        expect(directDrill.children).toEqual([])
+      }
       const flow = await get<CashflowFlowResponse>('/cashflow/flow', { period })
       const cashflow = await get<CashflowResponse>('/cashflow', { period })
       expect(flow.expense).toBe(spending.totalExpense)

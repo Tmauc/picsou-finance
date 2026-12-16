@@ -131,8 +131,22 @@ export const budgetApi = {
   // ─── Spending breakdown & drill ───────────────────────────────────────────
   getSpendingByCategory: (period: CashflowPeriod, lens: BudgetLens, anchor?: string, range?: DateRange) =>
     api.get<SpendingByCategoryResponse>('/spending/by-category', { params: periodParams(period, lens, anchor, range) }).then(r => r.data),
-  getCategoryDetail: (categoryId: number, period: CashflowPeriod, lens: BudgetLens, anchor?: string, range?: DateRange) =>
-    api.get<SpendingDetailResponse>(`/spending/category/${categoryId}`, { params: periodParams(period, lens, anchor, range) }).then(r => r.data),
+  getCategoryDetail: (
+    categoryId: number,
+    period: CashflowPeriod,
+    lens: BudgetLens,
+    anchor?: string,
+    range?: DateRange,
+    direct?: boolean,
+  ) =>
+    api
+      .get<SpendingDetailResponse>(`/spending/category/${categoryId}`, {
+        params: {
+          ...periodParams(period, lens, anchor, range),
+          ...(direct ? { direct: true } : {}),
+        },
+      })
+      .then(r => r.data),
 
   // ─── Recurring series ─────────────────────────────────────────────────────
   listRecurring: (lens: BudgetLens, status?: RecurringStatus) =>

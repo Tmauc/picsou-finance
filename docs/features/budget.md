@@ -593,16 +593,23 @@ single rule is what keeps every total honest.
   and a parent that has children cannot itself be re-parented (so there are never grandchildren);
   **archiving a parent cascades to its children** (un-archiving likewise). `parent_id` is a self-FK
   `ON DELETE SET NULL`, so deleting a parent re-roots its children rather than cascade-deleting them.
-- **The spending breakdown stays leaf-based** (`CashflowFlowService.spendingByCategory`). The server
-  aggregates **strictly per leaf** and annotates each row with `parentId/parentName/parentColor`; the
-  **client** (`SpendingPage.buildDisplay`) groups leaves under their parent and ranks each group at
-  its rolled-up total. There is exactly one row per leaf, so no euro is ever counted under both a
-  parent and a child — this is the double-counting firewall.
+- **The spending breakdown stays per-category on the server** (`CashflowFlowService.spendingByCategory`).
+  The server aggregates strictly per `category_id` and annotates each child row with
+  `parentId/parentName/parentColor`; the **client** (`spending-breakdown.ts`, `buildSpendingDisplay`)
+  groups active sub-categories under their parent and folds any transactions filed directly on that
+  parent into the same group so a parent never appears twice at root level. The group header sums
+  direct and child spend/count/share and drills into `/budget/spending/:parentId` (whole subtree);
+  the parent's direct transactions appear inside the group as a "General" (`budget.flow.directCategory`)
+  sub-row that drills into `/budget/spending/:parentId?direct=true`. A category with no active
+  sub-categories in the period remains a simple standalone row with no "General" sub-row. There is
+  still one server row per category, so no euro is ever double-counted.
 - **Parent drill** (`CashflowFlowService.categoryDetail`, `pages/budget/CategoryDetailPage.tsx`) is
   the *one* spending path that sums a subtree: anchored on a single category, it queries
-  `category_id IN (parent + children)` and returns a per-child rollup (`children: ChildSpend[]`) above
-  the subtree-wide transaction list; each child row drills one level deeper. A leaf drill has no
-  children and falls back to the flat list.
+  `category_id IN (parent + children)` and returns a per-child rollup (`children: ChildSpend[]`)
+  plus `directTotal`/`directCount` when direct parent transactions exist alongside children, above
+  the subtree-wide transaction list; each sub-row drills one level deeper (`?direct=true` queries
+  only `category_id = parent` and hides `children`). A leaf drill has no children and falls back to
+  the flat list.
 - **Parent envelopes roll up** (`BudgetService.toResponse`, badge in `EnvelopesTab.tsx`). `rollup` is
   **computed on read** (`!children.isEmpty()`), so an envelope on a parent automatically scores its
   whole subtree the moment a child exists — no stored flag. To stop a child's spend being counted

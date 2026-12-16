@@ -2397,6 +2397,8 @@ export interface SpendingDetailResponse {
   count: number
   transactions: Transaction[]
   children: ChildSpend[]
+  directTotal?: number
+  directCount?: number
 }
 
 export interface AllocationStock {

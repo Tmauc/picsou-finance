@@ -10,6 +10,9 @@ import { BudgetToolbar } from './BudgetToolbar'
 
 const LABELS: Record<string, string> = {
   'budget.flow.diagram': 'Flux du cycle',
+  'budget.flow.breakdown': 'Où part votre argent',
+  'budget.flow.directCategory': 'Général',
+  'budget.flow.transactionsCount': '{{count}} transactions',
   'budget.flow.includeTransfers': 'Épargne et virements',
   'budget.flow.empty': 'Aucun flux à afficher sur cette période.',
   'budget.flow.inflows': 'Entrées',
@@ -41,8 +44,10 @@ const hooks = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, opts?: { name?: string }) =>
-      (LABELS[key] ?? key).replace('{{name}}', opts?.name ?? ''),
+    t: (key: string, opts?: { name?: string; count?: number }) =>
+      (LABELS[key] ?? key)
+        .replace('{{name}}', opts?.name ?? '')
+        .replace('{{count}}', opts?.count != null ? String(opts.count) : ''),
     i18n: { resolvedLanguage: 'fr', language: 'fr' },
   }),
 }))
@@ -378,12 +383,12 @@ describe('SpendingPage period filter preservation on category drill-down', () =>
 
     fireEvent.click(screen.getByRole('link', { name: /Crédit/ }))
 
-    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(42, 'YTD', '2025-12-31', undefined)
+    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(42, 'YTD', '2025-12-31', undefined, false)
     expect(screen.getByRole('tab', { name: 'Année' })).toHaveAttribute('aria-selected', 'true')
 
     fireEvent.click(screen.getByRole('link', { name: /Crédit immo/ }))
 
-    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(43, 'YTD', '2025-12-31', undefined)
+    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(43, 'YTD', '2025-12-31', undefined, false)
     expect(screen.getByRole('tab', { name: 'Année' })).toHaveAttribute('aria-selected', 'true')
 
     fireEvent.click(screen.getByRole('link', { name: 'Retour' }))
@@ -401,7 +406,7 @@ describe('SpendingPage period filter preservation on category drill-down', () =>
 
     fireEvent.click(screen.getByRole('link', { name: /Crédit/ }))
 
-    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(42, 'ALL', undefined, undefined)
+    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(42, 'ALL', undefined, undefined, false)
     expect(screen.getByRole('tab', { name: 'Tout' })).toHaveAttribute('aria-selected', 'true')
 
     fireEvent.click(screen.getByRole('link', { name: 'Retour' }))
@@ -426,7 +431,7 @@ describe('SpendingPage period filter preservation on category drill-down', () =>
 
       fireEvent.click(screen.getByRole('link', { name: /Crédit/ }))
 
-      expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(42, 'CUSTOM', undefined, expectedRange)
+      expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(42, 'CUSTOM', undefined, expectedRange, false)
       expect(screen.getByRole('tab', { name: 'Perso' })).toHaveAttribute('aria-selected', 'true')
       expect(screen.getByLabelText('Du')).toHaveValue('01-03-2025')
       expect(screen.getByLabelText('Au')).toHaveValue('30-09-2025')
@@ -441,5 +446,137 @@ describe('SpendingPage period filter preservation on category drill-down', () =>
     } finally {
       useAppStore.getState().setDateFormat(prevFormat)
     }
+  })
+})
+
+describe('SpendingPage parent category deduplication and direct-row drill', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear()
+    hooks.useCashflowFlow.mockReset()
+    hooks.useSpendingByCategory.mockReset()
+    hooks.useCategoryDetail.mockReset()
+
+    setFlowData(NO_TRANSFERS_FLOW)
+    hooks.useSpendingByCategory.mockReturnValue({
+      data: {
+        period: 'CYCLE',
+        from: '2026-01-01',
+        to: '2026-01-31',
+        totalExpense: 270,
+        categories: [
+          {
+            categoryId: 2,
+            slug: 'courses',
+            name: 'Courses',
+            color: '#f59e0b',
+            icon: null,
+            amount: 120,
+            count: 5,
+            share: 120 / 270,
+            parentId: null,
+            parentName: null,
+            parentColor: null,
+          },
+          {
+            categoryId: 51,
+            slug: null,
+            name: 'Sport',
+            color: '#f472b6',
+            icon: null,
+            amount: 60,
+            count: 1,
+            share: 60 / 270,
+            parentId: 5,
+            parentName: 'Loisirs',
+            parentColor: '#ec4899',
+          },
+          {
+            categoryId: 5,
+            slug: 'loisirs',
+            name: 'Loisirs',
+            color: '#ec4899',
+            icon: null,
+            amount: 50,
+            count: 3,
+            share: 50 / 270,
+            parentId: null,
+            parentName: null,
+            parentColor: null,
+          },
+          {
+            categoryId: 50,
+            slug: null,
+            name: 'Cinéma',
+            color: '#fbcfe8',
+            icon: null,
+            amount: 40,
+            count: 2,
+            share: 40 / 270,
+            parentId: 5,
+            parentName: 'Loisirs',
+            parentColor: '#ec4899',
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+    hooks.useCategoryDetail.mockImplementation(
+      (categoryId: number, period: CashflowPeriod, _anchor?: string, _range?: unknown, direct?: boolean) => ({
+        data: {
+          categoryId,
+          name: categoryId === 51 ? 'Sport' : 'Loisirs',
+          color: '#ec4899',
+          period,
+          total: direct ? -50 : -150,
+          count: direct ? 3 : 6,
+          from: '2026-01-01',
+          to: '2026-01-31',
+          children: direct
+            ? []
+            : [
+                { categoryId: 51, name: 'Sport', color: '#f472b6', total: -60, count: 1 },
+                { categoryId: 50, name: 'Cinéma', color: '#fbcfe8', total: -40, count: 2 },
+              ],
+          directTotal: direct ? undefined : -50,
+          directCount: direct ? undefined : 3,
+          transactions: [],
+        },
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+      }),
+    )
+  })
+
+  it('renders the parent once with combined totals, a General sub-row, and drills direct vs subtree', () => {
+    renderBudgetDrillApp()
+
+    const links = screen.getAllByRole('link')
+    // Order: Loisirs (group 150 €) -> Sport (60 €) -> Général (50 €) -> Cinéma (40 €) -> Courses (120 €)
+    expect(links.map((el) => el.getAttribute('href'))).toEqual([
+      '/budget/spending/5',
+      '/budget/spending/51',
+      '/budget/spending/5?direct=true',
+      '/budget/spending/50',
+      '/budget/spending/2',
+    ])
+
+    // "Loisirs" appears once, with combined count (6 transactions) and combined total (150 €).
+    expect(screen.getAllByText('Loisirs')).toHaveLength(1)
+    expect(links[0]).toHaveTextContent('6 transactions')
+    expect(links[2]).toHaveTextContent('Général')
+    expect(links[2]).toHaveTextContent('3 transactions')
+
+    // Clicking "Général" opens the direct-only drill for the parent.
+    fireEvent.click(links[2])
+    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(5, 'CYCLE', undefined, undefined, true)
+    expect(screen.getByText('Loisirs · Général')).toBeInTheDocument()
+
+    // Returning and clicking the parent group opens the full subtree drill (direct = false).
+    fireEvent.click(screen.getByRole('link', { name: 'Retour' }))
+    fireEvent.click(screen.getByRole('link', { name: /Loisirs/ }))
+    expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(5, 'CYCLE', undefined, undefined, false)
   })
 })
