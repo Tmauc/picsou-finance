@@ -655,7 +655,7 @@
       "targetAuto": "Calculado",
       "withdrawalRate": "Tasa de retirada",
       "realReturn": "Rentabilidad sobre la inflación",
-      "tax": "Impuestos latentes",
+      "tax": "Impuestos latentes ({{pfu}} / {{social}})",
       "gross": "Bruto",
       "net": "Neto",
       "noExpenses": "Aún no hay gastos registrados: indique sus gastos anuales o un capital objetivo.",
@@ -669,7 +669,9 @@
       "loansTitle": "Gastos que terminan con sus préstamos",
       "perMonthLess": "{{amount}} menos al mes",
       "expensesAfterLoans": "Gastos anuales con los préstamos pagados",
-      "disclaimer": "En euros de hoy. Las cuotas de los préstamos se consideran parte de los gastos. El capital no incluye inmuebles. En neto, las plusvalías actuales tributan al 30 % (cuenta de valores) o al 17,2 % (PEA, seguro de vida); las futuras, no. Es una simulación, no un consejo."
+      "disclaimer": "En euros de hoy. Las cuotas de los préstamos se consideran parte de los gastos. El capital no incluye inmuebles. En neto, las plusvalías actuales tributan al {{pfu}} (cuenta de valores) o al {{social}} (PEA, seguro de vida); las futuras, no. Es una simulación, no un consejo.",
+      "taxDetail": "Tipos utilizados",
+      "taxHint": "Tipos franceses de 2026. Impuesto único del {{pfu}} en cuenta de valores, cripto, metales y SCPI. Cotizaciones sociales del {{social}} en PEA de más de 5 años, seguro de vida, PER y ahorro salarial; algunos seguros de vida pueden seguir al 17,2 %. 0 % en las libretas reguladas y la vivienda habitual."
     }
   },
   "accountTypes": {
@@ -959,7 +961,29 @@
     "loanProgress": "Progreso del préstamo",
     "monthlyBreakdown": "Desglose mensual",
     "noLinkedAsset": "Sin inmueble vinculado",
-    "linkedAssetHint": "Vincular este préstamo a un inmueble es lo que permite calcular el patrimonio inmobiliario neto."
+    "linkedAssetHint": "Vincular este préstamo a un inmueble es lo que permite calcular el patrimonio inmobiliario neto.",
+    "simulator": {
+      "title": "Amortizar antes o renegociar",
+      "loan": "Préstamo a simular",
+      "today_one": "Hoy: {{balance}} por devolver, {{payment}} al mes al {{rate}}, {{count}} cuota restante.",
+      "today_other": "Hoy: {{balance}} por devolver, {{payment}} al mes al {{rate}}, {{count}} cuotas restantes.",
+      "lumpSum": "Amortización puntual",
+      "rate": "Nuevo tipo (%)",
+      "insurance": "Nuevo seguro mensual",
+      "goal": "Objetivo",
+      "shorter": "Reducir el plazo",
+      "lower": "Reducir la cuota",
+      "invalid": "Introduzca importes válidos para ver el resultado.",
+      "saved": "Intereses y seguro ahorrados",
+      "monthsGained": "Tiempo ganado",
+      "months_one": "{{count}} mes",
+      "months_other": "{{count}} meses",
+      "newPayment": "Nueva cuota",
+      "newEnd": "Nueva fecha de fin",
+      "repaid": "Liquidado hoy",
+      "split": "{{interest}} de intereses y {{insurance}} de seguro.",
+      "note": "Sin contar penalizaciones por amortización anticipada ni gastos de expediente o garantía. No se guarda nada: es una simulación, no un consejo."
+    }
   },
   "portfolio": {
     "cash": "Efectivo",
@@ -3954,6 +3978,18 @@
       "feesHint": "Los gastos forman el coste total: la plusvalía se mide sobre ese total, no solo sobre el precio de compra.",
       "notEstimable": "Este tipo de inmueble no tiene un precio por m² fiable; su valor se introduce manualmente.",
       "error": "No se pudo crear el inmueble"
+    },
+    "housingCost": {
+      "title": "Coste mensual real",
+      "lost": "Coste real mensual (perdido)",
+      "saved": "Capital amortizado (ahorro forzoso)",
+      "interest": "Intereses del préstamo",
+      "insurance": "Seguro del préstamo",
+      "tax": "Impuesto sobre bienes inmuebles, al mes",
+      "charges": "Gastos",
+      "taxField": "Impuesto sobre bienes inmuebles anual",
+      "chargesField": "Gastos mensuales",
+      "note": "Las cifras del préstamo son las de la última cuota pagada. El impuesto y los gastos son los de todo el inmueble y se quedan en este dispositivo."
     }
   },
   "export": {
@@ -4806,5 +4842,10 @@
       "checking": "Comprobando...",
       "checkFailed": "No se pudieron buscar actualizaciones."
     }
+  },
+  "shareToggle": {
+    "label": "Parte contada",
+    "mine": "Mi parte",
+    "whole": "100 %"
   }
 }

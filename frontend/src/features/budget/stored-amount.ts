@@ -3,7 +3,11 @@ import { useState } from 'react'
 const PREFIX = 'picsou_budget_amount_'
 
 /** Amounts the member types once and keeps on this device. The server never sees them. */
-export type StoredAmountKey = 'partner_income' | 'forecast_threshold'
+export type StoredAmountKey =
+  | 'partner_income'
+  | 'forecast_threshold'
+  | `property_tax_${number}`
+  | `property_charges_${number}`
 
 function read(key: StoredAmountKey, fallback: string): string {
   try {

@@ -221,8 +221,8 @@ async fn the_net_worth_move_splits_to_the_cent_in_each_scope() {
         &[
             ("amount", "10900"),
             ("latentGain", "2399.90"),
-            ("taxRatePercent", "17.2"),
-            ("latentTax", "412.78"),
+            ("taxRatePercent", "18.6"),
+            ("latentTax", "446.38"),
         ],
     );
 

@@ -92,6 +92,18 @@ account card (see [accounts-overview.md](./accounts-overview.md#account-card-ana
   its real date immediately, instead of waiting for the next monthly refresh. That is one
   extra query per property in the account list, on top of the metadata lookup already there.
 
+### True monthly cost
+
+`HousingCostCard` (`components/property/housing-cost.ts`) splits a month of housing into what is gone
+(interest, loan insurance, a twelfth of the property tax, charges) and the principal repaid, which stays
+the owner's. The loan part comes from the last paid instalment of each linked loan
+(`GET /api/accounts/{id}/loan-summary`); a repaid loan counts for nothing. Figures read in the loan's own
+currency.
+
+Property tax and charges are typed for the whole property and kept in `localStorage` on this device, like
+the other amounts of `stored-amount.ts`: signing out clears them. The toggle shows the member's part or
+100%, each loan by its own share, which can differ from the share of the property.
+
 ### Data sources
 
 | Source | Auth | Notes |

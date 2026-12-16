@@ -103,6 +103,23 @@ LoanAmortizationService.computeRemainingBalance(debt, today)  → positive BigDe
 BalanceSnapshot persisted  →  historical balance chart steps down monthly
 ```
 
+### Early repayment and renegotiation simulator
+
+`LoanSimulatorCard` sits on the loan page and on the page of the property it finances, with a picker
+when there are several loans. `loan-simulation.ts` is a pure function over the schedule the API
+returned; nothing is stored.
+
+- Prefilled from the loan: balance, rate (read back from the first interest of the schedule), insurance,
+  payment, instalments left. An empty field keeps the loan as it is.
+- A one-off repayment, a new rate and a new insurance premium combine. "Shorter loan" keeps the
+  payment, "lower payment" spreads the balance over the same instalments. A new insurance alone never
+  moves the principal.
+- The reference goes through the same calculation as the scenario, rounded to the cent like the
+  backend, so changing nothing saves exactly zero.
+- Penalties and fees are left out, and the card says so.
+- The API weighs every figure by the viewer's share. "100%" divides by it, so it can be a cent or two off
+  on a loan held at an odd share.
+
 ## Technical choices
 
 | Choice | Why | Rejected alternative |

@@ -655,7 +655,7 @@
       "targetAuto": "Berechnet",
       "withdrawalRate": "Entnahmerate",
       "realReturn": "Rendite über der Inflation",
-      "tax": "Latente Steuern",
+      "tax": "Latente Steuern ({{pfu}} / {{social}})",
       "gross": "Brutto",
       "net": "Netto",
       "noExpenses": "Noch keine Ausgaben erfasst: Geben Sie Ihre jährlichen Ausgaben oder ein Zielkapital ein.",
@@ -669,7 +669,9 @@
       "loansTitle": "Ausgaben, die mit Ihren Darlehen enden",
       "perMonthLess": "{{amount}} weniger pro Monat",
       "expensesAfterLoans": "Jährliche Ausgaben nach Tilgung der Darlehen",
-      "disclaimer": "In heutigen Euro. Die Darlehensraten gelten als Teil der Ausgaben. Das Kapital enthält keine Immobilien. Netto werden die heutigen Gewinne mit 30 % (Wertpapierdepot) oder 17,2 % (PEA, Lebensversicherung) besteuert, künftige Gewinne nicht. Dies ist eine Simulation, keine Beratung."
+      "disclaimer": "In heutigen Euro. Die Darlehensraten gelten als Teil der Ausgaben. Das Kapital enthält keine Immobilien. Netto werden die heutigen Gewinne mit {{pfu}} (Wertpapierdepot) oder {{social}} (PEA, Lebensversicherung) besteuert, künftige Gewinne nicht. Dies ist eine Simulation, keine Beratung.",
+      "taxDetail": "Verwendete Sätze",
+      "taxHint": "Französische Sätze 2026. Pauschalsteuer von {{pfu}} auf Wertpapierdepot, Krypto, Metalle und SCPI. Sozialabgaben von {{social}} auf PEA über 5 Jahre, Lebensversicherung, PER und Mitarbeitersparen; manche Lebensversicherungen können bei 17,2 % bleiben. 0 % auf regulierte Sparkonten und den Hauptwohnsitz."
     }
   },
   "accountTypes": {
@@ -959,7 +961,29 @@
     "loanProgress": "Kreditfortschritt",
     "monthlyBreakdown": "Monatliche Aufschlüsselung",
     "noLinkedAsset": "Kein verknüpftes Objekt",
-    "linkedAssetHint": "Erst die Verknüpfung mit einem Objekt macht das Netto-Immobilienvermögen berechenbar."
+    "linkedAssetHint": "Erst die Verknüpfung mit einem Objekt macht das Netto-Immobilienvermögen berechenbar.",
+    "simulator": {
+      "title": "Vorzeitig tilgen oder neu verhandeln",
+      "loan": "Zu simulierendes Darlehen",
+      "today_one": "Heute: noch {{balance}} zu tilgen, {{payment}} im Monat zu {{rate}}, {{count}} Rate übrig.",
+      "today_other": "Heute: noch {{balance}} zu tilgen, {{payment}} im Monat zu {{rate}}, {{count}} Raten übrig.",
+      "lumpSum": "Einmalige Tilgung",
+      "rate": "Neuer Zinssatz (%)",
+      "insurance": "Neue monatliche Versicherung",
+      "goal": "Ziel",
+      "shorter": "Kürzere Laufzeit",
+      "lower": "Niedrigere Rate",
+      "invalid": "Geben Sie gültige Beträge ein, um das Ergebnis zu sehen.",
+      "saved": "Gesparte Zinsen und Versicherung",
+      "monthsGained": "Gewonnene Zeit",
+      "months_one": "{{count}} Monat",
+      "months_other": "{{count}} Monate",
+      "newPayment": "Neue Rate",
+      "newEnd": "Neues Enddatum",
+      "repaid": "Heute abgelöst",
+      "split": "{{interest}} Zinsen und {{insurance}} Versicherung.",
+      "note": "Ohne Vorfälligkeitsentschädigung, Bearbeitungs- und Sicherheitenkosten. Nichts wird gespeichert: eine Simulation, keine Beratung."
+    }
   },
   "portfolio": {
     "cash": "Cash",
@@ -3954,6 +3978,18 @@
       "feesHint": "Die Nebenkosten ergeben die Gesamtkosten: Der Wertzuwachs wird daran gemessen, nicht nur am Kaufpreis.",
       "notEstimable": "Für diese Objektart gibt es keinen verlässlichen Quadratmeterpreis; der Wert bleibt manuell.",
       "error": "Immobilie konnte nicht angelegt werden"
+    },
+    "housingCost": {
+      "title": "Tatsächliche Monatskosten",
+      "lost": "Echte Monatskosten (verloren)",
+      "saved": "Getilgtes Kapital (erzwungenes Sparen)",
+      "interest": "Darlehenszinsen",
+      "insurance": "Restschuldversicherung",
+      "tax": "Grundsteuer, pro Monat",
+      "charges": "Nebenkosten",
+      "taxField": "Grundsteuer pro Jahr",
+      "chargesField": "Nebenkosten pro Monat",
+      "note": "Die Darlehenswerte sind die der letzten gezahlten Rate. Grundsteuer und Nebenkosten gelten für die ganze Immobilie und bleiben auf diesem Gerät."
     }
   },
   "export": {
@@ -4806,5 +4842,10 @@
       "checking": "Suche läuft...",
       "checkFailed": "Updates konnten nicht geprüft werden."
     }
+  },
+  "shareToggle": {
+    "label": "Berücksichtigter Anteil",
+    "mine": "Mein Anteil",
+    "whole": "100 %"
   }
 }

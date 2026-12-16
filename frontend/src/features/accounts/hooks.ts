@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useBudgetSettings } from '@/features/budget/hooks'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { accountsApi, realEstateApi } from './api'
@@ -798,6 +798,21 @@ export function useLoanSummary(id: number, enabled: boolean = true) {
     queryFn: () => accountsApi.loanSummary(id),
     staleTime: QUERY_STALE_TIMES.accountDetail,
     enabled: enabled && isValidAccountId(id),
+  })
+}
+
+/** The schedule of each of these loans, by account id; a loan without one is left out. */
+export function useLoanSummaries(ids: number[]) {
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: ['loan-summary', id],
+      queryFn: () => accountsApi.loanSummary(id),
+      staleTime: QUERY_STALE_TIMES.accountDetail,
+    })),
+    combine: (results) => ({
+      isLoading: results.some((result) => result.isLoading),
+      byId: new Map(results.flatMap((result, i) => (result.data ? [[ids[i], result.data] as const] : []))),
+    }),
   })
 }
 

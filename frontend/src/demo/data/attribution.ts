@@ -40,8 +40,8 @@ export function mockAttribution(
     return { kind, amount, latentGain, taxRatePercent, latentTax: round2((latentGain * taxRatePercent) / 100) }
   }
   const taxed = [
-    bucket('CTO', of(['COMPTE_TITRES', 'CRYPTO', 'SCPI']), 30),
-    bucket('PEA_AV', of(['PEA']), 17.2),
+    bucket('CTO', of(['COMPTE_TITRES', 'CRYPTO', 'SCPI']), 31.4),
+    bucket('PEA_AV', of(['PEA']), 18.6),
   ]
   return {
     scope, from: start.date, to: isoDate(now),

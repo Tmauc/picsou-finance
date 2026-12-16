@@ -33,9 +33,10 @@ use crate::routes::Routes;
 
 /// The complete pay cycles the average spending and saving read.
 const TRAILING_MONTHS: usize = 12;
-/// What is taken on a gain withdrawn today, in percent. Orders of magnitude, not a tax return.
-const CTO_RATE: Decimal = Decimal::from_parts(30, 0, 0, false, 0);
-const PEA_AV_RATE: Decimal = Decimal::from_parts(172, 0, 0, false, 1);
+/// What is taken on a gain withdrawn today, in percent, at the French rates of 2026: 12.8% of income
+/// tax and 18.6% of social levies, or the levies alone. Orders of magnitude, not a tax return.
+const CTO_RATE: Decimal = Decimal::from_parts(314, 0, 0, false, 1);
+const PEA_AV_RATE: Decimal = Decimal::from_parts(186, 0, 0, false, 1);
 
 pub fn register(routes: &mut Routes) {
     routes.get("/api/wealth/attribution", attribution);

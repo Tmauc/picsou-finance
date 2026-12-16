@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { InfoTip } from '@/components/shared/InfoTip'
 import { NumericInput } from '@/components/shared/NumericInput'
 import { useMoney } from '@/hooks/use-money'
 import { formatPercent, localeFromLanguage, parseAmount } from '@/lib/utils'
@@ -88,6 +89,9 @@ export function FireSimulator({ data }: { data: WealthAttribution }) {
   const monthlySavings = stated(savingsRaw, data.trailingMonthlySavings)
   const customTarget = stated(targetRaw, null)
   const capital = startingCapital(data, netOfTax)
+  const rateOf = (kind: 'CTO' | 'PEA_AV') =>
+    formatPercent(data.taxBuckets.find((bucket) => bucket.kind === kind)?.taxRatePercent ?? 0)
+  const rates = { pfu: rateOf('CTO'), social: rateOf('PEA_AV') }
   // An invalid field shows no result rather than a figure computed from half the input.
   const result =
     annualExpenses === undefined || monthlySavings === undefined || customTarget === undefined
@@ -159,7 +163,10 @@ export function FireSimulator({ data }: { data: WealthAttribution }) {
             onChange={setRealReturn}
           />
           <div className="space-y-2">
-            <p id="fire-tax" className="text-sm font-medium">{t('analysis.fire.tax')}</p>
+            <p className="flex items-center gap-1.5 text-sm font-medium">
+              <span id="fire-tax">{t('analysis.fire.tax', rates)}</span>
+              <InfoTip label={t('analysis.fire.taxDetail')}>{t('analysis.fire.taxHint', rates)}</InfoTip>
+            </p>
             <Tabs value={netOfTax ? 'net' : 'gross'} onValueChange={(value) => setNetOfTax(value === 'net')}>
               <TabsList aria-labelledby="fire-tax">
                 <TabsTrigger value="gross">{t('analysis.fire.gross')}</TabsTrigger>
@@ -243,7 +250,7 @@ export function FireSimulator({ data }: { data: WealthAttribution }) {
           </>
         )}
 
-        <p className="text-xs text-muted-foreground">{t('analysis.fire.disclaimer')}</p>
+        <p className="text-xs text-muted-foreground">{t('analysis.fire.disclaimer', rates)}</p>
       </CardContent>
     </Card>
   )

@@ -612,7 +612,9 @@ export function AccountDetailPage() {
       ) : null}
 
       {/* Loan detail */}
-      {isLoan && account && <LoanDetailSection accountId={account.id} />}
+      {isLoan && account && (
+        <LoanDetailSection accountId={account.id} name={account.name} sharePercent={account.sharePercent} />
+      )}
       {/* A mortgage split is independent from the property's and from the debt details:
           the editor lives outside the summary's loading and error branches so the split
           stays editable with or without debt details, for owners and co-owners

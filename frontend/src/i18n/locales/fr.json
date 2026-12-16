@@ -682,7 +682,7 @@
       "targetAuto": "Calculé",
       "withdrawalRate": "Taux de retrait",
       "realReturn": "Rendement hors inflation",
-      "tax": "Fiscalité latente",
+      "tax": "Fiscalité latente ({{pfu}} / {{social}})",
       "gross": "Brut",
       "net": "Net",
       "noExpenses": "Aucune dépense enregistrée : saisissez vos dépenses annuelles ou un capital visé.",
@@ -696,7 +696,9 @@
       "loansTitle": "Charges qui s'arrêtent avec vos prêts",
       "perMonthLess": "{{amount}} de moins par mois",
       "expensesAfterLoans": "Dépenses annuelles une fois les prêts remboursés",
-      "disclaimer": "En euros d'aujourd'hui. Les mensualités de prêt sont supposées comprises dans les dépenses. Le capital ne compte pas l'immobilier. En net, les plus-values actuelles sont taxées à 30 % (compte-titres) ou 17,2 % (PEA, assurance-vie) ; les gains futurs ne le sont pas. Ceci est une simulation, pas un conseil."
+      "disclaimer": "En euros d'aujourd'hui. Les mensualités de prêt sont supposées comprises dans les dépenses. Le capital ne compte pas l'immobilier. En net, les plus-values actuelles sont taxées à {{pfu}} (compte-titres) ou {{social}} (PEA, assurance-vie) ; les gains futurs ne le sont pas. Ceci est une simulation, pas un conseil.",
+      "taxDetail": "Taux utilisés",
+      "taxHint": "Taux français 2026. PFU de {{pfu}} sur compte-titres, crypto, métaux et SCPI. Prélèvements sociaux de {{social}} sur PEA de plus de 5 ans, assurance-vie, PER et épargne salariale ; certains contrats d'assurance-vie peuvent rester à 17,2 %. 0 % sur les livrets réglementés et la résidence principale."
     }
   },
   "accountTypes": {
@@ -986,7 +988,29 @@
     "loanProgress": "Progression du prêt",
     "monthlyBreakdown": "Mensualité",
     "noLinkedAsset": "Aucun bien lié",
-    "linkedAssetHint": "Lier ce prêt à un bien permet de calculer votre patrimoine immobilier net."
+    "linkedAssetHint": "Lier ce prêt à un bien permet de calculer votre patrimoine immobilier net.",
+    "simulator": {
+      "title": "Rembourser par anticipation ou renégocier",
+      "loan": "Prêt à simuler",
+      "today_one": "Aujourd'hui : {{balance}} à rembourser, {{payment}} par mois à {{rate}}, {{count}} échéance restante.",
+      "today_other": "Aujourd'hui : {{balance}} à rembourser, {{payment}} par mois à {{rate}}, {{count}} échéances restantes.",
+      "lumpSum": "Remboursement ponctuel",
+      "rate": "Nouveau taux (%)",
+      "insurance": "Nouvelle assurance mensuelle",
+      "goal": "Objectif",
+      "shorter": "Réduire la durée",
+      "lower": "Réduire la mensualité",
+      "invalid": "Saisissez des montants valides pour voir le résultat.",
+      "saved": "Intérêts et assurance économisés",
+      "monthsGained": "Durée gagnée",
+      "months_one": "{{count}} mois",
+      "months_other": "{{count}} mois",
+      "newPayment": "Nouvelle mensualité",
+      "newEnd": "Nouvelle date de fin",
+      "repaid": "Soldé aujourd'hui",
+      "split": "{{interest}} d'intérêts et {{insurance}} d'assurance.",
+      "note": "Hors indemnités de remboursement anticipé, frais de dossier et de garantie. Rien n'est enregistré : ceci est une simulation, pas un conseil."
+    }
   },
   "portfolio": {
     "cash": "Euros",
@@ -4529,6 +4553,18 @@
       "feesHint": "Les frais servent à calculer le prix de revient : la plus-value est mesurée par rapport à ce total, pas au seul prix d'achat.",
       "notEstimable": "Ce type de bien n'a pas de prix au m² fiable : sa valeur restera saisie manuellement.",
       "error": "Impossible de créer le bien"
+    },
+    "housingCost": {
+      "title": "Coût réel du logement",
+      "lost": "Coût réel mensuel (perdu)",
+      "saved": "Capital amorti (épargne forcée)",
+      "interest": "Intérêts d'emprunt",
+      "insurance": "Assurance emprunteur",
+      "tax": "Taxe foncière, par mois",
+      "charges": "Charges",
+      "taxField": "Taxe foncière annuelle",
+      "chargesField": "Charges mensuelles",
+      "note": "Les chiffres du prêt sont ceux de la dernière échéance payée. La taxe foncière et les charges valent pour tout le bien et restent sur cet appareil."
     }
   },
   "export": {
@@ -4806,5 +4842,10 @@
       "checking": "Vérification...",
       "checkFailed": "Impossible de vérifier les mises à jour."
     }
+  },
+  "shareToggle": {
+    "label": "Part comptée",
+    "mine": "Ma part",
+    "whole": "100 %"
   }
 }

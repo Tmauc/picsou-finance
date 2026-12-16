@@ -51,7 +51,7 @@ describe('LoanDetailSection', () => {
   })
 
   it('renders the summary cards when the debt details load', () => {
-    const { container } = render(<LoanDetailSection accountId={7} />)
+    const { container } = render(<LoanDetailSection accountId={7} name="Loan" />)
 
     expect(screen.getByText('debt.monthlyBreakdown')).toBeInTheDocument()
     expect(container).not.toBeEmptyDOMElement()
@@ -59,7 +59,7 @@ describe('LoanDetailSection', () => {
 
   it('renders nothing when the debt details fail — the editor lives on the page (issue #550)', () => {
     vi.mocked(useLoanSummary).mockReturnValue({ data: undefined, isLoading: false, isError: true } as never)
-    const { container } = render(<LoanDetailSection accountId={7} />)
+    const { container } = render(<LoanDetailSection accountId={7} name="Loan" />)
 
     expect(container).toBeEmptyDOMElement()
   })

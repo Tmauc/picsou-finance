@@ -1,29 +1,14 @@
-import type { ReactNode } from 'react'
-import { Info } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
+import { InfoTip } from '@/components/shared/InfoTip'
 import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useBudgetInsights, useBudgetSettings, useMerchantLogoUrl } from '@/features/budget/hooks'
 import { useMoney } from '@/hooks/use-money'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, formatPercent } from '@/lib/utils'
 import type { BudgetInsights } from '@/types/api'
 import { useBudgetPeriod } from './BudgetPeriodContext'
-
-function InfoTip({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button type="button" aria-label={label} className="text-muted-foreground hover:text-foreground">
-          <Info className="size-3.5" aria-hidden="true" />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-xs">{children}</TooltipContent>
-    </Tooltip>
-  )
-}
 
 function SafeToSpendCard({ safe }: { safe: BudgetInsights['safeToSpend'] }) {
   const { t } = useTranslation()

@@ -5,12 +5,16 @@ import { LoanMonthlyBreakdownCard } from './LoanMonthlyBreakdownCard'
 import { LoanProgressCard } from './LoanProgressCard'
 import { LoanCostSummaryTable } from './LoanCostSummaryTable'
 import { LoanAmortizationChart } from './LoanAmortizationChart'
+import { LoanSimulatorCard } from './LoanSimulatorCard'
 
 interface LoanDetailSectionProps {
   accountId: number
+  name: string
+  /** The viewer's share of the loan, which already weighs its figures. */
+  sharePercent?: number | null
 }
 
-export function LoanDetailSection({ accountId }: LoanDetailSectionProps) {
+export function LoanDetailSection({ accountId, name, sharePercent }: LoanDetailSectionProps) {
   const { data, isLoading, isError } = useLoanSummary(accountId)
 
   if (isLoading) {
@@ -37,6 +41,7 @@ export function LoanDetailSection({ accountId }: LoanDetailSectionProps) {
       </div>
       <LoanCostSummaryTable summary={summary} />
       <LoanAmortizationChart schedule={schedule} />
+      <LoanSimulatorCard loans={[{ accountId, name, sharePercent: sharePercent ?? 100, data }]} />
     </div>
   )
 }

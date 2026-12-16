@@ -1,6 +1,6 @@
 # Feature: Net worth attribution and FIRE simulator
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-16
 
 ## Context
 
@@ -44,8 +44,8 @@ does. An account another member only shares as a balance stays out. `joint` is r
   the average spending of the last 12 complete pay cycles at most (`trailingMonths` says how many),
   accounts outside the net worth included. Absent without any spending.
 - `activeLoans`: what is left, the payment and the remaining months, weighed by the share.
-- `taxBuckets`: `CTO` at 30% (securities, crypto, precious metals, SCPI, crowdfunding), `PEA_AV` at
-  17.2% (PEA, life insurance, PER, employee savings), `TAX_FREE` for the rest. The rate applies to the
+- `taxBuckets`: `CTO` at 31.4% (securities, crypto, precious metals, SCPI, crowdfunding), `PEA_AV` at
+  18.6% (PEA, life insurance, PER, employee savings), `TAX_FREE` for the rest. The rate applies to the
   accounts in gain only. `TAX_FREE` is the net worth less the two others, so the three add up to it.
 
 ### Simulator
@@ -75,7 +75,10 @@ does. An account another member only shares as a balance stays out. `joint` is r
 - Loan payments are assumed to be booked as expenses. Filed under a transfer, they are not in the
   spending, and the simulator would take them off a second time.
 - Both ends of a scheduled loan convert at today's rate: a foreign currency loan shows no currency effect.
-- The two tax rates are constants, orders of magnitude and not a tax return.
+- The two tax rates are constants, the French ones of 2026 (12.8% of income tax and 18.6% of social
+  levies), orders of magnitude and not a tax return. `PEA_AV` has one rate for all its accounts, while
+  life insurance is reported to stay at 17.2%: its latent tax is then slightly overstated. The simulator
+  shows the rates beside the toggle and details them in a tooltip.
 
 ## Tests
 

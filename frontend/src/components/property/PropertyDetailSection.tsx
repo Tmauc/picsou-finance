@@ -8,8 +8,10 @@ import { PropertyMetadataForm } from './PropertyMetadataForm'
 import { PropertyValuationCard } from './PropertyValuationCard'
 import { PropertyValuationChart } from './PropertyValuationChart'
 import { PropertyFinancingCard } from './PropertyFinancingCard'
+import { HousingCostCard } from './HousingCostCard'
+import { LoanSimulatorCard } from '@/components/loan/LoanSimulatorCard'
 import { OwnershipEditor } from './OwnershipEditor'
-import { useRealEstateSummary } from '@/features/accounts/hooks'
+import { useLoanSummaries, useRealEstateSummary } from '@/features/accounts/hooks'
 import { signedAmountClass } from '@/lib/money'
 import { formatPercent } from '@/lib/utils'
 import type { Account } from '@/types/api'
@@ -31,6 +33,11 @@ export function PropertyDetailSection({ account }: PropertyDetailSectionProps) {
 
   const metadata = account.realEstate
   const line = summary?.properties.find(p => p.accountId === account.id)
+  const loanSummaries = useLoanSummaries(line?.loans.map(loan => loan.accountId) ?? [])
+  const loans = (line?.loans ?? []).flatMap(({ accountId, name, sharePercent }) => {
+    const data = loanSummaries.byId.get(accountId)
+    return data ? [{ accountId, name, sharePercent, data }] : []
+  })
 
   // sharePercent is only sent when the member owns less than all of it, so its presence is
   // exactly the "someone else has a say here" signal. Ownership is a separate question:
@@ -148,6 +155,14 @@ export function PropertyDetailSection({ account }: PropertyDetailSectionProps) {
       )}
 
       {line && <PropertyFinancingCard line={line} />}
+
+      {/* Not before the loans are read: a cost without their interest would be wrong. */}
+      {line && !loanSummaries.isLoading && (
+        <>
+          <HousingCostCard accountId={account.id} sharePercent={line.sharePercent} loans={loans} />
+          <LoanSimulatorCard loans={loans} />
+        </>
+      )}
 
       <PropertyValuationChart accountId={account.id} costBasis={metadata.costBasis} />
 

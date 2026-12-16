@@ -1,6 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render as renderBare, screen } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { AMOUNT_MASK } from '@/lib/money'
 import { useAppStore } from '@/stores/app-store'
 import type { WealthAttribution } from '@/types/api'
@@ -29,11 +31,13 @@ const data: WealthAttribution = {
     remainingMonths: 40, linkedToProperty: true, sharePercent: 50,
   }],
   taxBuckets: [
-    { kind: 'CTO', amount: 20000, latentGain: 10000, taxRatePercent: 30, latentTax: 3000 },
-    { kind: 'PEA_AV', amount: 0, latentGain: 0, taxRatePercent: 17.2, latentTax: 0 },
+    { kind: 'CTO', amount: 20000, latentGain: 10000, taxRatePercent: 31.4, latentTax: 3140 },
+    { kind: 'PEA_AV', amount: 0, latentGain: 0, taxRatePercent: 18.6, latentTax: 0 },
     { kind: 'TAX_FREE', amount: 92000, latentGain: 0, taxRatePercent: 0, latentTax: 0 },
   ],
 }
+
+const render = (ui: ReactElement) => renderBare(ui, { wrapper: TooltipProvider })
 
 const result = (value: Partial<WealthAttribution> = {}) =>
   ({ data: { ...data, ...value }, isError: false, isPlaceholderData: false, refetch: vi.fn() })
@@ -67,8 +71,9 @@ describe('AttributionSection', () => {
     render(<AttributionSection />)
     expect(screen.getAllByText(/60,000\.00/)).toHaveLength(2)
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'analysis.fire.net' }), { button: 0 })
-    expect(screen.getByText(/57,000\.00/)).toBeInTheDocument()
+    expect(screen.getByText(/56,860\.00/)).toBeInTheDocument()
     expect(screen.getByText('Home loan')).toBeInTheDocument()
+    expect(screen.getByText('analysis.fire.tax:31.4%,18.6%')).toBeInTheDocument()
   })
 
   it('follows what the member types over the real figures', () => {

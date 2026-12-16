@@ -682,7 +682,7 @@
       "targetAuto": "Computed",
       "withdrawalRate": "Withdrawal rate",
       "realReturn": "Return above inflation",
-      "tax": "Taxes on gains",
+      "tax": "Taxes on gains ({{pfu}} / {{social}})",
       "gross": "Before tax",
       "net": "After tax",
       "noExpenses": "No spending recorded yet: enter your yearly spending or a target.",
@@ -696,7 +696,9 @@
       "loansTitle": "Spending that stops with your loans",
       "perMonthLess": "{{amount}} less a month",
       "expensesAfterLoans": "Yearly spending once the loans are repaid",
-      "disclaimer": "In today's euros. Loan payments are taken as part of the spending. The capital leaves out property. After tax, the gains of today are taxed at 30% (securities accounts) or 17.2% (PEA, life insurance); future gains are not. This is a simulation, not advice."
+      "disclaimer": "In today's euros. Loan payments are taken as part of the spending. The capital leaves out property. After tax, the gains of today are taxed at {{pfu}} (securities accounts) or {{social}} (PEA, life insurance); future gains are not. This is a simulation, not advice.",
+      "taxDetail": "Rates used",
+      "taxHint": "French rates of 2026. Flat tax of {{pfu}} on securities accounts, crypto, metals and SCPI. Social levies of {{social}} on a PEA over 5 years old, life insurance, PER and employee savings; some life insurance contracts may still be at 17.2%. 0% on regulated savings accounts and the main home."
     }
   },
   "accountTypes": {
@@ -986,7 +988,29 @@
     "loanProgress": "Loan progress",
     "monthlyBreakdown": "Monthly breakdown",
     "noLinkedAsset": "No linked asset",
-    "linkedAssetHint": "Linking this loan to a property is what makes net property wealth computable."
+    "linkedAssetHint": "Linking this loan to a property is what makes net property wealth computable.",
+    "simulator": {
+      "title": "Repay early or renegotiate",
+      "loan": "Loan to simulate",
+      "today_one": "Today: {{balance}} left to repay, {{payment}} a month at {{rate}}, {{count}} instalment left.",
+      "today_other": "Today: {{balance}} left to repay, {{payment}} a month at {{rate}}, {{count}} instalments left.",
+      "lumpSum": "One-off repayment",
+      "rate": "New rate (%)",
+      "insurance": "New monthly insurance",
+      "goal": "What you want",
+      "shorter": "Shorter loan",
+      "lower": "Lower payment",
+      "invalid": "Enter valid amounts to see the result.",
+      "saved": "Interest and insurance saved",
+      "monthsGained": "Time gained",
+      "months_one": "{{count}} month",
+      "months_other": "{{count}} months",
+      "newPayment": "New payment",
+      "newEnd": "New end date",
+      "repaid": "Repaid today",
+      "split": "{{interest}} of interest and {{insurance}} of insurance.",
+      "note": "Before any early repayment penalty, file or guarantee fees. Nothing is saved: this is a simulation, not advice."
+    }
   },
   "portfolio": {
     "cash": "Cash",
@@ -4529,6 +4553,18 @@
       "feesHint": "Fees make up the total cost: gain is measured against that, not against the purchase price alone.",
       "notEstimable": "This property type has no reliable price per m², so its value stays manually entered.",
       "error": "Could not create the property"
+    },
+    "housingCost": {
+      "title": "True monthly cost",
+      "lost": "Real monthly cost (gone)",
+      "saved": "Principal repaid (forced savings)",
+      "interest": "Loan interest",
+      "insurance": "Loan insurance",
+      "tax": "Property tax, per month",
+      "charges": "Charges",
+      "taxField": "Property tax, per year",
+      "chargesField": "Charges, per month",
+      "note": "Loan figures are those of the last instalment paid. Property tax and charges are for the whole property and stay on this device."
     }
   },
   "export": {
@@ -4806,5 +4842,10 @@
       "checking": "Checking...",
       "checkFailed": "Could not check for updates."
     }
+  },
+  "shareToggle": {
+    "label": "Part counted",
+    "mine": "My share",
+    "whole": "100%"
   }
 }
