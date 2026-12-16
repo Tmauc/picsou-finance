@@ -10,7 +10,7 @@ production database.
 | Upstream base of the fork | `bd84b83b`, release 1.3.13 and the three layout and font changes after it |
 | Delivered branch | `mauc` |
 | Images | `ghcr.io/tmauc/picsou-finance:mauc`, `ghcr.io/tmauc/picsou-finance/amundi-auth:mauc` |
-| Added migrations | PostgreSQL `V9171` to `V9180`, SQLite `V9018` to `V9026` |
+| Added migrations | PostgreSQL `V9171` to `V9181`, SQLite `V9018` to `V9027` |
 | New dependencies | none, neither Cargo nor npm |
 | Sent upstream | never: no push, no pull request |
 
@@ -164,11 +164,12 @@ Note: [docs/features/budget.md](docs/features/budget.md).
   with the liquid wealth and the safety cushion in months. `Me` or `Household`.
 - **FIRE simulator** (`pages/analysis/fire.ts`): filled in from the real spending, savings and loans; a
   loan's payments leave the spending when it ends. Before or after latent tax, at the French rates of 2026
-  (31.4% and 18.6%).
+  (31.4% CTO, 18.6% PEA / PER / employee savings, 17.2% life insurance).
   Note: [docs/features/wealth-attribution.md](docs/features/wealth-attribution.md).
-- **True monthly cost of a property** (`HousingCostCard.tsx`): interest, insurance, property tax and charges
-  on one side, principal repaid on the other, for the member's share or the whole. The tax and the charges
-  are typed and stay in the browser.
+- **True monthly cost of a property** (`HousingCostCard.tsx`, `V9181`): interest, insurance, property tax
+  and charges on one side, principal repaid on the other, for the member's share or the whole. Property tax
+  (`real_estate_metadata.annual_property_tax`) and monthly charges (`monthly_charges`) are persisted in the
+  database through `PUT /api/accounts/{id}/real-estate` (owner writes, co-owner reads).
 - **Early repayment and renegotiation simulator** (`components/loan/loan-simulation.ts`), on the loan and on
   its property. It writes nothing.
 - **Real estate gain before the purchase**: the chart no longer shows a loss before the purchase date.
@@ -195,8 +196,8 @@ but only to an image that knows every migration already applied.
 
 ### Migration inventory
 
-`V9171` to `V9179` are **deployed in production**, the first six under their former numbers `V171` to
-`V176`, and `V9180` ships with the next image: never change their content, not even a comment, because
+`V9171` to `V9180` are **deployed in production**, the first six under their former numbers `V171` to
+`V176`, and `V9181` ships with the next image: never change their content, not even a comment, because
 the checksum is verified at startup.
 
 | PostgreSQL | SQLite | Content | Flyway checksum |
@@ -211,6 +212,7 @@ the checksum is verified at startup.
 | `V9178__tricount_multi_links` | `V9024` | `tricount_entry_transaction` (filled from the existing links), `tricount_entry_rejection` | `-937031009` |
 | `V9179__swile_wallets_and_envelope_kind` | `V9025` | `swile_connection.wallets_json`, `budget.kind`, `budget.rollover_enabled` | `987830529` |
 | `V9180__exceptional_income_payday_snap_and_anomalies` | `V9026` | `transaction.is_exceptional`, `budget_settings.payday_snap_days`, `budget_anomaly_dismissal` | `-270997068` |
+| `V9181__real_estate_housing_costs` | `V9027` | `real_estate_metadata.annual_property_tax`, `real_estate_metadata.monthly_charges` | `-659317523` |
 
 ### The V171 collision, solved
 
@@ -246,7 +248,7 @@ know the new numbers.
 5. **Publish**: a rebased branch needs `git push --force-with-lease origin mauc`.
 
 There is nothing left to renumber. A new migration of the fork takes the next number of the range:
-`V9181` for PostgreSQL, `V9027` for SQLite, which `make new-migration NAME=…` picks by itself.
+`V9182` for PostgreSQL, `V9028` for SQLite, which `make new-migration NAME=…` picks by itself.
 
 ### Where the fork meets upstream 1.3.13
 
@@ -300,7 +302,7 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F28 | Join a Tricount a partner already connected | Fork-only | Low | none | Keep the fork's |
 | F29 | Early salaries and exceptional income | Fork-only | Medium: upstream may rework the pay cycle | `V9180` `budget_settings.payday_snap_days`, `transaction.is_exceptional` | Keep the fork's |
 | F30 | Duplicates and anomalies, several subscriptions per merchant | Fork-only | Medium: `budget/detection.rs` is upstream's | `V9180` `budget_anomaly_dismissal` | Keep the fork's, read `budget/detection.rs` again |
-| F31 | True cost of a property, loan simulator, tax rates of 2026 | Fork-only | Low | none | Keep the fork's, update the rates each year |
+| F31 | True cost of a property (persisted in DB), loan simulator, 2026 FR tax rates (CTO 31.4%, PEA 18.6%, AV 17.2%) | Fork-only | Low | `V9181` `real_estate_metadata.annual_property_tax`, `monthly_charges` | Keep the fork's, update the rates each year |
 
 Before each sync, read the state of the issues above and the release notes. Then:
 
