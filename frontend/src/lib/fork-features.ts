@@ -178,7 +178,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
   },
   {
     id: 'budget',
-    upstream: [null, null, null, null, null, 1284, null, null, null, null, null, null, null, null],
+    upstream: [null, null, null, null, null, 1284, null, null, null, null, null, null, null, null, null, null],
     title: {
       fr: 'Budget, récurrents et prévisionnel',
       en: 'Budget, recurring payments and forecast',
@@ -201,6 +201,8 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Doublons et dépenses inhabituelles des 90 derniers jours : détection fiable par type d’opération et marchand normalisé, libellé de l’opération jumelle affiché et comparaison côte à côte avec ouverture en un clic.',
         'Une catégorie parente qui a des sous-catégories actives et des opérations directes n’apparaît plus en double dans Trésorerie : ses opérations directes se rangent en sous-ligne Général filtrable.',
         'Sur Budget, les grandes catégories avec sous-catégories se plient et se déplient individuellement ou d’un clic (Tout plier / Tout déplier), avec mémorisation dans le navigateur.',
+        'Règles intelligentes (Budget > Gérer) : compteur d’opérations impactées sur chaque règle (style atténué à 0 tx pour repérer les règles inutiles), tri par priorité ou par usage, et section pliable mémorisée dans le navigateur.',
+        'Bouton flottant « Retour en haut » sur toutes les pages dès 400 px de défilement, avec remontée douce respectant la réduction des animations et marge adaptée à la barre mobile iOS et aux notifications.',
       ],
       en: [
         'Type to search every category list, accents ignored.',
@@ -217,6 +219,8 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Duplicates and unusual expenses of the last 90 days: hardened matching by payment channel and normalized merchant, twin details shown on the card and side-by-side pair comparison with one-click edit.',
         'A parent category with both active sub-categories and direct transactions no longer appears twice in Cashflow: its direct transactions show under a General sub-row with direct-only drill.',
         'On Budget Spending, parent categories with sub-categories can be collapsed or expanded individually or all at once, and the collapsed state is remembered in the browser.',
+        'Smart categorization rules (Budget > Manage): matched transaction count badge on each rule (muted at 0 tx to spot unused rules), sort by priority, most used or least used, and collapsible section remembered in the browser.',
+        'Global floating "Back to top" button across all pages after scrolling past 400 px, smoothly scrolling back while respecting reduced motion and staying clear of the iOS bottom bar and toasts.',
       ],
       de: [
         'Suche per Tastatur in allen Kategorielisten, Akzente werden ignoriert.',
@@ -233,6 +237,8 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Doppelte und ungewöhnliche Ausgaben der letzten 90 Tage: geprüfte Zuordnung nach Zahlungsart und normalisiertem Händler, Zwillingsbuchung direkt angezeigt und Vergleich nebeneinander mit Ein-Klick-Bearbeitung.',
         'Eine Oberkategorie mit aktiven Unterkategorien und direkten Buchungen erscheint im Cashflow nicht mehr doppelt: direkte Buchungen stehen als Unterzeile Allgemein mit eigenem Filter.',
         'Unter Budget-Ausgaben lassen sich Oberkategorien mit Unterkategorien einzeln oder alle auf einmal ein- und ausklappen; die Auswahl bleibt im Browser gespeichert.',
+        'Intelligente Kategorisierungsregeln (Budget > Verwalten): Zähler passender Buchungen je Regel (bei 0 tx dezent dargestellt, um ungenutzte Regeln sofort zu erkennen), Sortierung nach Priorität oder Nutzung und einklappbarer Bereich mit Speicherung im Browser.',
+        'Globaler „Nach oben“-Button auf allen Seiten ab 400 px Scrolltiefe, sanftes Zurückscrollen mit Rücksicht auf reduzierte Bewegung und sauberem Abstand zur iOS-Navigationsleiste und zu Benachrichtigungen.',
       ],
       es: [
         'Búsqueda con el teclado en todas las listas de categorías, sin tener en cuenta los acentos.',
@@ -249,6 +255,8 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Duplicados y gastos inusuales de los últimos 90 días: detección reforzada por tipo de operación y comercio normalizado, detalle de la operación gemela visible y comparación lado a lado con edición en un clic.',
         'Una categoría padre con subcategorías activas y movimientos directos ya no aparece duplicada en Flujo de caja: sus movimientos directos aparecen en una sublínea General con filtro propio.',
         'En Gastos de Presupuesto, las categorías padre con subcategorías se pueden plegar o desplegar de forma individual o todas a la vez, conservando la elección en el navegador.',
+        'Reglas inteligentes (Presupuesto > Gestionar): contador de transacciones coincidentes en cada regla (estilo atenuado en 0 tx para detectar reglas sin uso), ordenación por prioridad o uso, y sección plegable recordada en el navegador.',
+        'Botón flotante «Volver arriba» en todas las páginas al desplazarse más de 400 px, con desplazamiento suave que respeta la reducción de movimiento y evita la barra móvil de iOS y los avisos.',
       ],
     },
   },

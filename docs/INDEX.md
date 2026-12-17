@@ -141,7 +141,7 @@
 | SimpleFIN sync | 2026-10-04 | [simplefin-sync.md](./features/simplefin-sync.md) |
 | Wise jars | 2026-11-03 | [wise-jars.md](./features/wise-jars.md) |
 | Budget & Cashflow | 2026-12-15 | [budget.md](./features/budget.md) |
-| Budget categorization rules (word-picker authoring UX) | 2026-11-30 | [budget-rules.md](./features/budget-rules.md) |
+| Budget categorization rules (word-picker authoring UX) | 2026-12-17 | [budget-rules.md](./features/budget-rules.md) |
 | Optional AI transaction categorization | 2026-06-26 | [ai-categorization.md](./features/ai-categorization.md) |
 | Dashboard — Liabilities separated from performance | 2026-11-26 | [dashboard-liabilities-separation.md](./features/dashboard-liabilities-separation.md) |
 | Dashboard — Liabilities card (repayment progress, principal and cost) | 2026-12-15 | [dashboard-liabilities-card.md](./features/dashboard-liabilities-card.md) |
@@ -195,7 +195,7 @@
 | Docker deployment and migration-safe releases | 2026-12-14 | [docker-deployment.md](./features/docker-deployment.md) |
 | Production release backup, preflight, migration and rollback | 2026-10-08 | [release-deployment.md](./features/release-deployment.md) |
 | Kubernetes deployment (Helm chart) | 2026-11-30 | [helm-chart.md](./features/helm-chart.md) |
-| Navigation and web app installation | 2026-12-15 | [sidebar-navigation.md](./features/sidebar-navigation.md) |
+| Navigation and web app installation | 2026-12-17 | [sidebar-navigation.md](./features/sidebar-navigation.md) |
 | UI control shape (shadcn theme radius) | 2026-08-10 | [ui-control-shape-system.md](./features/ui-control-shape-system.md) |
 | Privacy mode (hiding amounts for demos) | 2026-10-31 | [privacy-mode.md](./features/privacy-mode.md) |
 | Multi-account family system | 2026-12-13 | [multi-account-family.md](./features/multi-account-family.md) |

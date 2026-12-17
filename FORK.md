@@ -161,6 +161,17 @@ Note: [docs/features/budget.md](docs/features/budget.md).
   category with active sub-categories has a discrete chevron to fold or unfold its sub-categories without
   affecting row drill-down, a *Collapse all / Expand all* button appears in the breakdown header when groups
   exist, and collapsed parent IDs persist safely in `localStorage`.
+- **Smart categorization rules management** (`budget/rules.rs`, `ManageTab.tsx`, `rules-helpers.ts`):
+  `/api/categorization-rules` computes in one pass how many of the member's visible budget transactions match
+  each rule using the exact same matcher as the categorization engine and exposes `matchedCount` (including
+  in demo mode). Each rule displays a discrete `tabular-nums` transaction-count badge (muted neutral style
+  for `0 tx` to spot unused rules at a glance), a sort selector orders rules by priority (default), most used
+  or least used, and the rules card collapses or expands from its header while keeping the total rule count
+  visible and persisting the collapsed state safely in `localStorage`.
+- **Global floating back-to-top button** (`ScrollToTopButton.tsx`, `AppLayout.tsx`): a discrete floating
+  `ArrowUp` button appears in the bottom-right corner across all pages once the main scroll container (or
+  viewport) scrolls past 400 px, smoothly returns to the top while respecting `prefers-reduced-motion`, and
+  offsets above the iOS mobile bottom bar (including `safe-area-inset-bottom`) and desktop toasts.
 
 ## 5. French connectors and net worth
 
@@ -321,6 +332,8 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F31 | True cost of a property (persisted in DB), loan simulator, 2026 FR tax rates (CTO 31.4%, PEA 18.6%, AV 17.2%) | Fork-only | Low | `V9181` `real_estate_metadata.annual_property_tax`, `monthly_charges` | Keep the fork's, update the rates each year |
 | F32 | Cashflow parent-category deduplication with General direct sub-row and `?direct=true` drill | Fork-only | Medium: upstream may fix `SpendingPage.tsx` | none | Take upstream's version if it covers direct drill, else keep the fork's |
 | F33 | Collapsible parent categories on Budget Spending with Collapse/Expand all and `localStorage` persistence | Fork-only | Low | none | Keep the fork's |
+| F34 | Smart categorization rules matched transaction counter (`matchedCount`), sorting (priority / most used / least used) and collapsible section persisted in `localStorage` | Fork-only | Low | none | Keep the fork's |
+| F35 | Global floating back-to-top button across all pages (400 px threshold, `prefers-reduced-motion`, iOS safe-area and toast-safe offset) | Fork-only | Low | none | Keep the fork's |
 
 Before each sync, read the state of the issues above and the release notes. Then:
 
