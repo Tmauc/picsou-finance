@@ -222,9 +222,16 @@ insights only: cashflow, flow and averages still count the income.
 Amounts are what the bank booked, in euros, before any share; transfers and budget-neutral rows are
 left out.
 
-- `DUPLICATE`: the same account, the same direction, at most 0.05 € apart and at most 3 days apart.
-  A charge is paired with the nearest earlier one only, so three in a row give two pairs. The
-  merchant is not compared: a pending charge and its booked version often carry two names.
+- `DUPLICATE`: the same account, the same direction, at most 0.05 € apart, at most 3 days apart,
+  with **compatible payment channels** (transfers `VIR`/`WERO`/`PAYLIB`, direct debits `PRLV`,
+  withdrawals `RETRAIT`/`DAB`, and checks are never paired against card payments
+  `PAIEMENT CB`/`PSC`/`CARTE`/`PAYWEB` or against each other; an unprefixed `Unknown` label may
+  still pair with a prefixed one, e.g. pending vs booked) and **merchant/beneficiary proximity**
+  (same resolved `merchant_brand_id`, exact normalized merchant after stripping bank prefixes,
+  masked card numbers, `PAYWEB` codes, `DDMM`/date fragments and alphanumeric reference codes, or
+  significant non-generic token overlap). A charge is paired with the nearest earlier matching one
+  only, so three in a row give two pairs. The response exposes the twin transaction in both
+  `duplicateTransaction` and `duplicateOf` (for backwards compatibility).
 - `OUTLIER`: an expense of at least 50 €, above 2.5 times the **median of its category over twelve
   months**, when the category has at least 4 expenses in that window.
 
@@ -233,9 +240,13 @@ the `fingerprint` (the transaction ids), writes `budget_anomaly_dismissal` (`V91
 who dismissed it, and answers 404 for a transaction they cannot read. On a joint account each
 partner dismisses for themselves.
 
-`AnomaliesCard` shows them above the categorization inbox, with "Legitimate" and "View transaction"
-(the usual transaction sheet). They count in the badge of that tab, and the overview links to them.
-The card always reads the member's own view, whatever the scope selector says.
+`AnomaliesCard` shows them above the categorization inbox, with "Legitimate" and "View transaction".
+Duplicate rows show the twin transaction's label, amount and date right in the reason line, and
+clicking "View transaction" on a duplicate opens a side-by-side comparison dialog showing both
+transactions (initial vs flagged, including raw bank descriptions) with one-click buttons to open
+and edit either transaction in `TransactionDetailSheet`. Outliers open `TransactionDetailSheet`
+directly. Anomalies count in the badge of that tab, and the overview links to them. The card always
+reads the member's own view, whatever the scope selector says.
 
 ### Price rises, renewals and smoothed charges (`budget/recurring.rs`)
 

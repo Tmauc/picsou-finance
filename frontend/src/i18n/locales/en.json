@@ -1703,9 +1703,16 @@
       "duplicate": "Duplicate?",
       "outlier": "Unusual",
       "duplicateReason": "Same amount on the same account on {{date}}",
+      "duplicateReasonWithTwin": "Likely duplicate of {{label}} ({{amount}} on {{date}})",
       "outlierReason": "{{category}} usually costs {{amount}}",
       "dismiss": "Legitimate (ignore)",
       "view": "View transaction",
+      "compareTitle": "Compare potential duplicate",
+      "compareHint": "Check both transactions side by side before editing either one or marking the pair as legitimate.",
+      "earlierTx": "Initial transaction",
+      "recentTx": "Flagged transaction",
+      "rawDescription": "Bank label",
+      "openTransaction": "Open / edit",
       "showAll": "Show all {{count}}",
       "showLess": "Show less"
     }

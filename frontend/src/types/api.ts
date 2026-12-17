@@ -2545,8 +2545,10 @@ export interface BudgetAnomaly {
   /** What the dismissal sends back. */
   fingerprint: string
   transaction: Transaction
-  /** The earlier charge a duplicate repeats. */
+  /** The earlier charge a duplicate repeats (legacy alias of `duplicateTransaction`). */
   duplicateOf?: Transaction
+  /** The earlier twin transaction a duplicate repeats. */
+  duplicateTransaction?: Transaction
   /** What an outlier's category usually costs. */
   categoryMedian?: number
 }

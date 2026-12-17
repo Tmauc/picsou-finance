@@ -4646,9 +4646,16 @@
       "duplicate": "¿Duplicado?",
       "outlier": "Inusual",
       "duplicateReason": "Mismo importe en la misma cuenta el {{date}}",
+      "duplicateReasonWithTwin": "Posible duplicado de {{label}} ({{amount}} el {{date}})",
       "outlierReason": "{{category}}: normalmente {{amount}}",
       "dismiss": "Legítimo (ignorar)",
       "view": "Ver la operación",
+      "compareTitle": "Comparar posible duplicado",
+      "compareHint": "Revise ambas operaciones lado a lado antes de editar una o marcar el par como legítimo.",
+      "earlierTx": "Operación inicial",
+      "recentTx": "Operación señalada",
+      "rawDescription": "Concepto bancario",
+      "openTransaction": "Abrir / editar",
       "showAll": "Ver los {{count}}",
       "showLess": "Ver menos"
     }

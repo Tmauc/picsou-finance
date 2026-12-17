@@ -1703,9 +1703,16 @@
       "duplicate": "Doublon ?",
       "outlier": "Inhabituelle",
       "duplicateReason": "Même montant sur le même compte le {{date}}",
+      "duplicateReasonWithTwin": "Même opération probable que {{label}} ({{amount}} le {{date}})",
       "outlierReason": "{{category}} : {{amount}} d'habitude",
       "dismiss": "Légitime (Ignorer)",
       "view": "Voir l'opération",
+      "compareTitle": "Comparer le doublon potentiel",
+      "compareHint": "Vérifiez les deux opérations côte à côte avant d’en modifier une ou de classer la paire comme légitime.",
+      "earlierTx": "Opération initiale",
+      "recentTx": "Opération signalée",
+      "rawDescription": "Libellé bancaire",
+      "openTransaction": "Ouvrir / modifier",
       "showAll": "Voir les {{count}}",
       "showLess": "Voir moins"
     }

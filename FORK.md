@@ -143,8 +143,15 @@ Note: [docs/features/budget.md](docs/features/budget.md).
 - **Several subscriptions of one merchant** (`budget/detection.rs`): one series per amount tier of 15%, when
   they run side by side. A change of price stays one series.
 - **Duplicates and anomalies** (`budget/anomalies.rs`, `AnomaliesCard.tsx`): charges taken twice within 3
-  days and purchases above 2.5 times the median of their category, listed above the categorization inbox.
-  `V9180` `budget_anomaly_dismissal` keeps the ones a member called legitimate.
+  days on the same account with compatible payment channels (never pairing transfers `VIR`/`WERO`, direct
+  debits `PRLV`, withdrawals `DAB` or checks against card payments `PAIEMENT CB`/`PSC`/`CARTE`/`PAYWEB`)
+  and matching normalized merchant/beneficiary (stripping bank prefixes, masked cards, `PAYWEB` codes,
+  `DDMM` dates and alphanumeric references, keeping the 0.05 EUR tolerance only when the merchant matches),
+  plus purchases above 2.5 times the median of their category, listed above the categorization inbox.
+  `GET /api/budget/anomalies` exposes the twin transaction as `duplicateTransaction` alongside `duplicateOf`,
+  the card reason displays the twin's label, amount and date, and clicking *View* opens a side-by-side pair
+  comparison with 1-click access to open or edit either transaction. `V9180` `budget_anomaly_dismissal` keeps
+  the ones a member called legitimate.
 - **No duplicate parent category in Cashflow** (`spending-breakdown.ts`, `SpendingPage.tsx`,
   `CategoryDetailPage.tsx`, `budget/flow.rs`): when a parent category has both active sub-categories and
   direct transactions in the period, it appears once at root level with combined total, count and share,
@@ -310,7 +317,7 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F27 | Joint account read by its co-owner, categories, transfers and envelopes shared | [`#1284`](https://github.com/Cloeille/picsou-finance/issues/1284) | High: upstream plans shared expenses | none | Keep the fork's, read `ledger/transfers.rs` and `budget/repo.rs` again |
 | F28 | Join a Tricount a partner already connected | Fork-only | Low | none | Keep the fork's |
 | F29 | Early salaries and exceptional income | Fork-only | Medium: upstream may rework the pay cycle | `V9180` `budget_settings.payday_snap_days`, `transaction.is_exceptional` | Keep the fork's |
-| F30 | Duplicates and anomalies, several subscriptions per merchant | Fork-only | Medium: `budget/detection.rs` is upstream's | `V9180` `budget_anomaly_dismissal` | Keep the fork's, read `budget/detection.rs` again |
+| F30 | Hardened duplicate detection (payment channel + merchant proximity), side-by-side pair comparison, anomalies, several subscriptions per merchant | Fork-only | Medium: `budget/detection.rs` is upstream's | `V9180` `budget_anomaly_dismissal` | Keep the fork's, read `budget/detection.rs` again |
 | F31 | True cost of a property (persisted in DB), loan simulator, 2026 FR tax rates (CTO 31.4%, PEA 18.6%, AV 17.2%) | Fork-only | Low | `V9181` `real_estate_metadata.annual_property_tax`, `monthly_charges` | Keep the fork's, update the rates each year |
 | F32 | Cashflow parent-category deduplication with General direct sub-row and `?direct=true` drill | Fork-only | Medium: upstream may fix `SpendingPage.tsx` | none | Take upstream's version if it covers direct drill, else keep the fork's |
 | F33 | Collapsible parent categories on Budget Spending with Collapse/Expand all and `localStorage` persistence | Fork-only | Low | none | Keep the fork's |

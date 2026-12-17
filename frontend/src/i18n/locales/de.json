@@ -4646,9 +4646,16 @@
       "duplicate": "Doppelt?",
       "outlier": "Ungewöhnlich",
       "duplicateReason": "Gleicher Betrag auf demselben Konto am {{date}}",
+      "duplicateReasonWithTwin": "Wahrscheinliches Duplikat von {{label}} ({{amount}} am {{date}})",
       "outlierReason": "{{category}}: üblicherweise {{amount}}",
       "dismiss": "Rechtmäßig (ignorieren)",
       "view": "Buchung ansehen",
+      "compareTitle": "Mögliches Duplikat vergleichen",
+      "compareHint": "Prüfen Sie beide Buchungen nebeneinander, bevor Sie eine bearbeiten oder das Paar als rechtmäßig markieren.",
+      "earlierTx": "Erste Buchung",
+      "recentTx": "Gemeldete Buchung",
+      "rawDescription": "Bankbeschreibung",
+      "openTransaction": "Öffnen / bearbeiten",
       "showAll": "Alle {{count}} anzeigen",
       "showLess": "Weniger anzeigen"
     }

@@ -4386,6 +4386,7 @@ async fn a_charge_taken_twice_is_listed_until_dismissed() {
     );
     assert_eq!(list[0]["transaction"]["id"], second);
     assert_eq!(list[0]["duplicateOf"]["id"], first);
+    assert_eq!(list[0]["duplicateTransaction"]["id"], first);
 
     // Another member neither sees it nor can dismiss it.
     c.app.create_member("bob", "password-1234").await;
@@ -4441,6 +4442,7 @@ async fn an_expense_far_above_its_category_is_an_outlier() {
     assert_eq!(flagged(&list), [("OUTLIER".to_owned(), big.to_string())]);
     assert_eq!(num(&list[0]["categoryMedian"]), "55.00");
     assert!(list[0].get("duplicateOf").is_none());
+    assert!(list[0].get("duplicateTransaction").is_none());
 
     let body = json!({"kind": "OUTLIER", "fingerprint": big.to_string()});
     let r = c.client.post("/api/budget/anomalies/dismiss").json(&body);
@@ -4458,4 +4460,105 @@ async fn an_expense_far_above_its_category_is_an_outlier() {
     }
     let left = flagged(&c.get("/api/budget/anomalies").await);
     assert_eq!(left.len(), 1, "{left:?}");
+}
+
+#[tokio::test]
+async fn duplicate_detection_checks_payment_channel_and_merchant_proximity() {
+    let mut c = ctx().await;
+    c.app.clock.set(
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 5)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_utc(),
+    );
+    // Refresh the session cookie after advancing the clock by 11 months so the JWT is valid.
+    c.client = c.app.login("alice", "password-1234").await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+
+    // Production regression: instant transfer to a person vs card payment to Apple on the same day
+    // within 0.01 EUR must NEVER be paired as a duplicate.
+    c.tx(
+        &checking,
+        "2026-12-01",
+        "-15.00",
+        "VIR INST WERO ENZO MODENA",
+        None,
+    )
+    .await;
+    let apple_first = c
+        .tx(
+            &checking,
+            "2026-12-01",
+            "-14.99",
+            "PAIEMENT CB APPLE.COM/BILL",
+            None,
+        )
+        .await;
+    // Different merchants on the same card channel and incompatible channels for the same merchant
+    // must also be ignored.
+    c.tx(
+        &checking,
+        "2026-12-01",
+        "-19.99",
+        "PRLV SEPA FREE TELECOM",
+        None,
+    )
+    .await;
+    c.tx(
+        &checking,
+        "2026-12-02",
+        "-19.99",
+        "PAIEMENT CB 0112 FREE TELECOM",
+        None,
+    )
+    .await;
+    c.tx(
+        &checking,
+        "2026-12-01",
+        "-12.50",
+        "PAIEMENT CB 0112 PARIS MONOPRIX",
+        None,
+    )
+    .await;
+    c.tx(
+        &checking,
+        "2026-12-01",
+        "-12.49",
+        "PAIEMENT CB 0112 PARIS FRANPRIX",
+        None,
+    )
+    .await;
+
+    assert_eq!(c.get("/api/budget/anomalies").await, json!([]));
+
+    // A genuine duplicate for the same merchant (even with bank prefix/date/PAYWEB noise and a
+    // 0.01 EUR gap) IS detected and exposes both duplicateOf and duplicateTransaction.
+    let apple_second = c
+        .tx(
+            &checking,
+            "2026-12-02",
+            "-15.00",
+            "CARTE XXXX1234 PAYWEB9876 APPLE.COM/BILL",
+            None,
+        )
+        .await;
+
+    let list = c.get("/api/budget/anomalies").await;
+    assert_eq!(
+        flagged(&list),
+        [(
+            "DUPLICATE".to_owned(),
+            format!("{apple_first}-{apple_second}")
+        )]
+    );
+    assert_eq!(list[0]["transaction"]["id"], apple_second);
+    assert_eq!(list[0]["duplicateOf"]["id"], apple_first);
+    assert_eq!(list[0]["duplicateTransaction"]["id"], apple_first);
+    assert_eq!(
+        list[0]["duplicateTransaction"]["description"],
+        "PAIEMENT CB APPLE.COM/BILL"
+    );
+    assert_eq!(list[0]["duplicateTransaction"]["date"], "2026-12-01");
+    assert_eq!(list[0]["duplicateTransaction"]["accountName"], "Courant");
 }

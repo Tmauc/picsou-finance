@@ -705,8 +705,15 @@ export function mockAnomalies(): BudgetAnomaly[] {
   const twice = purchases[0]
   const largest = purchases.reduce((a, b) => (b.amount < a.amount ? b : a), purchases[0])
   if (!twice) return []
+  const twin = { ...twice, id: 900001 }
   return [
-    { kind: 'DUPLICATE', fingerprint: `${twice.id}-900001`, transaction: twice, duplicateOf: { ...twice, id: 900001 } },
+    {
+      kind: 'DUPLICATE',
+      fingerprint: `${twice.id}-900001`,
+      transaction: twice,
+      duplicateOf: twin,
+      duplicateTransaction: twin,
+    },
     {
       kind: 'OUTLIER', fingerprint: String(largest.id), transaction: largest,
       categoryMedian: Math.round(largest.amount * -25) / 100,
