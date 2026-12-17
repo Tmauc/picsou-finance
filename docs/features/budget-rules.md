@@ -1,6 +1,6 @@
 # Feature: Budget categorization rules — authoring UX
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-17
 > Status: **Phase 1 implemented.** Phases 2 & 3 are roadmap (vision only, not detailed design).
 
 ## Context
@@ -45,6 +45,7 @@ Picsou already has a categorization rules engine, but the only way to "teach" it
 - **Surface:** a polished `Dialog` on desktop, **bottom-sheet** on mobile (responsive is mandatory). The roomy surface hosts the word picker, category select, the live preview/count, and a confirm button.
 - API/hooks: extend `budgetApi`/`features/budget/hooks.ts` with `previewRule()` and `updateRule()`/`useUpdateRule()`, and reuse `createRule()`/`categorize()`.
 - **Managing existing rules:** existing rules are listed, created, edited, and deleted in **Budget → Manage** (`/budget/settings#rules`, `RulesCard` in `ManageTab.tsx`). Clicking a rule's edit button opens `RuleForm` pre-filled with its match type, pattern, and target category and saves via `PUT /api/categorization-rules/{id}`. From the **To categorize** tab (`CategorizeTab.tsx`), the **Automate** menu includes a **Manage rules** shortcut (available to every member) that navigates to `/budget/settings#rules` and scrolls `RulesCard` into view.
+- **Matched transaction count, sorting and collapsible card:** `/api/categorization-rules` computes `matchedCount` in a single pass over the member's visible, non-archived, non-budget-neutral transactions using `categorize::matches` (exact parity with the rule engine). Each rule row shows a `tabular-nums` badge (`0 tx` in a muted neutral outline to highlight unused rules), a sort selector reorders by priority (default), most used, or least used (`rules-helpers.ts`), and `RulesCard` folds/unfolds from its header while keeping the total rule count visible and persisting the collapsed state safely in `localStorage` (`picsou.budget.rulesCollapsed`). Arriving with `#rules` expands the card automatically.
 
 ```
 InboxRow → [Create rule] button

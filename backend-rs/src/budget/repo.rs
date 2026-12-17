@@ -494,6 +494,31 @@ pub async fn changeable<'e>(db: impl DbExec<'e>, member_id: i64) -> sqlx::Result
     .await
 }
 
+/// The three text fields the categorization rule engine inspects when matching a transaction.
+#[derive(Debug, Clone, DbFromRow)]
+pub struct MatchableFields {
+    pub counterparty: Option<String>,
+    pub description: String,
+    pub merchant_label: Option<String>,
+}
+
+/// Lightweight text fields for every budget transaction on the member's visible, non-archived
+/// accounts, used to count how many transactions each categorization rule matches in one pass.
+pub async fn matchable_fields<'e>(
+    db: impl DbExec<'e>,
+    member_id: i64,
+) -> sqlx::Result<Vec<MatchableFields>> {
+    crate::db::query_as::<MatchableFields>(&format!(
+        "SELECT t.counterparty, t.description, t.merchant_label {} \
+         WHERE a.member_id = $1 AND a.hidden = false AND a.status <> 'ARCHIVED' \
+         AND t.budget_neutral = false",
+        member_join()
+    ))
+    .bind(member_id)
+    .fetch_all(db)
+    .await
+}
+
 /// searchByMember: hidden accounts are skipped unless asked for by id.
 pub async fn search<'e>(
     db: impl DbExec<'e>,

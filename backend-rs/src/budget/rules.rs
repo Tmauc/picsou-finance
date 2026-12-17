@@ -51,9 +51,14 @@ pub struct CategorizationRuleResponse {
     pub category_name: String,
     pub priority: i32,
     pub source: RuleSource,
+    pub matched_count: usize,
 }
 
-fn response(rule: &CategorizationRule, category_name: &str) -> CategorizationRuleResponse {
+fn response(
+    rule: &CategorizationRule,
+    category_name: &str,
+    matched_count: usize,
+) -> CategorizationRuleResponse {
     CategorizationRuleResponse {
         id: rule.id,
         match_type: rule.match_type,
@@ -62,7 +67,36 @@ fn response(rule: &CategorizationRule, category_name: &str) -> CategorizationRul
         category_name: category_name.to_owned(),
         priority: rule.priority,
         source: rule.source,
+        matched_count,
     }
+}
+
+/// Counts, in a single pass over the member's transactions, how many match each rule using the
+/// exact same matcher as the categorization engine.
+fn count_rule_matches(rules: &[CategorizationRule], rows: &[repo::MatchableFields]) -> Vec<usize> {
+    let mut counts = vec![0usize; rules.len()];
+    if rules.is_empty() || rows.is_empty() {
+        return counts;
+    }
+    for row in rows {
+        let counterparty = row
+            .counterparty
+            .as_deref()
+            .map(str::to_lowercase)
+            .unwrap_or_default();
+        let description = row.description.to_lowercase();
+        let merchant_label = row
+            .merchant_label
+            .as_deref()
+            .map(str::to_lowercase)
+            .unwrap_or_default();
+        for (rule, count) in rules.iter().zip(counts.iter_mut()) {
+            if categorize::matches(rule, &counterparty, &description, &merchant_label) {
+                *count += 1;
+            }
+        }
+    }
+    counts
 }
 
 pub async fn find_all(
@@ -70,16 +104,22 @@ pub async fn find_all(
     auth: Auth,
 ) -> AppResult<axum::Json<Vec<CategorizationRuleResponse>>> {
     let rules = categorize::rules_of_member(&state.db, auth.member_id).await?;
+    if rules.is_empty() {
+        return Ok(axum::Json(Vec::new()));
+    }
     let ids: Vec<i64> = rules.iter().map(|r| r.category_id).collect();
     let categories = repo::categories_by_ids(&state.db, &ids).await?;
+    let rows = repo::matchable_fields(&state.db, auth.member_id).await?;
+    let counts = count_rule_matches(&rules, &rows);
     Ok(axum::Json(
         rules
             .iter()
-            .map(|r| {
+            .zip(counts)
+            .map(|(r, matched_count)| {
                 let name = categories
                     .get(&r.category_id)
                     .map_or("", |c| c.name.as_str());
-                response(r, name)
+                response(r, name, matched_count)
             })
             .collect(),
     ))
@@ -161,9 +201,11 @@ pub async fn create(
         source: RuleSource::User,
     };
     let rule = insert_rule(&state.db, &new, state.clock.now()).await?;
+    let rows = repo::matchable_fields(&state.db, auth.member_id).await?;
+    let matched_count = count_rule_matches(std::slice::from_ref(&rule), &rows)[0];
     Ok((
         StatusCode::CREATED,
-        axum::Json(response(&rule, &category.name)),
+        axum::Json(response(&rule, &category.name, matched_count)),
     ))
 }
 
@@ -207,7 +249,9 @@ pub async fn update(
     .bind(rule.priority)
     .execute(&state.db)
     .await?;
-    Ok(axum::Json(response(&rule, &category.name)))
+    let rows = repo::matchable_fields(&state.db, auth.member_id).await?;
+    let matched_count = count_rule_matches(std::slice::from_ref(&rule), &rows)[0];
+    Ok(axum::Json(response(&rule, &category.name, matched_count)))
 }
 
 pub async fn delete(
@@ -381,4 +425,54 @@ pub async fn preview(
         match_count: matching.len(),
         transactions,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(id: i64, match_type: RuleMatchType, pattern: &str) -> CategorizationRule {
+        CategorizationRule {
+            id,
+            member_id: 1,
+            match_type,
+            pattern: pattern.to_owned(),
+            category_id: 1,
+            priority: 0,
+            source: RuleSource::User,
+            created_at: DateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn row(
+        counterparty: Option<&str>,
+        description: &str,
+        merchant_label: Option<&str>,
+    ) -> repo::MatchableFields {
+        repo::MatchableFields {
+            counterparty: counterparty.map(str::to_owned),
+            description: description.to_owned(),
+            merchant_label: merchant_label.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn count_rule_matches_covers_all_match_types_and_zero_matches() {
+        let rules = vec![
+            rule(1, RuleMatchType::Counterparty, "NETFLIX"),
+            rule(2, RuleMatchType::Keyword, "carrefour"),
+            rule(3, RuleMatchType::KeywordsAll, "city carrefour"),
+            rule(4, RuleMatchType::KeywordsAny, "bakery netflix"),
+            rule(5, RuleMatchType::Keyword, "unused-merchant"),
+        ];
+        let rows = vec![
+            row(Some("Netflix"), "PAIEMENT CB NETFLIX", Some("Netflix")),
+            row(None, "CB CARREFOUR CITY PARIS", Some("Carrefour City")),
+            row(Some("Carrefour Market"), "CARREFOUR MARKET", None),
+            row(None, "ARTISAN BAKERY", Some("Bakery")),
+        ];
+        assert_eq!(count_rule_matches(&rules, &rows), vec![1, 2, 1, 2, 0]);
+        assert_eq!(count_rule_matches(&[], &rows), Vec::<usize>::new());
+        assert_eq!(count_rule_matches(&rules, &[]), vec![0, 0, 0, 0, 0]);
+    }
 }

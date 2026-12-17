@@ -4509,7 +4509,18 @@
       "createRule": "Create rule",
       "ruleActive": "Rule: {{pattern}}",
       "deleteTitle": "Eliminar regla",
-      "deleteDescription": "¿Eliminar la regla «{{pattern}}»? Las transacciones ya categorizadas no se modifican."
+      "deleteDescription": "¿Eliminar la regla «{{pattern}}»? Las transacciones ya categorizadas no se modifican.",
+      "matchedCount": "{{count}} tx",
+      "matchedCountTitle_one": "{{count}} transacción coincidente",
+      "matchedCountTitle_other": "{{count}} transacciones coincidentes",
+      "expand": "Desplegar reglas",
+      "collapse": "Plegar reglas",
+      "sort": {
+        "label": "Ordenar por",
+        "priority": "Prioridad",
+        "mostUsed": "Más usadas",
+        "leastUsed": "Menos usadas"
+      }
     },
     "settings": {
       "cycleTitle": "Payday",

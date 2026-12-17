@@ -91,9 +91,9 @@ const ENERGIE = mockCategories[10]
 // ── Categorization rules ──────────────────────────────────────────────────────
 
 export const mockRules: CategorizationRule[] = [
-  { id: 1, matchType: 'COUNTERPARTY', pattern: 'NETFLIX', categoryId: 6, categoryName: 'Abonnements', priority: 0, source: 'USER' },
-  { id: 2, matchType: 'KEYWORD', pattern: 'CARREFOUR', categoryId: 2, categoryName: 'Courses', priority: 1, source: 'AUTO' },
-  { id: 3, matchType: 'COUNTERPARTY', pattern: 'TOTALENERGIES', categoryId: 3, categoryName: 'Logement', priority: 2, source: 'AUTO' },
+  { id: 1, matchType: 'COUNTERPARTY', pattern: 'NETFLIX', categoryId: 6, categoryName: 'Abonnements', priority: 0, source: 'USER', matchedCount: 6 },
+  { id: 2, matchType: 'KEYWORD', pattern: 'CARREFOUR', categoryId: 2, categoryName: 'Courses', priority: 1, source: 'AUTO', matchedCount: 14 },
+  { id: 3, matchType: 'COUNTERPARTY', pattern: 'TOTALENERGIES', categoryId: 3, categoryName: 'Logement', priority: 2, source: 'AUTO', matchedCount: 0 },
 ]
 
 // ── To-categorize inbox ───────────────────────────────────────────────────────

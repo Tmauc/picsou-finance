@@ -2344,7 +2344,7 @@ handlers.set(key('POST', '/categorization-rules'), (config) => {
   const created = {
     id: Date.now(), matchType: body.matchType ?? 'COUNTERPARTY', pattern: body.pattern ?? '',
     categoryId: body.categoryId ?? 0, categoryName: cat?.name ?? '', priority: body.priority ?? 0,
-    source: 'USER' as const,
+    source: 'USER' as const, matchedCount: 0,
   }
   _demoRules = [..._demoRules, created]
   return created

@@ -2082,6 +2082,7 @@ export interface CategorizationRule {
   categoryName: string
   priority: number
   source: RuleSource
+  matchedCount: number
 }
 
 export interface CategorizationRuleRequest {

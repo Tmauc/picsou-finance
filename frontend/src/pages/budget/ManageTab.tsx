@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router'
 import {
   Archive,
   ArrowCounterClockwise,
   ArrowElbowDownRight,
+  CaretDown,
+  CaretRight,
   DotsThree,
   PencilSimple,
   Plus,
@@ -54,10 +56,16 @@ import {
 } from '@/features/budget/hooks'
 import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
-import { formatDate, formatPercent, getLocale } from '@/lib/utils'
+import { cn, formatDate, formatPercent, getLocale } from '@/lib/utils'
 import type { AiCategorizationMode, CategorizationRule, Category, CategoryKind, RuleMatchType } from '@/types/api'
 import { ColorDot } from './budget-utils'
 import { KIND_META } from './budget-meta'
+import {
+  loadRulesCollapsed,
+  saveRulesCollapsed,
+  sortRules,
+  type RuleSortOrder,
+} from './rules-helpers'
 
 const KINDS: CategoryKind[] = ['INCOME', 'EXPENSE', 'TRANSFER']
 const MATCH_TYPES: RuleMatchType[] = ['COUNTERPARTY', 'KEYWORD']
@@ -594,13 +602,37 @@ function RulesCard() {
   const [deletingRule, setDeletingRule] = useState<CategorizationRule | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [formKey, setFormKey] = useState(0)
+  const [sortBy, setSortBy] = useState<RuleSortOrder>('priority')
+  const [collapsed, setCollapsed] = useState<boolean>(() =>
+    hash === '#rules' ? false : loadRulesCollapsed(),
+  )
+  const [prevHash, setPrevHash] = useState(hash)
+  if (hash !== prevHash) {
+    setPrevHash(hash)
+    if (hash === '#rules') {
+      setCollapsed(false)
+    }
+  }
   const cardRef = useRef<HTMLDivElement>(null)
+
+  const sortedRules = useMemo(
+    () => (rules ? sortRules(rules, sortBy) : []),
+    [rules, sortBy],
+  )
 
   useEffect(() => {
     if (hash === '#rules') {
       cardRef.current?.scrollIntoView({ block: 'start' })
     }
   }, [hash])
+
+  function toggleCollapsed() {
+    setCollapsed((prev) => {
+      const next = !prev
+      saveRulesCollapsed(next)
+      return next
+    })
+  }
 
   function open(rule: CategorizationRule | null) {
     setEditing(rule)
@@ -622,84 +654,139 @@ function RulesCard() {
   return (
     <Card id="rules" ref={cardRef} className="scroll-mt-4">
       <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0">
-        <CardTitle className="flex items-center gap-2 text-base">
-          {t('budget.rule.title')}
-          {rules && rules.length > 0 && (
-            <Badge variant="secondary" className="tabular-nums">{rules.length}</Badge>
-          )}
-        </CardTitle>
-        <Button size="sm" onClick={() => open(null)}>
-          <Plus className="size-4" /> {t('budget.rule.add')}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-expanded={!collapsed}
+            aria-controls="rules-list-panel"
+            aria-label={collapsed ? t('budget.rule.expand') : t('budget.rule.collapse')}
+            onClick={toggleCollapsed}
+            className="size-7 shrink-0 text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-muted aria-expanded:hover:text-foreground"
+          >
+            {collapsed ? (
+              <CaretRight className="size-3.5" aria-hidden="true" />
+            ) : (
+              <CaretDown className="size-3.5" aria-hidden="true" />
+            )}
+          </Button>
+          <CardTitle className="flex min-w-0 items-center gap-2 text-base">
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              className="flex min-w-0 items-center gap-2 text-left transition-colors hover:text-foreground/80"
+            >
+              <span className="truncate">{t('budget.rule.title')}</span>
+              {rules && (rules.length > 0 || collapsed) && (
+                <Badge variant="secondary" className="tabular-nums">{rules.length}</Badge>
+              )}
+            </button>
+          </CardTitle>
+        </div>
+        <Button size="sm" onClick={() => open(null)} className="shrink-0">
+          <Plus className="size-4" aria-hidden="true" /> {t('budget.rule.add')}
         </Button>
       </CardHeader>
-      <CardContent>
-        {isLoading && <Skeleton className="h-24 w-full rounded-xl" />}
-        {!isLoading && isError && !rules && (
-          <ErrorState message={t('budget.rule.error')} onRetry={() => void refetch()} />
-        )}
-        {!isLoading && !isError && (rules?.length ?? 0) === 0 && (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            {t('budget.rule.empty')}
-          </p>
-        )}
-        {rules && rules.length > 0 && (
-          <div className="divide-y divide-border/60">
-            {rules.map((r) => {
-              const categoryColor = categoryColorById.get(r.categoryId)
-              return (
-                <div key={r.id} className="flex items-center justify-between gap-4 py-3 text-sm">
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="truncate text-sm font-medium text-foreground" title={r.pattern}>
-                      {r.pattern}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {t(`budget.rule.match.${r.matchType.toLowerCase()}`)}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Badge variant="secondary" className="min-w-0 max-w-[10rem] gap-1.5 sm:max-w-[14rem]">
-                      {categoryColor && (
-                        <ColorDot color={categoryColor} className="size-2 shrink-0 rounded-full" />
-                      )}
-                      <span className="truncate">{r.categoryName}</span>
-                    </Badge>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:text-foreground"
-                          aria-label={t('common.actionsFor', { name: r.pattern })}
+      {!collapsed && (
+        <CardContent id="rules-list-panel">
+          {isLoading && <Skeleton className="h-24 w-full rounded-xl" />}
+          {!isLoading && isError && !rules && (
+            <ErrorState message={t('budget.rule.error')} onRetry={() => void refetch()} />
+          )}
+          {!isLoading && !isError && (rules?.length ?? 0) === 0 && (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              {t('budget.rule.empty')}
+            </p>
+          )}
+          {sortedRules.length > 0 && (
+            <>
+              <div className="mb-2 flex items-center justify-end gap-2">
+                <Label htmlFor="rules-sort" className="text-xs text-muted-foreground">
+                  {t('budget.rule.sort.label')}
+                </Label>
+                <NativeSelect
+                  id="rules-sort"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as RuleSortOrder)}
+                  className="h-8 w-auto min-w-[10.5rem] text-xs"
+                >
+                  <option value="priority">{t('budget.rule.sort.priority')}</option>
+                  <option value="most_used">{t('budget.rule.sort.mostUsed')}</option>
+                  <option value="least_used">{t('budget.rule.sort.leastUsed')}</option>
+                </NativeSelect>
+              </div>
+              <div className="divide-y divide-border/60">
+                {sortedRules.map((r) => {
+                  const categoryColor = categoryColorById.get(r.categoryId)
+                  const matchedCount = r.matchedCount ?? 0
+                  return (
+                    <div key={r.id} className="flex items-center justify-between gap-4 py-3 text-sm">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="truncate text-sm font-medium text-foreground" title={r.pattern}>
+                          {r.pattern}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {t(`budget.rule.match.${r.matchType.toLowerCase()}`)}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Badge
+                          variant={matchedCount > 0 ? 'secondary' : 'outline'}
+                          className={cn(
+                            'tabular-nums',
+                            matchedCount === 0 && 'border-border/60 bg-transparent text-muted-foreground',
+                          )}
+                          title={t('budget.rule.matchedCountTitle', { count: matchedCount })}
+                          aria-label={t('budget.rule.matchedCountTitle', { count: matchedCount })}
                         >
-                          <DotsThree className="size-4" aria-hidden="true" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => open(r)}>
-                          <PencilSimple className="size-4" aria-hidden="true" />
-                          {t('common.edit')}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onSelect={() => {
-                            setDeleteError(null)
-                            setDeletingRule(r)
-                          }}
-                        >
-                          <Trash className="size-4" aria-hidden="true" />
-                          {t('common.delete')}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </CardContent>
+                          {t('budget.rule.matchedCount', { count: matchedCount })}
+                        </Badge>
+                        <Badge variant="secondary" className="min-w-0 max-w-[10rem] gap-1.5 sm:max-w-[14rem]">
+                          {categoryColor && (
+                            <ColorDot color={categoryColor} className="size-2 shrink-0 rounded-full" />
+                          )}
+                          <span className="truncate">{r.categoryName}</span>
+                        </Badge>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              className="text-muted-foreground hover:text-foreground"
+                              aria-label={t('common.actionsFor', { name: r.pattern })}
+                            >
+                              <DotsThree className="size-4" aria-hidden="true" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => open(r)}>
+                              <PencilSimple className="size-4" aria-hidden="true" />
+                              {t('common.edit')}
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onSelect={() => {
+                                setDeleteError(null)
+                                setDeletingRule(r)
+                              }}
+                            >
+                              <Trash className="size-4" aria-hidden="true" />
+                              {t('common.delete')}
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </CardContent>
+      )}
       <RuleForm key={formKey} open={formOpen} onOpenChange={setFormOpen} editing={editing} />
       <ConfirmDialog
         open={deletingRule !== null}

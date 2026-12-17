@@ -1138,6 +1138,167 @@ async fn rules_crud_preview_and_recategorize() {
 }
 
 #[tokio::test]
+async fn rules_report_matched_count_across_match_types_and_isolate_members() {
+    let c = ctx().await;
+    let checking = c.account("Courant", AccountType::Checking).await;
+    let hidden = c.account("Hidden", AccountType::Checking).await;
+    picsou::db::query("UPDATE account SET hidden = true WHERE id = $1")
+        .bind(hidden.id)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    let archived = c.account("Archived", AccountType::Checking).await;
+    picsou::db::query("UPDATE account SET status = 'ARCHIVED' WHERE id = $1")
+        .bind(archived.id)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+
+    let food = c.category("Food", "EXPENSE", None).await;
+    let subs = c.category("Subs", "EXPENSE", None).await;
+
+    // Visible transactions: categorized (manual and auto), uncategorized, and merchant_label-only.
+    let manual_netflix = c
+        .tx(&checking, "2026-01-02", "-13.99", "NETFLIX", None)
+        .await;
+    let r = c
+        .client
+        .put(&format!("/api/transactions/{manual_netflix}/category"))
+        .json(&json!({"categoryId": subs}))
+        .send()
+        .await;
+    assert_eq!(r.status, 204);
+
+    c.tx(
+        &checking,
+        "2026-01-03",
+        "-25.00",
+        "CARREFOUR CITY 12",
+        Some(food),
+    )
+    .await;
+    c.tx(&checking, "2026-01-04", "-18.00", "CARREFOUR MARKET", None)
+        .await;
+    let mut merchant_only =
+        NewTransaction::new(checking.id, day("2026-01-05"), "CB 4242 PARIS", d("-6.50"));
+    merchant_only.merchant_label = Some("Boulangerie Artisanale".to_owned());
+    transactions::insert(&c.app.state.db, &merchant_only, epoch())
+        .await
+        .unwrap();
+
+    // Non-matching / excluded rows: hidden account, archived account, budget-neutral row.
+    c.tx(&hidden, "2026-01-06", "-13.99", "NETFLIX", None).await;
+    c.tx(&archived, "2026-01-07", "-13.99", "NETFLIX", None)
+        .await;
+    let mut neutral = NewTransaction::new(checking.id, day("2026-01-08"), "NETFLIX", d("-13.99"));
+    neutral.counterparty = Some("NETFLIX".to_owned());
+    neutral.budget_neutral = true;
+    transactions::insert(&c.app.state.db, &neutral, epoch())
+        .await
+        .unwrap();
+
+    // Second member's matching transactions must never leak into Alice's counts.
+    let (_, bob_member) = c.app.create_member("bob", "password-1234").await;
+    let bob_account = accounts::insert(
+        &c.app.state.db,
+        &NewAccount::new(bob_member, "Bob Checking", AccountType::Checking),
+        epoch(),
+    )
+    .await
+    .unwrap();
+    c.tx(&bob_account, "2026-01-09", "-13.99", "NETFLIX", None)
+        .await;
+    c.tx(
+        &bob_account,
+        "2026-01-10",
+        "-40.00",
+        "CARREFOUR CITY 99",
+        None,
+    )
+    .await;
+
+    // Create rules covering all four match types plus an unused rule (0 matches).
+    let r1 = c
+        .client
+        .post("/api/categorization-rules")
+        .json(&json!({"matchType": "COUNTERPARTY", "pattern": "netflix", "categoryId": subs, "priority": 10}))
+        .send()
+        .await;
+    assert_eq!(r1.status, 201);
+    assert_eq!(r1.json()["matchedCount"], 1);
+
+    let r2 = c
+        .client
+        .post("/api/categorization-rules")
+        .json(&json!({"matchType": "KEYWORD", "pattern": "carrefour", "categoryId": food, "priority": 5}))
+        .send()
+        .await;
+    assert_eq!(r2.status, 201);
+    assert_eq!(r2.json()["matchedCount"], 2);
+
+    let r3 = c
+        .client
+        .post("/api/categorization-rules")
+        .json(&json!({"matchType": "KEYWORDS_ALL", "pattern": "city carrefour", "categoryId": food, "priority": 3}))
+        .send()
+        .await;
+    assert_eq!(r3.status, 201);
+    assert_eq!(r3.json()["matchedCount"], 1);
+
+    let r4 = c
+        .client
+        .post("/api/categorization-rules")
+        .json(&json!({"matchType": "KEYWORDS_ANY", "pattern": "boulangerie netflix", "categoryId": food, "priority": 2}))
+        .send()
+        .await;
+    assert_eq!(r4.status, 201);
+    assert_eq!(r4.json()["matchedCount"], 2);
+
+    let r5 = c
+        .client
+        .post("/api/categorization-rules")
+        .json(&json!({"matchType": "KEYWORD", "pattern": "never-matches", "categoryId": food, "priority": 1}))
+        .send()
+        .await;
+    assert_eq!(r5.status, 201);
+    let unused_id = r5.json()["id"].as_i64().unwrap();
+    assert_eq!(r5.json()["matchedCount"], 0);
+
+    let listed = c.get("/api/categorization-rules").await;
+    let counts: Vec<(String, i64)> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["pattern"].as_str().unwrap().to_owned(),
+                r["matchedCount"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        vec![
+            ("netflix".to_owned(), 1),
+            ("carrefour".to_owned(), 2),
+            ("city carrefour".to_owned(), 1),
+            ("boulangerie netflix".to_owned(), 2),
+            ("never-matches".to_owned(), 0),
+        ]
+    );
+
+    // Updating a rule recomputes matchedCount immediately.
+    let updated = c
+        .client
+        .put(&format!("/api/categorization-rules/{unused_id}"))
+        .json(&json!({"matchType": "KEYWORD", "pattern": "boulangerie", "categoryId": food, "priority": 1}))
+        .send()
+        .await;
+    assert_eq!(updated.status, 200);
+    assert_eq!(updated.json()["matchedCount"], 1);
+}
+
+#[tokio::test]
 async fn search_skips_hidden_accounts_unless_asked_and_requires_the_range() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;

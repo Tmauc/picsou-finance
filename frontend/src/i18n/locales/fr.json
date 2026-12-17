@@ -1566,7 +1566,18 @@
       "createRule": "Créer une règle",
       "ruleActive": "Règle : {{pattern}}",
       "deleteTitle": "Supprimer la règle",
-      "deleteDescription": "Supprimer la règle « {{pattern}} » ? Les transactions déjà catégorisées ne sont pas modifiées."
+      "deleteDescription": "Supprimer la règle « {{pattern}} » ? Les transactions déjà catégorisées ne sont pas modifiées.",
+      "matchedCount": "{{count}} tx",
+      "matchedCountTitle_one": "{{count}} transaction correspondante",
+      "matchedCountTitle_other": "{{count}} transactions correspondantes",
+      "expand": "Déplier les règles",
+      "collapse": "Plier les règles",
+      "sort": {
+        "label": "Trier par",
+        "priority": "Priorité",
+        "mostUsed": "Plus utilisées",
+        "leastUsed": "Moins utilisées"
+      }
     },
     "settings": {
       "cycleTitle": "Jour de paie",

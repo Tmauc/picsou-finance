@@ -1566,7 +1566,18 @@
       "createRule": "Create rule",
       "ruleActive": "Rule: {{pattern}}",
       "deleteTitle": "Delete rule",
-      "deleteDescription": "Delete rule \"{{pattern}}\"? Already categorized transactions are not changed."
+      "deleteDescription": "Delete rule \"{{pattern}}\"? Already categorized transactions are not changed.",
+      "matchedCount": "{{count}} tx",
+      "matchedCountTitle_one": "{{count}} matching transaction",
+      "matchedCountTitle_other": "{{count}} matching transactions",
+      "expand": "Expand rules",
+      "collapse": "Collapse rules",
+      "sort": {
+        "label": "Sort by",
+        "priority": "Priority",
+        "mostUsed": "Most used",
+        "leastUsed": "Least used"
+      }
     },
     "settings": {
       "cycleTitle": "Payday",

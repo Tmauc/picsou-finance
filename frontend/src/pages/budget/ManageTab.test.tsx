@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { ManageTab } from './ManageTab'
+import { RULES_COLLAPSED_STORAGE_KEY } from './rules-helpers'
 import { chooseSelectOption } from '@/test/radix-select'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
@@ -23,8 +24,11 @@ const state = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, params?: Record<string, unknown>) =>
-      params && 'name' in params ? `${key}:${String(params.name)}` : key,
+    t: (key: string, params?: Record<string, unknown>) => {
+      if (params && 'name' in params) return `${key}:${String(params.name)}`
+      if (params && 'count' in params) return `${key}:${String(params.count)}`
+      return key
+    },
   }),
 }))
 
@@ -60,6 +64,7 @@ const SAMPLE_RULE: CategorizationRule = {
   categoryName: 'Groceries',
   priority: 3,
   source: 'USER',
+  matchedCount: 12,
 }
 
 function renderTab(initialEntry = '/budget/settings') {
@@ -83,6 +88,7 @@ describe('ManageTab — categorization rules', () => {
     mocks.updateRuleMutate.mockReset()
     mocks.deleteRuleMutateAsync.mockReset().mockResolvedValue(undefined)
     mocks.archiveCategoryMutate.mockReset()
+    window.localStorage.clear()
     Element.prototype.scrollIntoView = vi.fn()
   })
 
@@ -210,6 +216,98 @@ describe('ManageTab — categorization rules', () => {
 
     expect(document.getElementById('rules')).not.toBeNull()
     expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('displays matchedCount badges with muted styling for unused rules and sorts by priority, most used, and least used', () => {
+    state.rules = [
+      { ...SAMPLE_RULE, id: 1, pattern: 'RULE_HIGH_PRIO_LOW_USE', priority: 10, matchedCount: 1 },
+      { ...SAMPLE_RULE, id: 2, pattern: 'RULE_UNUSED', priority: 5, matchedCount: 0 },
+      { ...SAMPLE_RULE, id: 3, pattern: 'RULE_POPULAR', priority: 1, matchedCount: 42 },
+    ]
+
+    renderTab()
+
+    const unusedBadge = screen.getByText('budget.rule.matchedCount:0')
+    expect(unusedBadge).toHaveAttribute('data-variant', 'outline')
+    expect(unusedBadge.className).toContain('tabular-nums')
+    expect(unusedBadge.className).toContain('text-muted-foreground')
+
+    const popularBadge = screen.getByText('budget.rule.matchedCount:42')
+    expect(popularBadge).toHaveAttribute('data-variant', 'secondary')
+    expect(popularBadge.className).toContain('tabular-nums')
+
+    const renderedOrder = () =>
+      ['RULE_HIGH_PRIO_LOW_USE', 'RULE_UNUSED', 'RULE_POPULAR']
+        .map((p) => ({ p, el: screen.getByText(p) }))
+        .sort((a, b) =>
+          a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+        )
+        .map((x) => x.p)
+
+    // Default sort: priority descending.
+    const sortSelect = screen.getByLabelText('budget.rule.sort.label')
+    expect(sortSelect).toHaveAttribute('data-value', 'priority')
+    expect(renderedOrder()).toEqual(['RULE_HIGH_PRIO_LOW_USE', 'RULE_UNUSED', 'RULE_POPULAR'])
+
+    // Sort by most used descending.
+    chooseSelectOption(sortSelect, 'most_used')
+    expect(renderedOrder()).toEqual(['RULE_POPULAR', 'RULE_HIGH_PRIO_LOW_USE', 'RULE_UNUSED'])
+
+    // Sort by least used ascending.
+    chooseSelectOption(sortSelect, 'least_used')
+    expect(renderedOrder()).toEqual(['RULE_UNUSED', 'RULE_HIGH_PRIO_LOW_USE', 'RULE_POPULAR'])
+  })
+
+  it('collapses and expands the rules section, keeps total count visible, and persists state in localStorage', () => {
+    state.rules = [
+      { ...SAMPLE_RULE, id: 1, pattern: 'RULE_A', matchedCount: 5 },
+      { ...SAMPLE_RULE, id: 2, pattern: 'RULE_B', matchedCount: 0 },
+    ]
+
+    const { unmount } = renderTab()
+    expect(screen.getByText('RULE_A')).toBeInTheDocument()
+
+    const collapseBtn = screen.getByRole('button', { name: 'budget.rule.collapse' })
+    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.click(collapseBtn)
+
+    expect(screen.queryByText('RULE_A')).not.toBeInTheDocument()
+    // Total count badge stays visible in the header while collapsed.
+    expect(within(document.getElementById('rules')!).getByText('2')).toBeInTheDocument()
+    expect(window.localStorage.getItem(RULES_COLLAPSED_STORAGE_KEY)).toBe('true')
+    expect(screen.getByRole('button', { name: 'budget.rule.expand' })).toHaveAttribute('aria-expanded', 'false')
+
+    unmount()
+
+    // Remounting restores the collapsed state from localStorage.
+    const second = renderTab()
+    expect(screen.queryByText('RULE_A')).not.toBeInTheDocument()
+    expect(within(document.getElementById('rules')!).getByText('2')).toBeInTheDocument()
+    second.unmount()
+
+    // Arriving via #rules hash expands the section so the user sees the rules.
+    const third = renderTab('/budget/settings#rules')
+    expect(screen.getByText('RULE_A')).toBeInTheDocument()
+    third.unmount()
+  })
+
+  it('handles localStorage failures gracefully when toggling collapse', () => {
+    const getSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage blocked')
+    })
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage blocked')
+    })
+    try {
+      renderTab()
+      expect(screen.getByText('ACME MARKET')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'budget.rule.collapse' }))
+      expect(screen.queryByText('ACME MARKET')).not.toBeInTheDocument()
+    } finally {
+      getSpy.mockRestore()
+      setSpy.mockRestore()
+    }
   })
 })
 

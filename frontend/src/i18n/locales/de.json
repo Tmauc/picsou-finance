@@ -4509,7 +4509,18 @@
       "createRule": "Create rule",
       "ruleActive": "Rule: {{pattern}}",
       "deleteTitle": "Regel löschen",
-      "deleteDescription": "Regel „{{pattern}}“ löschen? Bereits kategorisierte Transaktionen bleiben unverändert."
+      "deleteDescription": "Regel „{{pattern}}“ löschen? Bereits kategorisierte Transaktionen bleiben unverändert.",
+      "matchedCount": "{{count}} tx",
+      "matchedCountTitle_one": "{{count}} passende Transaktion",
+      "matchedCountTitle_other": "{{count}} passende Transaktionen",
+      "expand": "Regeln ausklappen",
+      "collapse": "Regeln einklappen",
+      "sort": {
+        "label": "Sortieren nach",
+        "priority": "Priorität",
+        "mostUsed": "Am häufigsten verwendet",
+        "leastUsed": "Am seltensten verwendet"
+      }
     },
     "settings": {
       "cycleTitle": "Payday",
