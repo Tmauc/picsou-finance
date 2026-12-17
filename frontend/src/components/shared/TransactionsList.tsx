@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Receipt } from '@phosphor-icons/react'
-import type { Category, Transaction } from '@/types/api'
+import type { BudgetScope, Category, Transaction } from '@/types/api'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { TransactionRow } from '@/components/shared/TransactionRow'
 import { TransactionDetailSheet } from '@/components/shared/TransactionDetailSheet'
@@ -31,6 +31,8 @@ interface TransactionsListProps {
   actions?: ReactNode
   /** The provider of the one account the list shows; left out on lists spanning accounts. */
   accountProvider?: string | null
+  /** Active budget scope controlling whether partial personal/account shares are weighted. */
+  scope?: BudgetScope
 }
 
 /**
@@ -53,6 +55,7 @@ export function TransactionsList({
   canAssignRepayment,
   actions,
   accountProvider,
+  scope,
 }: TransactionsListProps) {
   const { t, i18n } = useTranslation()
   const [search, setSearch] = useState('')
@@ -113,11 +116,12 @@ export function TransactionsList({
             index={rowIdx}
             onClick={setSelectedTx}
             accountProvider={accountProvider}
+            scope={scope}
           />
         ))}
       </div>
     </div>
-  )), [sortedDates, grouped, locale, showYear, logoUrlFor, accountProvider])
+  )), [sortedDates, grouped, locale, showYear, logoUrlFor, accountProvider, scope])
 
   if (transactions.length === 0 && !actions) return null
 

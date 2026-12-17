@@ -141,6 +141,12 @@ for the browser session, with the period:
   by default) and an edit keeps the one it has. The envelope shown next to a category spending is
   always the member's own.
 - Other writes answer with the member's own view, whatever the scope on screen.
+- `GET /api/spending/category/{id}`, `GET /api/transactions` and `PATCH /api/transactions/{id}`
+  expose `effectiveSharePercent` whenever a transaction counts for less than 100% under the active
+  scope (`personal_share_percent` when set, else the account's `account_ownership.share_percent` in
+  `me` scope; omitted at 100% and in `joint`/`household`). `TransactionRow` displays the percentage
+  badge, the `HALF_UP`-weighted personal share and the raw amount caption in `me` scope, and the
+  full 100% amount in `joint` and `household` scopes so row amounts always match the scope totals.
 
 ### Shared between partners
 

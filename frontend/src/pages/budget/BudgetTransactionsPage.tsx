@@ -127,6 +127,7 @@ export function BudgetTransactionsPage() {
           onCategorize={handleCategorize}
           onUpdatePersonalShare={handleUpdatePersonalShare}
           onSetExceptional={handleSetExceptional}
+          scope="me"
           onCreatePeerLoan={setPeerLoanTx}
           canCreatePeerLoan={(tx) => tx.amount < 0
             && !!accounts?.find(a => a.id === tx.accountId && CASH_ACCOUNT_TYPES.includes(a.type))}

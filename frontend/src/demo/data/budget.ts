@@ -9,6 +9,7 @@ import type {
   BudgetAnomaly,
   BudgetForecast,
   BudgetInsights,
+  BudgetScope,
   BudgetSettings,
   CashflowBucket,
   CashflowFlowResponse,
@@ -34,6 +35,7 @@ import type {
 } from '@/types/api'
 import { mockAccounts } from './accounts'
 import { isoDate } from './dates'
+import { weighTransactionAmount } from '@/lib/transactions'
 
 // ── Date helpers ──────────────────────────────────────────────────────────────
 // Demo data is generated relative to "today" so the Budget section always looks
@@ -618,10 +620,41 @@ export function mockSpendingByCategory(period: CashflowPeriod): SpendingByCatego
   return { period, from, to, totalExpense, categories }
 }
 
+function withDemoEffectiveShare(
+  tx: Transaction,
+  scope: BudgetScope,
+  accounts: Account[],
+): Transaction {
+  if (scope !== 'me') {
+    if (tx.effectiveSharePercent == null) return tx
+    const rest = { ...tx }
+    delete rest.effectiveSharePercent
+    return rest
+  }
+  const accountShare = accounts.find((a) => a.id === tx.accountId)?.sharePercent ?? 100
+  const share = tx.personalSharePercent ?? accountShare
+  if (share >= 100) {
+    if (tx.effectiveSharePercent == null) return tx
+    const rest = { ...tx }
+    delete rest.effectiveSharePercent
+    return rest
+  }
+  return { ...tx, effectiveSharePercent: share }
+}
+
+function demoCountedAmount(tx: Transaction, scope: BudgetScope, accounts: Account[]): number {
+  if (scope !== 'me') return tx.amount
+  const accountShare = accounts.find((a) => a.id === tx.accountId)?.sharePercent ?? 100
+  const share = tx.personalSharePercent ?? accountShare
+  return weighTransactionAmount(tx.amount, share)
+}
+
 export function mockCategoryDetail(
   categoryId: number,
   period: CashflowPeriod,
   direct = false,
+  scope: BudgetScope = 'me',
+  accounts: Account[] = mockAccounts,
 ): SpendingDetailResponse {
   const { from, to } = periodRange(period)
   const cat = categoryById(categoryId)
@@ -632,7 +665,8 @@ export function mockCategoryDetail(
   // is true, only transactions filed directly on `categoryId` are returned.
   const childCats = direct ? [] : mockCategories.filter((c) => c.parentId === categoryId && !c.archived)
   const subtree = new Set([categoryId, ...childCats.map((c) => c.id)])
-  const transactions = ledger.filter((tx) => tx.categoryId != null && subtree.has(tx.categoryId))
+  const rawTransactions = ledger.filter((tx) => tx.categoryId != null && subtree.has(tx.categoryId))
+  const transactions = rawTransactions.map((tx) => withDemoEffectiveShare(tx, scope, accounts))
   const children: ChildSpend[] = childCats.map((child) => {
     const txns = ledger.filter((tx) => tx.categoryId === child.id)
     return {
@@ -640,13 +674,13 @@ export function mockCategoryDetail(
       name: child.name,
       color: child.color,
       icon: child.icon,
-      total: r2(txns.reduce((acc, t) => acc + t.amount, 0)),
+      total: r2(txns.reduce((acc, t) => acc + demoCountedAmount(t, scope, accounts), 0)),
       count: txns.length,
     }
   })
 
   const directTxns = childCats.length > 0 ? ledger.filter((tx) => tx.categoryId === categoryId) : []
-  const total = r2(transactions.reduce((acc, t) => acc + t.amount, 0))
+  const total = r2(rawTransactions.reduce((acc, t) => acc + demoCountedAmount(t, scope, accounts), 0))
 
   return {
     categoryId,
@@ -663,7 +697,7 @@ export function mockCategoryDetail(
     children,
     ...(directTxns.length > 0
       ? {
-          directTotal: r2(directTxns.reduce((acc, t) => acc + t.amount, 0)),
+          directTotal: r2(directTxns.reduce((acc, t) => acc + demoCountedAmount(t, scope, accounts), 0)),
           directCount: directTxns.length,
         }
       : {}),
@@ -680,12 +714,15 @@ export function mockBudgetSummaries(period: CashflowPeriod = 'CYCLE'): Budget[] 
 }
 
 // Search the shared ledger so the cycle, YTD, salary and review inbox keep their rows.
-export function mockTransactionSearch(params: {
-  from?: string
-  to?: string
-  accountId?: number | string
-  categoryId?: number | string
-}): Transaction[] {
+export function mockTransactionSearch(
+  params: {
+    from?: string
+    to?: string
+    accountId?: number | string
+    categoryId?: number | string
+  },
+  accounts: Account[] = mockAccounts,
+): Transaction[] {
   return mockLedger
     .filter((tx) =>
       (!params.from || tx.date >= params.from) &&
@@ -693,6 +730,7 @@ export function mockTransactionSearch(params: {
       (params.accountId == null || tx.accountId === Number(params.accountId)) &&
       (params.categoryId == null || tx.categoryId === Number(params.categoryId)))
     .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
+    .map((tx) => withDemoEffectiveShare(tx, 'me', accounts))
 }
 
 // ── Anomalies ─────────────────────────────────────────────────────────────────

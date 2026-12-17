@@ -1,4 +1,4 @@
-import type { Transaction } from '@/types/api'
+import type { BudgetScope, Transaction } from '@/types/api'
 
 type TransactionType = NonNullable<Transaction['txType']>
 
@@ -69,4 +69,47 @@ export function transactionDescription(
   }
 
   return `${translate(TRANSACTION_TYPE_LABEL_KEYS[transaction.txType])} ${transaction.ticker}`
+}
+
+/**
+ * Resolves the effective share percentage (< 100) to display on a transaction row,
+ * matching `backend-rs/src/budget/lens.rs::Perimeter::share`:
+ * - In `'joint'` or `'household'` scope, every row counts at 100%, so returns `null`.
+ * - In `'me'` scope (or when omitted): prefers the backend-resolved `effectiveSharePercent`,
+ *   falling back to `personalSharePercent`, and then to `accountSharePercent` if provided.
+ *   An explicit `personalSharePercent` of 100 never falls back to a lower account share.
+ * Returns `null` when the resolved share is >= 100 or unavailable.
+ */
+export function resolveDisplayedSharePercent(
+  tx: Pick<Transaction, 'personalSharePercent' | 'effectiveSharePercent'>,
+  scope?: BudgetScope,
+  accountSharePercent?: number | null,
+): number | null {
+  if (scope === 'joint' || scope === 'household') {
+    return null
+  }
+  const raw =
+    tx.effectiveSharePercent != null
+      ? tx.effectiveSharePercent
+      : tx.personalSharePercent != null
+        ? tx.personalSharePercent
+        : accountSharePercent
+  if (raw == null) return null
+  const share = Number(raw)
+  if (!Number.isFinite(share) || share >= 100) {
+    return null
+  }
+  return share
+}
+
+/**
+ * Applies a share percentage to a signed amount with HALF_UP rounding to cents
+ * (midpoint away from zero), matching `backend-rs/src/budget/repo.rs::weigh_eur`.
+ */
+export function weighTransactionAmount(amount: number, sharePercent: number): number {
+  if (amount === 0 || sharePercent === 0) return 0
+  if (sharePercent === 100) return amount
+  const scaled = Number((Math.abs(amount) * sharePercent).toFixed(6))
+  const cents = Math.round(scaled)
+  return Math.sign(amount) * (cents / 100)
 }

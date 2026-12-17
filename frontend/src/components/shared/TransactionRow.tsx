@@ -1,12 +1,17 @@
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Transaction } from '@/types/api'
+import type { BudgetScope, Transaction } from '@/types/api'
 import { CurrencyDisplay } from '@/components/shared/CurrencyDisplay'
 import { MerchantAvatar } from '@/components/shared/MerchantAvatar'
 import { Badge } from '@/components/ui/badge'
 import { useMoney } from '@/hooks/use-money'
 import { cn, formatPercent } from '@/lib/utils'
-import { isCorumLifeOperation, transactionDescription } from '@/lib/transactions'
+import {
+  isCorumLifeOperation,
+  resolveDisplayedSharePercent,
+  transactionDescription,
+  weighTransactionAmount,
+} from '@/lib/transactions'
 
 interface TransactionRowProps {
   transaction: Transaction
@@ -16,6 +21,11 @@ interface TransactionRowProps {
   index?: number
   /** The provider of the account every row belongs to, when the list shows one account only. */
   accountProvider?: string | null
+  /**
+   * Active budget scope: `'me'` (or omitted) weights rows below 100% by `effectiveSharePercent`
+   * (or `personalSharePercent`); `'joint'` and `'household'` always show the full 100% amount.
+   */
+  scope?: BudgetScope
 }
 
 /**
@@ -23,7 +33,14 @@ interface TransactionRowProps {
  * a budget-neutral row carries a badge to say it stays out of the budget: "in contract" for a
  * CORUM Life operation, "not in budget" for any other.
  */
-export const TransactionRow = memo(function TransactionRow({ transaction: tx, logoUrlFor, onClick, index = 0, accountProvider }: TransactionRowProps) {
+export const TransactionRow = memo(function TransactionRow({
+  transaction: tx,
+  logoUrlFor,
+  onClick,
+  index = 0,
+  accountProvider,
+  scope,
+}: TransactionRowProps) {
   const { t } = useTranslation()
   const money = useMoney()
   const corum = isCorumLifeOperation(tx, accountProvider)
@@ -31,13 +48,14 @@ export const TransactionRow = memo(function TransactionRow({ transaction: tx, lo
     ? transactionDescription(tx, t, accountProvider)
     : tx.merchantLabel || transactionDescription(tx, t, accountProvider)
   const badge = corum ? 'inContract' : 'notInBudget'
-  const isWeighted = tx.personalSharePercent != null && tx.personalSharePercent < 100
+  const effectiveShare = resolveDisplayedSharePercent(tx, scope)
+  const isWeighted = effectiveShare != null
   const displayAmount = isWeighted
-    ? Math.round(tx.amount * tx.personalSharePercent!) / 100
+    ? weighTransactionAmount(tx.amount, effectiveShare)
     : tx.amount
   const shareLabel = isWeighted
     ? (() => {
-        const rounded = Math.round(tx.personalSharePercent! * 10) / 10
+        const rounded = Math.round(effectiveShare * 10) / 10
         return formatPercent(rounded, {
           fractionDigits: Number.isInteger(rounded) ? 0 : 1,
         })

@@ -60,7 +60,7 @@ import {
   mockUncategorized,
 } from './data/budget'
 import { mockUpcomingDividends } from './data/dividends'
-import type { CashflowPeriod, CategorizeRequest, Transaction } from '@/types/api'
+import type { BudgetScope, CashflowPeriod, CategorizeRequest, Transaction } from '@/types/api'
 import { demoLoanSchedule } from './data/loans'
 import { demoPeerLoans } from './data/peer-loans'
 
@@ -2383,14 +2383,18 @@ handlers.set(key('PUT', '/transactions/:id/category'), (config, { id }) => {
   return {}
 })
 handlers.set(key('PATCH', '/transactions/:id'), (config, { id }) => {
-  const row = mockTransactionSearch({}).find((tx) => tx.id === Number(id))
-  return row ? Object.assign(row, JSON.parse(config.data || '{}')) : {}
+  const row = mockLedger.find((tx) => tx.id === Number(id))
+  if (!row) return {}
+  Object.assign(row, JSON.parse(config.data || '{}'))
+  const accountShare = _demoAccounts.find((a) => a.id === row.accountId)?.sharePercent ?? 100
+  const share = row.personalSharePercent ?? accountShare
+  return share < 100 ? { ...row, effectiveSharePercent: share } : { ...row, effectiveSharePercent: undefined }
 })
 
 // The budget ledger on the main checking account: the rows the Spending pages and the review
 // inbox summarize, so a search over any period lists what they count.
 handlers.set(key('GET', '/transactions'), (config) =>
-  withPeerLoanLinks(mockTransactionSearch(config.params ?? {})))
+  withPeerLoanLinks(mockTransactionSearch(config.params ?? {}, _demoAccounts)))
 // Optional AI categorizer over the inbox (legacy sync shape).
 handlers.set(key('POST', '/transactions/categorize-ai'), () => ({
   running: false, total: 0, processed: 0, applied: 0, suggested: 0, done: true, error: null,
@@ -2480,6 +2484,8 @@ for (const c of mockCategories) {
       c.id,
       ((config.params?.period as CashflowPeriod) ?? 'CYCLE'),
       config.params?.direct === true || config.params?.direct === 'true',
+      ((config.params?.scope as BudgetScope) ?? 'me'),
+      _demoAccounts,
     ))
 }
 

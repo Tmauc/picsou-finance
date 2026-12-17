@@ -829,7 +829,11 @@ pub async fn category_detail_request(
     let mut per_child: HashMap<i64, (Decimal, i32)> = HashMap::new();
     let mut transactions = Vec::with_capacity(rows.len());
     for tx in &rows {
-        let Some(resp) = refs.response(tx).map(|r| r.with_resolved_brand(&kb)) else {
+        let share = perimeter.share(tx.account_id, tx.personal_share_percent);
+        let Some(resp) = refs
+            .response(tx)
+            .map(|r| r.with_resolved_brand(&kb).with_effective_share(share))
+        else {
             continue;
         };
         let weighted = counted[&tx.id];

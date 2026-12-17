@@ -116,13 +116,23 @@ async fn search(
     let category_id = params.optional::<i64>("categoryId")?;
     let rows = repo::search(&state.db, auth.member_id, from, to, account_id, category_id).await?;
     let refs = Refs::load(&state.db, &rows).await?;
+    let accounts: Vec<_> = refs.accounts.values().cloned().collect();
+    let shares = crate::ledger::access::shares_for(&state.db, &accounts, auth.member_id).await?;
     let kb = state.ledger.knowledge_base(&state.db).await?;
     let ids: Vec<i64> = rows.iter().map(|t| t.id).collect();
     let mut links = peer_loan_links(&state, &ids).await?;
     Ok(axum::Json(
         rows.iter()
             .filter_map(|tx| {
-                let mut response = refs.response(tx)?.with_resolved_brand(&kb);
+                let account_share = shares
+                    .get(&tx.account_id)
+                    .copied()
+                    .unwrap_or(rust_decimal::Decimal::ONE_HUNDRED);
+                let share = repo::effective_share(tx.personal_share_percent, account_share);
+                let mut response = refs
+                    .response(tx)?
+                    .with_resolved_brand(&kb)
+                    .with_effective_share(share);
                 response.peer_loan_link = links.remove(&tx.id);
                 Some(response)
             })
@@ -345,12 +355,20 @@ pub async fn patch_transaction(
     conn.commit().await?;
 
     let refs = Refs::load(&state.db, std::slice::from_ref(&tx)).await?;
+    let accounts: Vec<_> = refs.accounts.values().cloned().collect();
+    let shares = crate::ledger::access::shares_for(&state.db, &accounts, member_id).await?;
+    let account_share = shares
+        .get(&tx.account_id)
+        .copied()
+        .unwrap_or(rust_decimal::Decimal::ONE_HUNDRED);
+    let share = repo::effective_share(tx.personal_share_percent, account_share);
     let kb = state.ledger.knowledge_base(&state.db).await?;
     let mut links = peer_loan_links(&state, &[tx.id]).await?;
     let mut response = refs
         .response(&tx)
         .ok_or_else(transaction_not_found)?
-        .with_resolved_brand(&kb);
+        .with_resolved_brand(&kb)
+        .with_effective_share(share);
     response.peer_loan_link = links.remove(&tx.id);
     Ok(axum::Json(response))
 }

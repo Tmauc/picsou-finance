@@ -173,6 +173,65 @@ describe('TransactionRow personal share', () => {
     expect(screen.getByText('budget.recurring.ofRawAmount')).toBeInTheDocument()
   })
 
+  it('shows the 50% badge, personal share, and raw amount for a joint account row in me scope', () => {
+    render(
+      <TransactionRow
+        transaction={{ ...tx(-90), effectiveSharePercent: 50, personalSharePercent: null }}
+        scope="me"
+      />,
+    )
+    expect(screen.getByText(/50\s?%/)).toBeInTheDocument()
+    expect(screen.getByText(/-.*45[.,]00/)).toBeInTheDocument()
+    expect(screen.getByText('budget.recurring.ofRawAmount')).toBeInTheDocument()
+  })
+
+  it('does not double-divide when a joint transaction has an explicit personalSharePercent override', () => {
+    render(
+      <TransactionRow
+        transaction={{ ...tx(-90), effectiveSharePercent: 30, personalSharePercent: 30 }}
+        scope="me"
+      />,
+    )
+    expect(screen.getByText(/30\s?%/)).toBeInTheDocument()
+    expect(screen.getByText(/-.*27[.,]00/)).toBeInTheDocument()
+    expect(screen.getByText('budget.recurring.ofRawAmount')).toBeInTheDocument()
+  })
+
+  it('uses HALF_UP rounding matching the backend and handles 0% share without negative zero', () => {
+    const { rerender } = render(
+      <TransactionRow
+        transaction={{ ...tx(-90.01), effectiveSharePercent: 50 }}
+        scope="me"
+      />,
+    )
+    expect(screen.getByText(/-.*45[.,]01/)).toBeInTheDocument()
+
+    rerender(
+      <TransactionRow
+        transaction={{ ...tx(-90), effectiveSharePercent: 0, personalSharePercent: 0 }}
+        scope="me"
+      />,
+    )
+    expect(screen.getByText(/0\s?%/)).toBeInTheDocument()
+    expect(screen.getByText(/^[^-]*0[.,]00/)).toBeInTheDocument()
+    expect(screen.getByText('budget.recurring.ofRawAmount')).toBeInTheDocument()
+  })
+
+  it.each(['joint', 'household'] as const)(
+    'shows the full 100% amount with no badge in %s scope even when shares are below 100',
+    (scope) => {
+      render(
+        <TransactionRow
+          transaction={{ ...tx(-90), effectiveSharePercent: 50, personalSharePercent: 30 }}
+          scope={scope}
+        />,
+      )
+      expect(screen.queryByText(/50\s?%|30\s?%/)).not.toBeInTheDocument()
+      expect(screen.queryByText('budget.recurring.ofRawAmount')).not.toBeInTheDocument()
+      expect(screen.getByText(/-.*90[.,]00/)).toBeInTheDocument()
+    },
+  )
+
   it('omits the share badge and raw caption when personalSharePercent is null or 100', () => {
     const { rerender } = render(<TransactionRow transaction={tx(-23.45)} />)
     expect(screen.queryByText('budget.recurring.ofRawAmount')).not.toBeInTheDocument()

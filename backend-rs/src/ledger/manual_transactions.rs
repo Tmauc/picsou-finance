@@ -136,6 +136,12 @@ pub struct TransactionResponse {
     pub personal_share_percent: Option<Decimal>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub personal_share_manual: bool,
+    /// Effective share percentage (< 100) applied to this row in a budget view, matching
+    /// `budget::lens::Perimeter::share` (`personal_share_percent` when set, else the account's
+    /// `account_ownership.share_percent` in `Me` scope; omitted at 100%, in `Joint`/`Household`
+    /// scopes, and outside budget views).
+    #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
+    pub effective_share_percent: Option<Decimal>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_exceptional: bool,
     pub peer_loan_link: Option<PeerLoanLink>,
@@ -178,9 +184,17 @@ impl TransactionResponse {
             budget_neutral: tx.budget_neutral,
             personal_share_percent: tx.personal_share_percent.map(|d| d.normalize()),
             personal_share_manual: tx.personal_share_manual,
+            effective_share_percent: None,
             is_exceptional: tx.is_exceptional,
             peer_loan_link,
         }
+    }
+
+    /// Stamps `effective_share_percent` when the row counts for less than 100% in the active view.
+    pub fn with_effective_share(mut self, share_percent: Decimal) -> Self {
+        self.effective_share_percent =
+            (share_percent < Decimal::ONE_HUNDRED).then(|| share_percent.normalize());
+        self
     }
 
     /// Resolves `merchant_brand_id` from the offline knowledge base when the stored row has none,

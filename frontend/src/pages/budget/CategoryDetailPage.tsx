@@ -61,7 +61,7 @@ export function CategoryDetailPage() {
   const { categoryId } = useParams()
   const [searchParams] = useSearchParams()
   const direct = searchParams.get('direct') === 'true'
-  const { period, anchor, customRange } = useBudgetPeriod()
+  const { period, anchor, customRange, scope } = useBudgetPeriod()
   const id = Number(categoryId)
   const { data, isLoading, isError, refetch } = useCategoryDetail(id, period, anchor, customRange, direct)
   const logoUrlFor = useMerchantLogoUrl()
@@ -173,6 +173,7 @@ export function CategoryDetailPage() {
               onCategorize={handleCategorize}
               onUpdatePersonalShare={handleUpdatePersonalShare}
               onSetExceptional={handleSetExceptional}
+              scope={scope}
             />
           )}
         </>

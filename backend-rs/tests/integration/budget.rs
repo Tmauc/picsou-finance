@@ -4723,3 +4723,242 @@ async fn duplicate_detection_checks_payment_channel_and_merchant_proximity() {
     assert_eq!(list[0]["duplicateTransaction"]["date"], "2026-12-01");
     assert_eq!(list[0]["duplicateTransaction"]["accountName"], "Courant");
 }
+
+#[tokio::test]
+async fn budget_effective_share_percent_follows_scope_and_override_precedence() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let bob_client = c.app.login("bob", "password-1234").await;
+    let own = c.account("Own", AccountType::Checking).await;
+    let joint = c.account("Compte Joint (CM)", AccountType::Checking).await;
+    share_with(&c, &joint, bob_id).await;
+
+    let groceries = c
+        .get("/api/categories")
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|cat| cat["name"] == "Courses")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let bob_groceries = {
+        let cats = bob_client.get("/api/categories").send().await.json();
+        cats.as_array()
+            .unwrap()
+            .iter()
+            .find(|cat| cat["name"] == "Courses")
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+
+    // Joint account (50% ownership): default, explicit 30%, explicit 100%, explicit 0%.
+    let joint_default = c
+        .tx(
+            &joint,
+            "2026-01-05",
+            "-90.00",
+            "Menage Joint",
+            Some(groceries),
+        )
+        .await;
+    let joint_30 = c
+        .tx(
+            &joint,
+            "2026-01-06",
+            "-100.00",
+            "Joint Explicit 30",
+            Some(groceries),
+        )
+        .await;
+    let joint_100 = c
+        .tx(
+            &joint,
+            "2026-01-07",
+            "-80.00",
+            "Joint Explicit 100",
+            Some(groceries),
+        )
+        .await;
+    let joint_0 = c
+        .tx(
+            &joint,
+            "2026-01-08",
+            "-60.00",
+            "Joint Explicit 0",
+            Some(groceries),
+        )
+        .await;
+    // Personal account (100% ownership): default and explicit 40%.
+    let own_default = c
+        .tx(&own, "2026-01-09", "-50.00", "Own Default", Some(groceries))
+        .await;
+    let own_40 = c
+        .tx(
+            &own,
+            "2026-01-10",
+            "-50.00",
+            "Own Explicit 40",
+            Some(groceries),
+        )
+        .await;
+
+    for (tx_id, pct) in [(joint_30, 30), (joint_100, 100), (joint_0, 0), (own_40, 40)] {
+        let res = c
+            .client
+            .patch(&format!("/api/transactions/{tx_id}"))
+            .json(&json!({ "personalSharePercent": pct }))
+            .send()
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text());
+        let body = res.json();
+        if pct < 100 {
+            assert_eq!(num(&body["effectiveSharePercent"]), pct.to_string());
+        } else {
+            assert!(body.get("effectiveSharePercent").is_none(), "{body}");
+        }
+    }
+
+    let find_tx = |rows: &Value, id: i64| -> Value {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("missing tx {id} in {rows}"))
+    };
+
+    // 1. Category detail in scope=me:
+    //    total = -45 (joint 50%) - 30 (joint 30%) - 80 (joint 100%) - 0 (joint 0%) - 50 (own 100%) - 20 (own 40%) = -225.
+    let detail_me = c
+        .get(&format!("/api/spending/category/{groceries}?scope=me"))
+        .await;
+    assert_eq!(d(&num(&detail_me["total"])).normalize(), d("-225"));
+    let txs_me = &detail_me["transactions"];
+    assert_eq!(
+        num(&find_tx(txs_me, joint_default)["effectiveSharePercent"]),
+        "50"
+    );
+    assert!(
+        find_tx(txs_me, joint_default)
+            .get("personalSharePercent")
+            .is_none()
+    );
+    assert_eq!(
+        num(&find_tx(txs_me, joint_30)["effectiveSharePercent"]),
+        "30"
+    );
+    assert!(
+        find_tx(txs_me, joint_100)
+            .get("effectiveSharePercent")
+            .is_none()
+    );
+    assert_eq!(num(&find_tx(txs_me, joint_0)["effectiveSharePercent"]), "0");
+    assert!(
+        find_tx(txs_me, own_default)
+            .get("effectiveSharePercent")
+            .is_none()
+    );
+    assert_eq!(num(&find_tx(txs_me, own_40)["effectiveSharePercent"]), "40");
+
+    // 2. Category detail in scope=joint: only joint account, every row at 100% (effectiveSharePercent omitted).
+    //    total = -90 - 100 - 80 - 60 = -330.
+    let detail_joint = c
+        .get(&format!("/api/spending/category/{groceries}?scope=joint"))
+        .await;
+    assert_eq!(d(&num(&detail_joint["total"])).normalize(), d("-330"));
+    let txs_joint = detail_joint["transactions"].as_array().unwrap();
+    assert_eq!(txs_joint.len(), 4);
+    for row in txs_joint {
+        assert!(
+            row.get("effectiveSharePercent").is_none(),
+            "joint scope must not weight rows: {row}"
+        );
+    }
+
+    // 3. Category detail in scope=household: all accounts, every row at 100% (effectiveSharePercent omitted).
+    //    total = -330 - 50 - 50 = -430.
+    let detail_household = c
+        .get(&format!(
+            "/api/spending/category/{groceries}?scope=household"
+        ))
+        .await;
+    assert_eq!(d(&num(&detail_household["total"])).normalize(), d("-430"));
+    for row in detail_household["transactions"].as_array().unwrap() {
+        assert!(
+            row.get("effectiveSharePercent").is_none(),
+            "household scope must not weight rows: {row}"
+        );
+    }
+
+    // 4. Cross-account /api/transactions search also exposes effectiveSharePercent in Me semantics.
+    let search = c
+        .get("/api/transactions?from=2026-01-01&to=2026-01-31")
+        .await;
+    assert_eq!(
+        num(&find_tx(&search, joint_default)["effectiveSharePercent"]),
+        "50"
+    );
+    assert_eq!(
+        num(&find_tx(&search, joint_30)["effectiveSharePercent"]),
+        "30"
+    );
+    assert!(
+        find_tx(&search, joint_100)
+            .get("effectiveSharePercent")
+            .is_none()
+    );
+    assert!(
+        find_tx(&search, own_default)
+            .get("effectiveSharePercent")
+            .is_none()
+    );
+    assert_eq!(
+        num(&find_tx(&search, own_40)["effectiveSharePercent"]),
+        "40"
+    );
+
+    // 5. Resetting personalSharePercent to null on a 50% joint account restores effectiveSharePercent = 50.
+    let reset = c
+        .client
+        .patch(&format!("/api/transactions/{joint_100}"))
+        .json(&json!({ "personalSharePercent": null }))
+        .send()
+        .await;
+    assert_eq!(reset.status, 200, "{}", reset.text());
+    let reset_body = reset.json();
+    assert!(reset_body.get("personalSharePercent").is_none());
+    assert_eq!(num(&reset_body["effectiveSharePercent"]), "50");
+
+    // 6. Co-owner (Bob) sees effectiveSharePercent = 50 in scope=me, omitted in scope=joint,
+    //    and never sees Alice's personal transactions in /api/transactions.
+    let bob_me = bob_client
+        .get(&format!("/api/spending/category/{bob_groceries}?scope=me"))
+        .send()
+        .await
+        .json();
+    assert_eq!(
+        num(&find_tx(&bob_me["transactions"], joint_default)["effectiveSharePercent"]),
+        "50"
+    );
+    let bob_joint = bob_client
+        .get(&format!(
+            "/api/spending/category/{bob_groceries}?scope=joint"
+        ))
+        .send()
+        .await
+        .json();
+    assert!(
+        find_tx(&bob_joint["transactions"], joint_default)
+            .get("effectiveSharePercent")
+            .is_none()
+    );
+    let bob_search = bob_client
+        .get("/api/transactions?from=2026-01-01&to=2026-01-31")
+        .send()
+        .await
+        .json();
+    assert_eq!(bob_search, json!([]));
+}

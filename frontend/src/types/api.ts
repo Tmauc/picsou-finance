@@ -2010,6 +2010,12 @@ export interface Transaction {
   personalSharePercent?: number | null
   /** True when the member explicitly set the personal share (prevents auto-sync overwrite). */
   personalShareManual?: boolean
+  /**
+   * Effective share percentage (< 100) applied in a budget view (`personalSharePercent` when set,
+   * else the account's ownership share in `me` scope; omitted at 100%, in `joint`/`household`
+   * scopes, and outside budget views).
+   */
+  effectiveSharePercent?: number | null
   /** An income out of the ordinary, left out of the savings rate and the safe-to-spend. */
   isExceptional?: boolean
   /** The peer loan this row belongs to, if any: hides the link actions, links to the loan. */
