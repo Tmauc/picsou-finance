@@ -87,6 +87,10 @@ wiremock = "0.6.5"
 picsou = { path = ".", features = ["testing"] }
 calamine = "0.40.0"
 
+[profile.dev]
+# The macOS default, "unpacked", keeps the .o files of every incremental build: target/ never stops growing.
+split-debuginfo = "off"
+
 [profile.dev.package."*"]
 opt-level = 2
 
