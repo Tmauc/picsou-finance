@@ -32,6 +32,7 @@
     "labelColon": "{{label}}:",
     "errorTitle": "Error",
     "skipToContent": "Skip to main content",
+    "scrollToTop": "Nach oben",
     "category": "Category",
     "notFound": "Eintrag nicht gefunden.",
     "actionsFor": "Aktionen für {{name}}",

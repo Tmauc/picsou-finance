@@ -1,6 +1,6 @@
 # Feature: Navigation (Sidebar + Mobile Bottom Nav)
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -125,11 +125,19 @@ The column has `tabIndex={-1}`, so a click on the page focuses it rather than `<
 does not scroll) and the arrow, Page and space keys scroll the page. With no bar to drag, they are
 the keyboard's way down a page.
 
+A floating **Back to top** button (`ScrollToTopButton.tsx`, mounted in `AppLayout.tsx`) listens
+passively to the primary scroll container (and `window` as a fallback) and appears once scrolled
+past 400 px. Clicking it returns to `top: 0` smoothly (or instantaneously when
+`prefers-reduced-motion: reduce` is active). It sits at `z-30` in the bottom-right corner with
+`bottom-[calc(5rem+env(safe-area-inset-bottom))]` on mobile (clear of `MobileBottomNav` and iOS
+safe area) and `md:bottom-20 md:right-6` on desktop (clear of bottom-right toasts).
+
 ### Key files
 
 - `frontend/src/components/layout/AppSidebar.tsx` — desktop sidebar with `NavItem`, admin profile switcher, and bottom-pinned account/settings access
 - `frontend/src/components/layout/MobileBottomNav.tsx` — mobile bottom navbar
-- `frontend/src/components/layout/AppLayout.tsx` — renders sidebar (desktop) + bottom nav (mobile)
+- `frontend/src/components/layout/AppLayout.tsx` — renders sidebar (desktop) + bottom nav (mobile) + floating back-to-top button
+- `frontend/src/components/layout/ScrollToTopButton.tsx` — floating back-to-top button (appears past 400 px, respects `prefers-reduced-motion`)
 - `frontend/src/components/ui/item.tsx` — `Item` / `ItemMedia` / `ItemContent` primitives (do not edit)
 - `frontend/src/i18n/locales/{fr,en,de,es}.json` — `nav.*` keys for labels
 - `frontend/src/components/shared/PicsouWordmark.tsx` + `frontend/src/assets/picsou-wordmark.svg` — inline SVG coin wordmark rendered at the top of the desktop sidebar

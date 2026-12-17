@@ -1,7 +1,9 @@
+import { useRef } from 'react'
 import { Outlet } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { AppSidebar } from './AppSidebar'
 import { MobileBottomNav } from './MobileBottomNav'
+import { ScrollToTopButton } from './ScrollToTopButton'
 import { DegradedModeBanner } from '@/components/shared/DegradedModeBanner'
 import { DesktopUpdateBanner } from '@/components/shared/DesktopUpdateBanner'
 import { TelemetryRuntime } from '@/components/shared/TelemetryRuntime'
@@ -10,6 +12,7 @@ import { TelemetryConsentDialog } from '@/components/shared/TelemetryConsentDial
 
 export function AppLayout() {
   const { t } = useTranslation()
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
   return (
     // dvh, not vh: on iOS Safari 100vh ignores the toolbar, so the document itself would scroll.
     <div className="flex h-dvh md:p-4 md:gap-4">
@@ -32,7 +35,7 @@ export function AppLayout() {
             scrolls too (e2e/app-shell-scroll.spec.ts). tabIndex={-1} lets a click on the content
             focus this element rather than <main>, which does not scroll, so the arrow, Page and
             space keys scroll the page: with no scrollbar drawn, they are the keyboard's only way. */}
-        <div tabIndex={-1}
+        <div ref={scrollContainerRef} tabIndex={-1}
           className="relative flex flex-1 flex-col overflow-auto p-4 outline-none md:px-6 md:py-[var(--main-content-pad-y)] lg:px-8">
           <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col">
             <DesktopUpdateBanner />
@@ -40,6 +43,7 @@ export function AppLayout() {
           </div>
         </div>
       </main>
+      <ScrollToTopButton scrollContainerRef={scrollContainerRef} />
       <MobileBottomNav />
       <TelemetryRuntime />
       <TelemetryConsentDialog />
