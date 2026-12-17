@@ -1,6 +1,6 @@
 # Feature: Budget & Cashflow
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -601,8 +601,12 @@ single rule is what keeps every total honest.
   direct and child spend/count/share and drills into `/budget/spending/:parentId` (whole subtree);
   the parent's direct transactions appear inside the group as a "General" (`budget.flow.directCategory`)
   sub-row that drills into `/budget/spending/:parentId?direct=true`. A category with no active
-  sub-categories in the period remains a simple standalone row with no "General" sub-row. There is
-  still one server row per category, so no euro is ever double-counted.
+  sub-categories in the period remains a simple standalone row with no "General" sub-row. Each
+  parent group carries a discrete collapse/expand chevron beside the row link (without affecting
+  the row drill-down), and when at least one parent group exists the card header offers a
+  "Collapse all / Expand all" button; collapsed parent category IDs persist in `localStorage`
+  under `picsou.spending.collapsedCategories`. There is still one server row per category, so no
+  euro is ever double-counted.
 - **Parent drill** (`CashflowFlowService.categoryDetail`, `pages/budget/CategoryDetailPage.tsx`) is
   the *one* spending path that sums a subtree: anchored on a single category, it queries
   `category_id IN (parent + children)` and returns a per-child rollup (`children: ChildSpend[]`)

@@ -12,6 +12,10 @@ const LABELS: Record<string, string> = {
   'budget.flow.diagram': 'Flux du cycle',
   'budget.flow.breakdown': 'Où part votre argent',
   'budget.flow.directCategory': 'Général',
+  'budget.flow.collapseAll': 'Tout plier',
+  'budget.flow.expandAll': 'Tout déplier',
+  'budget.flow.collapseCategory': 'Plier {{name}}',
+  'budget.flow.expandCategory': 'Déplier {{name}}',
   'budget.flow.transactionsCount': '{{count}} transactions',
   'budget.flow.includeTransfers': 'Épargne et virements',
   'budget.flow.empty': 'Aucun flux à afficher sur cette période.',
@@ -452,6 +456,7 @@ describe('SpendingPage period filter preservation on category drill-down', () =>
 describe('SpendingPage parent category deduplication and direct-row drill', () => {
   beforeEach(() => {
     window.sessionStorage.clear()
+    window.localStorage.clear()
     hooks.useCashflowFlow.mockReset()
     hooks.useSpendingByCategory.mockReset()
     hooks.useCategoryDetail.mockReset()
@@ -578,5 +583,198 @@ describe('SpendingPage parent category deduplication and direct-row drill', () =
     fireEvent.click(screen.getByRole('link', { name: 'Retour' }))
     fireEvent.click(screen.getByRole('link', { name: /Loisirs/ }))
     expect(hooks.useCategoryDetail).toHaveBeenLastCalledWith(5, 'CYCLE', undefined, undefined, false)
+  })
+})
+
+describe('SpendingPage collapsible parent categories', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear()
+    window.localStorage.clear()
+    hooks.useCashflowFlow.mockReset()
+    hooks.useSpendingByCategory.mockReset()
+    hooks.useCategoryDetail.mockReset()
+    setFlowData(NO_TRANSFERS_FLOW)
+  })
+
+  function setGroupedBreakdown() {
+    hooks.useSpendingByCategory.mockReturnValue({
+      data: {
+        period: 'CYCLE',
+        from: '2026-01-01',
+        to: '2026-01-31',
+        totalExpense: 500,
+        categories: [
+          {
+            categoryId: 51,
+            slug: null,
+            name: 'Sport',
+            color: '#f472b6',
+            icon: null,
+            amount: 60,
+            count: 1,
+            share: 60 / 500,
+            parentId: 5,
+            parentName: 'Loisirs',
+            parentColor: '#ec4899',
+          },
+          {
+            categoryId: 50,
+            slug: null,
+            name: 'Cinéma',
+            color: '#fbcfe8',
+            icon: null,
+            amount: 40,
+            count: 2,
+            share: 40 / 500,
+            parentId: 5,
+            parentName: 'Loisirs',
+            parentColor: '#ec4899',
+          },
+          {
+            categoryId: 61,
+            slug: null,
+            name: 'Loyer',
+            color: '#818cf8',
+            icon: null,
+            amount: 300,
+            count: 1,
+            share: 300 / 500,
+            parentId: 6,
+            parentName: 'Logement',
+            parentColor: '#6366f1',
+          },
+          {
+            categoryId: 2,
+            slug: 'courses',
+            name: 'Courses',
+            color: '#f59e0b',
+            icon: null,
+            amount: 100,
+            count: 4,
+            share: 100 / 500,
+            parentId: null,
+            parentName: null,
+            parentColor: null,
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+  }
+
+  it('hides collapse controls when no parent category has sub-categories', () => {
+    hooks.useSpendingByCategory.mockReturnValue({
+      data: {
+        period: 'CYCLE',
+        from: '2026-01-01',
+        to: '2026-01-31',
+        totalExpense: 100,
+        categories: [
+          {
+            categoryId: 2,
+            slug: 'courses',
+            name: 'Courses',
+            color: '#f59e0b',
+            icon: null,
+            amount: 100,
+            count: 4,
+            share: 1,
+            parentId: null,
+            parentName: null,
+            parentColor: null,
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+
+    renderPage()
+    expect(screen.queryByRole('button', { name: 'Tout plier' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Tout déplier' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Plier / })).not.toBeInTheDocument()
+  })
+
+  it('toggles an individual parent without navigating and preserves row drill-down', () => {
+    setGroupedBreakdown()
+    hooks.useCategoryDetail.mockReturnValue({
+      data: {
+        categoryId: 5,
+        name: 'Loisirs',
+        color: '#ec4899',
+        period: 'CYCLE',
+        total: -100,
+        count: 3,
+        from: '2026-01-01',
+        to: '2026-01-31',
+        children: [],
+        transactions: [],
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+
+    renderBudgetDrillApp()
+
+    expect(screen.getByText('Sport')).toBeInTheDocument()
+    expect(screen.getByText('Cinéma')).toBeInTheDocument()
+    expect(screen.getByText('Loyer')).toBeInTheDocument()
+
+    const collapseLoisirs = screen.getByRole('button', { name: 'Plier Loisirs' })
+    expect(collapseLoisirs).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(collapseLoisirs)
+
+    // Loisirs sub-categories are hidden, Logement stays expanded, and we did not navigate away.
+    expect(screen.queryByText('Sport')).not.toBeInTheDocument()
+    expect(screen.queryByText('Cinéma')).not.toBeInTheDocument()
+    expect(screen.getByText('Loyer')).toBeInTheDocument()
+    expect(hooks.useCategoryDetail).not.toHaveBeenCalled()
+
+    const expandLoisirs = screen.getByRole('button', { name: 'Déplier Loisirs' })
+    expect(expandLoisirs).toHaveAttribute('aria-expanded', 'false')
+
+    // Clicking the parent row link still opens the category detail page even when collapsed.
+    fireEvent.click(screen.getByRole('link', { name: /Loisirs/ }))
+    expect(hooks.useCategoryDetail).toHaveBeenCalledWith(5, 'CYCLE', undefined, undefined, false)
+  })
+
+  it('supports Collapse all / Expand all and persists collapsed IDs in localStorage across reload', () => {
+    setGroupedBreakdown()
+
+    const { unmount } = renderPage()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tout plier' }))
+    expect(screen.queryByText('Sport')).not.toBeInTheDocument()
+    expect(screen.queryByText('Cinéma')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loyer')).not.toBeInTheDocument()
+    expect(screen.getByText('Courses')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tout déplier' })).toBeInTheDocument()
+    expect(window.localStorage.getItem('picsou.spending.collapsedCategories')).toBe('[5,6]')
+
+    // Simulate reload: collapsed state survives remount.
+    unmount()
+    renderPage()
+    expect(screen.queryByText('Sport')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loyer')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tout déplier' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tout déplier' }))
+    expect(screen.getByText('Sport')).toBeInTheDocument()
+    expect(screen.getByText('Loyer')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tout plier' })).toBeInTheDocument()
+    expect(window.localStorage.getItem('picsou.spending.collapsedCategories')).toBe('[]')
+  })
+
+  it('falls back gracefully when localStorage holds invalid JSON or throws', () => {
+    setGroupedBreakdown()
+    window.localStorage.setItem('picsou.spending.collapsedCategories', '{not-valid-json')
+
+    renderPage()
+    expect(screen.getByText('Sport')).toBeInTheDocument()
+    expect(screen.getByText('Loyer')).toBeInTheDocument()
   })
 })

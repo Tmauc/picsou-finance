@@ -178,7 +178,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
   },
   {
     id: 'budget',
-    upstream: [null, null, null, null, null, 1284, null, null, null, null, null, null, null],
+    upstream: [null, null, null, null, null, 1284, null, null, null, null, null, null, null, null],
     title: {
       fr: 'Budget, récurrents et prévisionnel',
       en: 'Budget, recurring payments and forecast',
@@ -200,6 +200,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Plusieurs abonnements chez un même marchand sont suivis séparément, chacun à son prix.',
         'Doublons et dépenses inhabituelles des 90 derniers jours à vérifier, à ouvrir ou à classer comme légitimes.',
         'Une catégorie parente qui a des sous-catégories actives et des opérations directes n’apparaît plus en double dans Trésorerie : ses opérations directes se rangent en sous-ligne Général filtrable.',
+        'Sur Budget, les grandes catégories avec sous-catégories se plient et se déplient individuellement ou d’un clic (Tout plier / Tout déplier), avec mémorisation dans le navigateur.',
       ],
       en: [
         'Type to search every category list, accents ignored.',
@@ -215,6 +216,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Several subscriptions from one merchant are tracked apart, each at its own price.',
         'Duplicates and unusual expenses of the last 90 days to check, open or mark as legitimate.',
         'A parent category with both active sub-categories and direct transactions no longer appears twice in Cashflow: its direct transactions show under a General sub-row with direct-only drill.',
+        'On Budget Spending, parent categories with sub-categories can be collapsed or expanded individually or all at once, and the collapsed state is remembered in the browser.',
       ],
       de: [
         'Suche per Tastatur in allen Kategorielisten, Akzente werden ignoriert.',
@@ -230,6 +232,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Mehrere Abos bei einem Händler werden getrennt verfolgt, jedes zu seinem Preis.',
         'Doppelte und ungewöhnliche Ausgaben der letzten 90 Tage zum Prüfen, Öffnen oder als rechtmäßig Markieren.',
         'Eine Oberkategorie mit aktiven Unterkategorien und direkten Buchungen erscheint im Cashflow nicht mehr doppelt: direkte Buchungen stehen als Unterzeile Allgemein mit eigenem Filter.',
+        'Unter Budget-Ausgaben lassen sich Oberkategorien mit Unterkategorien einzeln oder alle auf einmal ein- und ausklappen; die Auswahl bleibt im Browser gespeichert.',
       ],
       es: [
         'Búsqueda con el teclado en todas las listas de categorías, sin tener en cuenta los acentos.',
@@ -245,6 +248,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Varias suscripciones de un mismo comercio se siguen por separado, cada una a su precio.',
         'Duplicados y gastos inusuales de los últimos 90 días para revisar, abrir o marcar como legítimos.',
         'Una categoría padre con subcategorías activas y movimientos directos ya no aparece duplicada en Flujo de caja: sus movimientos directos aparecen en una sublínea General con filtro propio.',
+        'En Gastos de Presupuesto, las categorías padre con subcategorías se pueden plegar o desplegar de forma individual o todas a la vez, conservando la elección en el navegador.',
       ],
     },
   },

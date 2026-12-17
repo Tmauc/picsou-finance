@@ -2,6 +2,32 @@ import type { CategorySpend } from '@/types/api'
 
 const round2 = (n: number): number => Math.round(n * 100) / 100
 
+/** `localStorage` key storing the collapsed parent category IDs on `/budget/spending`. */
+export const SPENDING_COLLAPSED_STORAGE_KEY = 'picsou.spending.collapsedCategories'
+
+/** Safely read collapsed parent category IDs from `localStorage`. */
+export function loadCollapsedCategories(): Set<number> {
+  try {
+    const raw = window.localStorage.getItem(SPENDING_COLLAPSED_STORAGE_KEY)
+    if (!raw) return new Set()
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return new Set()
+    return new Set(parsed.filter((v): v is number => typeof v === 'number' && Number.isInteger(v)))
+  } catch {
+    return new Set()
+  }
+}
+
+/** Safely persist collapsed parent category IDs to `localStorage`. */
+export function saveCollapsedCategories(ids: ReadonlySet<number>): void {
+  try {
+    const sorted = [...ids].sort((a, b) => a - b)
+    window.localStorage.setItem(SPENDING_COLLAPSED_STORAGE_KEY, JSON.stringify(sorted))
+  } catch {
+    // Ignore storage errors (private mode, quota exceeded, or unavailable storage).
+  }
+}
+
 /** A sub-row inside a parent group: either a sub-category or the parent's direct transactions. */
 export interface GroupSubRow {
   row: CategorySpend

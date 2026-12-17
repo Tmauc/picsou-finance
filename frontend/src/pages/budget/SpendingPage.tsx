@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { CaretRight } from '@phosphor-icons/react'
+import { CaretDown, CaretRight } from '@phosphor-icons/react'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
@@ -13,7 +14,12 @@ import { useCashflowFlow, useSpendingByCategory } from '@/features/budget/hooks'
 import type { CategorySpend } from '@/types/api'
 import { FALLBACK_COLOR } from './budget-meta'
 import { useBudgetPeriod } from './BudgetPeriodContext'
-import { buildSpendingDisplay, type ParentGroup } from './spending-breakdown'
+import {
+  buildSpendingDisplay,
+  loadCollapsedCategories,
+  saveCollapsedCategories,
+  type ParentGroup,
+} from './spending-breakdown'
 
 /**
  * `/budget/spending` — where the money goes. A flow diagram (Sankey where the card is
@@ -115,9 +121,20 @@ function BreakdownRow({
   )
 }
 
-/** Render the parent as a (drillable) header row, then its children (and direct spend) indented. */
-function ParentGroupRows({ group, total }: { group: ParentGroup; total: number }) {
+/** Render the parent as a (drillable) header row with a collapse toggle, then its children indented. */
+function ParentGroupRows({
+  group,
+  total,
+  collapsed,
+  onToggle,
+}: {
+  group: ParentGroup
+  total: number
+  collapsed: boolean
+  onToggle: (parentId: number) => void
+}) {
   const { t } = useTranslation()
+  const parentName = group.parentName ?? t('budget.flow.node.uncategorized')
   const header: CategorySpend = {
     categoryId: group.parentId,
     slug: null,
@@ -133,18 +150,43 @@ function ParentGroupRows({ group, total }: { group: ParentGroup; total: number }
   }
   return (
     <div>
-      <BreakdownRow row={header} total={total} />
-      <div className="ml-4 border-l border-border/60 pl-1 sm:ml-6">
-        {group.rows.map(({ row, direct }) => (
-          <BreakdownRow
-            key={direct ? `direct-${row.categoryId}` : row.categoryId}
-            row={row}
-            total={total}
-            labelOverride={direct ? t('budget.flow.directCategory') : undefined}
-            toOverride={direct && row.categoryId != null ? `/budget/spending/${row.categoryId}?direct=true` : undefined}
-          />
-        ))}
+      <div className="flex items-center gap-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-expanded={!collapsed}
+          aria-label={
+            collapsed
+              ? t('budget.flow.expandCategory', { name: parentName })
+              : t('budget.flow.collapseCategory', { name: parentName })
+          }
+          onClick={() => onToggle(group.parentId)}
+          className="size-7 shrink-0 text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-muted aria-expanded:hover:text-foreground"
+        >
+          {collapsed ? (
+            <CaretRight className="size-3.5" aria-hidden="true" />
+          ) : (
+            <CaretDown className="size-3.5" aria-hidden="true" />
+          )}
+        </Button>
+        <div className="min-w-0 flex-1">
+          <BreakdownRow row={header} total={total} />
+        </div>
       </div>
+      {!collapsed && (
+        <div className="ml-8 border-l border-border/60 pl-1 sm:ml-10">
+          {group.rows.map(({ row, direct }) => (
+            <BreakdownRow
+              key={direct ? `direct-${row.categoryId}` : row.categoryId}
+              row={row}
+              total={total}
+              labelOverride={direct ? t('budget.flow.directCategory') : undefined}
+              toOverride={direct && row.categoryId != null ? `/budget/spending/${row.categoryId}?direct=true` : undefined}
+            />
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -153,6 +195,7 @@ export function SpendingPage() {
   const { t } = useTranslation()
   const { period, anchor, customRange } = useBudgetPeriod()
   const [includeTransfers, setIncludeTransfers] = useState(true)
+  const [collapsedIds, setCollapsedIds] = useState<Set<number>>(() => loadCollapsedCategories())
   const flow = useCashflowFlow(period, anchor, customRange)
   const breakdown = useSpendingByCategory(period, anchor, customRange)
 
@@ -165,6 +208,36 @@ export function SpendingPage() {
   const hasFlow = (displayedFlow?.nodes.length ?? 0) > 0
   const isError = flow.isError || breakdown.isError
   const isLoading = flow.isLoading || breakdown.isLoading
+
+  const displayItems = breakdown.data ? buildSpendingDisplay(breakdown.data.categories) : []
+  const groupParentIds = displayItems
+    .filter((item) => item.kind === 'group')
+    .map((item) => item.group.parentId)
+  const hasGroups = groupParentIds.length > 0
+  const allCollapsed = hasGroups && groupParentIds.every((id) => collapsedIds.has(id))
+
+  function toggleCategory(parentId: number) {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(parentId)) next.delete(parentId)
+      else next.add(parentId)
+      saveCollapsedCategories(next)
+      return next
+    })
+  }
+
+  function toggleAllGroups() {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev)
+      if (allCollapsed) {
+        for (const id of groupParentIds) next.delete(id)
+      } else {
+        for (const id of groupParentIds) next.add(id)
+      }
+      saveCollapsedCategories(next)
+      return next
+    })
+  }
 
   return (
     <div className="space-y-4">
@@ -222,21 +295,45 @@ export function SpendingPage() {
       {!isLoading && !isError && breakdown.data && breakdown.data.categories.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">{t('budget.flow.breakdown')}</CardTitle>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="text-base">{t('budget.flow.breakdown')}</CardTitle>
+              {hasGroups && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={toggleAllGroups}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  {allCollapsed ? t('budget.flow.expandAll') : t('budget.flow.collapseAll')}
+                </Button>
+              )}
+            </div>
           </CardHeader>
           <CardContent className="space-y-0.5">
-            {buildSpendingDisplay(breakdown.data.categories).map((item) =>
+            {displayItems.map((item) =>
               item.kind === 'leaf' ? (
-                <BreakdownRow
-                  key={item.row.categoryId ?? 'uncategorized'}
-                  row={item.row}
-                  total={breakdown.data.totalExpense}
-                />
+                hasGroups ? (
+                  <div key={item.row.categoryId ?? 'uncategorized'} className="flex items-center gap-1">
+                    <span aria-hidden="true" className="size-7 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <BreakdownRow row={item.row} total={breakdown.data.totalExpense} />
+                    </div>
+                  </div>
+                ) : (
+                  <BreakdownRow
+                    key={item.row.categoryId ?? 'uncategorized'}
+                    row={item.row}
+                    total={breakdown.data.totalExpense}
+                  />
+                )
               ) : (
                 <ParentGroupRows
                   key={`group-${item.group.parentId}`}
                   group={item.group}
                   total={breakdown.data.totalExpense}
+                  collapsed={collapsedIds.has(item.group.parentId)}
+                  onToggle={toggleCategory}
                 />
               ),
             )}

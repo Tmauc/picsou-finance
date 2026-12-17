@@ -4254,6 +4254,10 @@
       "transactionsCount_one": "{{count}} transaction",
       "transactionsCount_other": "{{count}} transactions",
       "directCategory": "General",
+      "collapseAll": "Plegar todo",
+      "expandAll": "Desplegar todo",
+      "collapseCategory": "Plegar {{name}}",
+      "expandCategory": "Desplegar {{name}}",
       "includeTransfers": "Ahorro y transferencias",
       "node": {
         "hub": "Budget",

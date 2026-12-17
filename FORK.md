@@ -150,6 +150,10 @@ Note: [docs/features/budget.md](docs/features/budget.md).
   direct transactions in the period, it appears once at root level with combined total, count and share,
   its direct transactions show as a *General* sub-row (`?direct=true` drill), and categories without active
   sub-categories stay a single row.
+- **Collapsible parent categories on Spending** (`SpendingPage.tsx`, `spending-breakdown.ts`): each parent
+  category with active sub-categories has a discrete chevron to fold or unfold its sub-categories without
+  affecting row drill-down, a *Collapse all / Expand all* button appears in the breakdown header when groups
+  exist, and collapsed parent IDs persist safely in `localStorage`.
 
 ## 5. French connectors and net worth
 
@@ -309,6 +313,7 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F30 | Duplicates and anomalies, several subscriptions per merchant | Fork-only | Medium: `budget/detection.rs` is upstream's | `V9180` `budget_anomaly_dismissal` | Keep the fork's, read `budget/detection.rs` again |
 | F31 | True cost of a property (persisted in DB), loan simulator, 2026 FR tax rates (CTO 31.4%, PEA 18.6%, AV 17.2%) | Fork-only | Low | `V9181` `real_estate_metadata.annual_property_tax`, `monthly_charges` | Keep the fork's, update the rates each year |
 | F32 | Cashflow parent-category deduplication with General direct sub-row and `?direct=true` drill | Fork-only | Medium: upstream may fix `SpendingPage.tsx` | none | Take upstream's version if it covers direct drill, else keep the fork's |
+| F33 | Collapsible parent categories on Budget Spending with Collapse/Expand all and `localStorage` persistence | Fork-only | Low | none | Keep the fork's |
 
 Before each sync, read the state of the issues above and the release notes. Then:
 
