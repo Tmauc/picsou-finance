@@ -172,6 +172,16 @@ Note: [docs/features/budget.md](docs/features/budget.md).
   `ArrowUp` button appears in the bottom-right corner across all pages once the main scroll container (or
   viewport) scrolls past 400 px, smoothly returns to the top while respecting `prefers-reduced-motion`, and
   offsets above the iOS mobile bottom bar (including `safe-area-inset-bottom`) and desktop toasts.
+- **Systematic personal share & percentage display in Budget "Me" scope** (`budget/flow.rs`,
+  `budget/categorization.rs`, `manual_transactions.rs`, `TransactionRow.tsx`, `TransactionsList.tsx`,
+  `CategoryDetailPage.tsx`, `BudgetTransactionsPage.tsx`): `GET /api/spending/category/{id}`,
+  `GET /api/transactions` and `PATCH /api/transactions/{id}` expose `effectiveSharePercent` whenever a
+  row counts for less than 100 % using the exact `budget/lens.rs` weighting formula
+  (`personalSharePercent` override when set, else the account's `account_ownership.share_percent`, never
+  double-dividing). In `Me` scope, every shared or partially weighted transaction row displays its
+  percentage badge (e.g. `50 %`), the personal share as the primary amount and the raw bank amount
+  underneath (`sur …` / `of …`), while `Joint` and `Household` scopes display 100 % with no share badge
+  to match their unweighted totals.
 
 ## 5. French connectors and net worth
 
@@ -334,6 +344,7 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F33 | Collapsible parent categories on Budget Spending with Collapse/Expand all and `localStorage` persistence | Fork-only | Low | none | Keep the fork's |
 | F34 | Smart categorization rules matched transaction counter (`matchedCount`), sorting (priority / most used / least used) and collapsible section persisted in `localStorage` | Fork-only | Low | none | Keep the fork's |
 | F35 | Global floating back-to-top button across all pages (400 px threshold, `prefers-reduced-motion`, iOS safe-area and toast-safe offset) | Fork-only | Low | none | Keep the fork's |
+| F36 | Systematic effective personal share (`effectiveSharePercent`), percentage badge and raw-amount caption on Budget transaction rows in `Me` scope (100% in `Joint`/`Household`) | [`#1284`](https://github.com/Cloeille/picsou-finance/issues/1284) | Medium: upstream may add shared-expense row badges | none | Take upstream's version if it covers account ownership + per-tx override without double division, else keep the fork's |
 
 Before each sync, read the state of the issues above and the release notes. Then:
 
