@@ -121,6 +121,14 @@ async fn search(
     let kb = state.ledger.knowledge_base(&state.db).await?;
     let ids: Vec<i64> = rows.iter().map(|t| t.id).collect();
     let mut links = peer_loan_links(&state, &ids).await?;
+    let co_payer_origins = repo::co_payer_origins(
+        &state.db,
+        &*state.ledger.prices,
+        state.clock.today(),
+        auth.member_id,
+        &ids,
+    )
+    .await?;
     Ok(axum::Json(
         rows.iter()
             .filter_map(|tx| {
@@ -133,6 +141,9 @@ async fn search(
                     .response(tx)?
                     .with_resolved_brand(&kb)
                     .with_effective_share(share);
+                if let Some(origin) = co_payer_origins.get(&tx.id) {
+                    response = origin.apply(response);
+                }
                 response.peer_loan_link = links.remove(&tx.id);
                 Some(response)
             })
@@ -364,11 +375,22 @@ pub async fn patch_transaction(
     let share = repo::effective_share(tx.personal_share_percent, account_share);
     let kb = state.ledger.knowledge_base(&state.db).await?;
     let mut links = peer_loan_links(&state, &[tx.id]).await?;
+    let co_payer_origins = repo::co_payer_origins(
+        &state.db,
+        &*state.ledger.prices,
+        state.clock.today(),
+        member_id,
+        &[tx.id],
+    )
+    .await?;
     let mut response = refs
         .response(&tx)
         .ok_or_else(transaction_not_found)?
         .with_resolved_brand(&kb)
         .with_effective_share(share);
+    if let Some(origin) = co_payer_origins.get(&tx.id) {
+        response = origin.apply(response);
+    }
     response.peer_loan_link = links.remove(&tx.id);
     Ok(axum::Json(response))
 }

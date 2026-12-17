@@ -2016,6 +2016,13 @@ export interface Transaction {
    * scopes, and outside budget views).
    */
   effectiveSharePercent?: number | null
+  /**
+   * Signed original total of a pre-split co-payer expense (e.g. Tricount `IMPORTED_CO_PAYER`)
+   * whose `amount` already holds the member's personal share. Never re-divide `amount` when set.
+   */
+  sharedTotalAmount?: number | null
+  /** Member's share percentage (< 100) of `sharedTotalAmount` (`self_share / total_amount * 100`). */
+  sharedSharePercent?: number | null
   /** An income out of the ordinary, left out of the savings rate and the safe-to-spend. */
   isExceptional?: boolean
   /** The peer loan this row belongs to, if any: hides the link actions, links to the loan. */

@@ -626,9 +626,17 @@ function withDemoEffectiveShare(
   accounts: Account[],
 ): Transaction {
   if (scope !== 'me') {
-    if (tx.effectiveSharePercent == null) return tx
+    if (
+      tx.effectiveSharePercent == null &&
+      tx.sharedTotalAmount == null &&
+      tx.sharedSharePercent == null
+    ) {
+      return tx
+    }
     const rest = { ...tx }
     delete rest.effectiveSharePercent
+    delete rest.sharedTotalAmount
+    delete rest.sharedSharePercent
     return rest
   }
   const accountShare = accounts.find((a) => a.id === tx.accountId)?.sharePercent ?? 100
@@ -639,11 +647,14 @@ function withDemoEffectiveShare(
     delete rest.effectiveSharePercent
     return rest
   }
-  return { ...tx, effectiveSharePercent: share }
+  const next: Transaction = { ...tx, effectiveSharePercent: share }
+  delete next.sharedTotalAmount
+  delete next.sharedSharePercent
+  return next
 }
 
 function demoCountedAmount(tx: Transaction, scope: BudgetScope, accounts: Account[]): number {
-  if (scope !== 'me') return tx.amount
+  if (scope !== 'me') return tx.sharedTotalAmount ?? tx.amount
   const accountShare = accounts.find((a) => a.id === tx.accountId)?.sharePercent ?? 100
   const share = tx.personalSharePercent ?? accountShare
   return weighTransactionAmount(tx.amount, share)

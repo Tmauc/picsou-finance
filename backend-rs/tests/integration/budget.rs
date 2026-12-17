@@ -4962,3 +4962,289 @@ async fn budget_effective_share_percent_follows_scope_and_override_precedence() 
         .json();
     assert_eq!(bob_search, json!([]));
 }
+
+#[tokio::test]
+async fn tricount_co_payer_rows_expose_shared_origin_without_redividing_totals() {
+    let c = ctx().await;
+    let (_, bob_id) = c.app.create_member("bob", "password-1234").await;
+    let bob_client = c.app.login("bob", "password-1234").await;
+
+    let cats = c.get("/api/categories").await;
+    let category_id = |name: &str| {
+        cats.as_array()
+            .unwrap()
+            .iter()
+            .find(|cat| cat["name"] == name)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let logement = category_id("Logement");
+    let courses = category_id("Courses");
+
+    // Virtual Tricount co-payer budget account (100% owned by Alice, excluded from net worth).
+    let tricount_acct = c.account("Tricount Maison", AccountType::Checking).await;
+    picsou::db::query("UPDATE account SET exclude_from_net_worth = true WHERE id = $1")
+        .bind(tricount_acct.id)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+
+    // 1. 200 EUR total / 100 EUR self share (50%) -> tx.amount is ALREADY -100.00.
+    let tx_ramonage = c
+        .tx(
+            &tricount_acct,
+            "2026-01-10",
+            "-100.00",
+            "Ramonage Poele (Tricount — Conjoint)",
+            Some(logement),
+        )
+        .await;
+    // 2. 150 EUR total / 50 EUR self share (33.33%).
+    let tx_uneven = c
+        .tx(
+            &tricount_acct,
+            "2026-01-11",
+            "-50.00",
+            "Bricolage (Tricount — Conjoint)",
+            Some(courses),
+        )
+        .await;
+    // 3. 80 EUR total / 80 EUR self share (100% for Alice) -> shared fields must be omitted.
+    let tx_full = c
+        .tx(
+            &tricount_acct,
+            "2026-01-12",
+            "-80.00",
+            "Achat 100% perso (Tricount — Conjoint)",
+            Some(courses),
+        )
+        .await;
+    // 4. Co-payer INCOME: 80 EUR total / 40 EUR self share (50%) -> positive sharedTotalAmount.
+    let tx_income = c
+        .tx(
+            &tricount_acct,
+            "2026-01-13",
+            "40.00",
+            "Remboursement EDF (Tricount — Conjoint)",
+            Some(courses),
+        )
+        .await;
+
+    let conn_id: i64 = picsou::db::query_scalar(
+        "INSERT INTO tricount_connection (member_id, public_key, title, self_alias, budget_account_id) \
+         VALUES ($1, 'co-payer-origin-key', 'Maison', 'Alice', $2) RETURNING id",
+    )
+    .bind(c.member)
+    .bind(tricount_acct.id)
+    .fetch_one(&c.app.state.db)
+    .await
+    .unwrap();
+
+    struct CoPayerSeed<'a> {
+        uuid: &'a str,
+        date: &'a str,
+        kind: &'a str,
+        desc: &'a str,
+        total: &'a str,
+        self_share: &'a str,
+        other_share: &'a str,
+        tx_id: i64,
+    }
+    let entries = [
+        CoPayerSeed {
+            uuid: "cp-ramonage",
+            date: "2026-01-10",
+            kind: "NORMAL",
+            desc: "Ramonage Poele",
+            total: "200.00",
+            self_share: "100.00",
+            other_share: "100.00",
+            tx_id: tx_ramonage,
+        },
+        CoPayerSeed {
+            uuid: "cp-uneven",
+            date: "2026-01-11",
+            kind: "NORMAL",
+            desc: "Bricolage",
+            total: "150.00",
+            self_share: "50.00",
+            other_share: "100.00",
+            tx_id: tx_uneven,
+        },
+        CoPayerSeed {
+            uuid: "cp-full",
+            date: "2026-01-12",
+            kind: "NORMAL",
+            desc: "Achat 100% perso",
+            total: "80.00",
+            self_share: "80.00",
+            other_share: "0.00",
+            tx_id: tx_full,
+        },
+        CoPayerSeed {
+            uuid: "cp-income",
+            date: "2026-01-13",
+            kind: "INCOME",
+            desc: "Remboursement EDF",
+            total: "80.00",
+            self_share: "40.00",
+            other_share: "40.00",
+            tx_id: tx_income,
+        },
+    ];
+    for entry in entries {
+        picsou::db::query(
+            "INSERT INTO tricount_entry (connection_id, external_uuid, entry_date, entry_type, \
+             description, payer_name, total_amount, currency, self_share, other_share, \
+             match_status, matched_transaction_id) \
+             VALUES ($1, $2, $3, $4, $5, 'Conjoint', $6, 'EUR', $7, $8, 'IMPORTED_CO_PAYER', $9)",
+        )
+        .bind(conn_id)
+        .bind(entry.uuid)
+        .bind(chrono::NaiveDate::parse_from_str(entry.date, "%Y-%m-%d").unwrap())
+        .bind(entry.kind)
+        .bind(entry.desc)
+        .bind(d(entry.total))
+        .bind(d(entry.self_share))
+        .bind(d(entry.other_share))
+        .bind(entry.tx_id)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    }
+
+    let find_tx = |rows: &Value, id: i64| -> Value {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("missing tx {id} in {rows}"))
+    };
+
+    // 1. GET /api/spending/category/{logement}?scope=me:
+    //    CRITICAL GUARDRAIL: spent total stays -100.00 (never -50.00), amount stays -100.00,
+    //    effectiveSharePercent is absent, sharedTotalAmount = -200.00 and sharedSharePercent = 50.
+    let detail_me = c
+        .get(&format!("/api/spending/category/{logement}?scope=me"))
+        .await;
+    assert_eq!(d(&num(&detail_me["total"])).normalize(), d("-100"));
+    let ramonage_me = find_tx(&detail_me["transactions"], tx_ramonage);
+    assert_eq!(d(&num(&ramonage_me["amount"])).normalize(), d("-100"));
+    assert!(
+        ramonage_me.get("effectiveSharePercent").is_none(),
+        "{ramonage_me}"
+    );
+    assert_eq!(
+        d(&num(&ramonage_me["sharedTotalAmount"])).normalize(),
+        d("-200")
+    );
+    assert_eq!(num(&ramonage_me["sharedSharePercent"]), "50");
+
+    // 2. GET /api/spending/category/{courses}?scope=me:
+    //    total = -50 - 80 + 40 = -90 (never re-divided).
+    let courses_me = c
+        .get(&format!("/api/spending/category/{courses}?scope=me"))
+        .await;
+    assert_eq!(d(&num(&courses_me["total"])).normalize(), d("-90"));
+    let uneven_me = find_tx(&courses_me["transactions"], tx_uneven);
+    assert_eq!(d(&num(&uneven_me["amount"])).normalize(), d("-50"));
+    assert_eq!(
+        d(&num(&uneven_me["sharedTotalAmount"])).normalize(),
+        d("-150")
+    );
+    assert_eq!(num(&uneven_me["sharedSharePercent"]), "33.33");
+
+    let full_me = find_tx(&courses_me["transactions"], tx_full);
+    assert_eq!(d(&num(&full_me["amount"])).normalize(), d("-80"));
+    assert!(full_me.get("sharedTotalAmount").is_none(), "{full_me}");
+    assert!(full_me.get("sharedSharePercent").is_none(), "{full_me}");
+
+    let income_me = find_tx(&courses_me["transactions"], tx_income);
+    assert_eq!(d(&num(&income_me["amount"])).normalize(), d("40"));
+    assert_eq!(
+        d(&num(&income_me["sharedTotalAmount"])).normalize(),
+        d("80")
+    );
+    assert_eq!(num(&income_me["sharedSharePercent"]), "50");
+
+    // 3. Outside scope=me (joint & household): sharedTotalAmount / sharedSharePercent omitted,
+    //    while total reflects the full co-payer total (-200.00).
+    for scope in ["joint", "household"] {
+        let detail = c
+            .get(&format!("/api/spending/category/{logement}?scope={scope}"))
+            .await;
+        assert_eq!(d(&num(&detail["total"])).normalize(), d("-200"));
+        let row = find_tx(&detail["transactions"], tx_ramonage);
+        assert!(row.get("sharedTotalAmount").is_none(), "{scope}: {row}");
+        assert!(row.get("sharedSharePercent").is_none(), "{scope}: {row}");
+        assert!(row.get("effectiveSharePercent").is_none(), "{scope}: {row}");
+    }
+
+    // 4. GET /api/transactions also exposes sharedTotalAmount & sharedSharePercent.
+    let search = c
+        .get("/api/transactions?from=2026-01-01&to=2026-01-31")
+        .await;
+    let ramonage_search = find_tx(&search, tx_ramonage);
+    assert_eq!(d(&num(&ramonage_search["amount"])).normalize(), d("-100"));
+    assert!(ramonage_search.get("effectiveSharePercent").is_none());
+    assert_eq!(
+        d(&num(&ramonage_search["sharedTotalAmount"])).normalize(),
+        d("-200")
+    );
+    assert_eq!(num(&ramonage_search["sharedSharePercent"]), "50");
+    assert!(find_tx(&search, tx_full).get("sharedTotalAmount").is_none());
+
+    // 5. PATCH /api/transactions/{id} preserves shared origin when personalSharePercent is null,
+    //    and yields to effectiveSharePercent if the member explicitly sets a partial override.
+    let patched_null = c
+        .client
+        .patch(&format!("/api/transactions/{tx_ramonage}"))
+        .json(&json!({ "personalSharePercent": null }))
+        .send()
+        .await;
+    assert_eq!(patched_null.status, 200, "{}", patched_null.text());
+    let patched_null_body = patched_null.json();
+    assert_eq!(
+        d(&num(&patched_null_body["sharedTotalAmount"])).normalize(),
+        d("-200")
+    );
+    assert_eq!(num(&patched_null_body["sharedSharePercent"]), "50");
+    assert!(patched_null_body.get("effectiveSharePercent").is_none());
+
+    let patched_50 = c
+        .client
+        .patch(&format!("/api/transactions/{tx_ramonage}"))
+        .json(&json!({ "personalSharePercent": 50 }))
+        .send()
+        .await;
+    assert_eq!(patched_50.status, 200, "{}", patched_50.text());
+    let patched_50_body = patched_50.json();
+    assert_eq!(num(&patched_50_body["effectiveSharePercent"]), "50");
+    assert!(patched_50_body.get("sharedTotalAmount").is_none());
+    assert!(patched_50_body.get("sharedSharePercent").is_none());
+
+    let restored = c
+        .client
+        .patch(&format!("/api/transactions/{tx_ramonage}"))
+        .json(&json!({ "personalSharePercent": null }))
+        .send()
+        .await;
+    assert_eq!(restored.status, 200, "{}", restored.text());
+    let restored_body = restored.json();
+    assert_eq!(
+        d(&num(&restored_body["sharedTotalAmount"])).normalize(),
+        d("-200")
+    );
+    assert_eq!(num(&restored_body["sharedSharePercent"]), "50");
+
+    // 6. Member isolation: Bob cannot read Alice's Tricount co-payer rows.
+    let _ = bob_id;
+    let bob_search = bob_client
+        .get("/api/transactions?from=2026-01-01&to=2026-01-31")
+        .send()
+        .await
+        .json();
+    assert_eq!(bob_search, json!([]));
+}

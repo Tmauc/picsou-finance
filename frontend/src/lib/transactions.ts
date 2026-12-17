@@ -113,3 +113,64 @@ export function weighTransactionAmount(amount: number, sharePercent: number): nu
   const cents = Math.round(scaled)
   return Math.sign(amount) * (cents / 100)
 }
+
+export interface TransactionRowAmountDisplay {
+  /** Primary signed amount displayed on the row. */
+  displayAmount: number
+  /** Share percentage (< 100) for the badge, or `null` when no share badge should be shown. */
+  sharePercent: number | null
+  /** Signed original total for the "of raw amount" caption, or `null` when not shared. */
+  rawAmount: number | null
+}
+
+/**
+ * Resolves the primary amount, share percentage badge, and raw total caption for a transaction
+ * row in `TransactionRow`:
+ * - Standard weighted rows (`effectiveSharePercent` / `personalSharePercent` / account share
+ *   `< 100` in `'me'` scope): weights `tx.amount` via `weighTransactionAmount` and shows `tx.amount`
+ *   as the raw total.
+ * - Pre-split co-payer rows (`sharedTotalAmount` + `sharedSharePercent < 100` in `'me'` scope,
+ *   e.g. Tricount `IMPORTED_CO_PAYER`): `tx.amount` is ALREADY the member's personal share, so it
+ *   is displayed as-is (NEVER weighted again) alongside `sharedSharePercent` and `sharedTotalAmount`.
+ * - `'joint'` / `'household'` scopes or unshared rows: displays `tx.amount` with no badge/caption.
+ */
+export function resolveTransactionRowDisplay(
+  tx: Pick<
+    Transaction,
+    'amount' | 'personalSharePercent' | 'effectiveSharePercent' | 'sharedTotalAmount' | 'sharedSharePercent'
+  >,
+  scope?: BudgetScope,
+  accountSharePercent?: number | null,
+): TransactionRowAmountDisplay {
+  const effectiveShare = resolveDisplayedSharePercent(tx, scope, accountSharePercent)
+  if (effectiveShare != null) {
+    return {
+      displayAmount: weighTransactionAmount(tx.amount, effectiveShare),
+      sharePercent: effectiveShare,
+      rawAmount: tx.amount,
+    }
+  }
+
+  if (
+    scope !== 'joint' &&
+    scope !== 'household' &&
+    tx.sharedTotalAmount != null &&
+    tx.sharedSharePercent != null
+  ) {
+    const share = Number(tx.sharedSharePercent)
+    const total = Number(tx.sharedTotalAmount)
+    if (Number.isFinite(share) && share >= 0 && share < 100 && Number.isFinite(total) && total !== 0) {
+      return {
+        displayAmount: tx.amount,
+        sharePercent: share,
+        rawAmount: total,
+      }
+    }
+  }
+
+  return {
+    displayAmount: tx.amount,
+    sharePercent: null,
+    rawAmount: null,
+  }
+}

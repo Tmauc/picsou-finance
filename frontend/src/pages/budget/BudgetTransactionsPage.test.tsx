@@ -110,4 +110,46 @@ describe('BudgetTransactionsPage filters', () => {
     expect(screen.getByText(/-.*45[.,]00/)).toBeInTheDocument()
     expect(screen.getByText(/budget\.recurring\.ofRawAmount:.*90[.,]00/)).toBeInTheDocument()
   })
+
+  it('displays a Tricount IMPORTED_CO_PAYER transaction at its personal share (-100,00) with 50% badge and 200,00 raw caption (never -50,00)', () => {
+    const coPayerTx: Transaction = {
+      id: 102,
+      date: '2026-10-14',
+      description: 'RAMONAGE POELE (Tricount — Conjoint)',
+      merchantLabel: 'Ramonage Poêle',
+      amount: -100,
+      type: null,
+      category: 'Logement',
+      nativeCurrency: 'EUR',
+      isManual: false,
+      ticker: null,
+      name: null,
+      quantity: null,
+      pricePerUnit: null,
+      fees: null,
+      budgetNeutral: false,
+      accountId: 43,
+      accountName: 'Tricount Maison',
+      personalSharePercent: null,
+      sharedTotalAmount: -200,
+      sharedSharePercent: 50,
+    }
+    hooks.useTransactions.mockReturnValue({
+      data: [coPayerTx],
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+
+    render(
+      <MemoryRouter>
+        <BudgetTransactionsPage />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText(/50\s?%/)).toBeInTheDocument()
+    expect(screen.getByText(/-.*100[.,]00/)).toBeInTheDocument()
+    expect(screen.queryByText(/50[.,]00/)).not.toBeInTheDocument()
+    expect(screen.getByText(/budget\.recurring\.ofRawAmount:.*200[.,]00/)).toBeInTheDocument()
+  })
 })

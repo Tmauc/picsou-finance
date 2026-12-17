@@ -239,4 +239,43 @@ describe('TransactionRow personal share', () => {
     rerender(<TransactionRow transaction={{ ...tx(-23.45), personalSharePercent: 100 }} />)
     expect(screen.queryByText('budget.recurring.ofRawAmount')).not.toBeInTheDocument()
   })
+
+  it('renders a Tricount IMPORTED_CO_PAYER row at its personal share (never re-divided) with 50% badge and raw caption in me scope', () => {
+    render(
+      <TransactionRow
+        transaction={{
+          ...tx(-100),
+          merchantLabel: 'Ramonage Poêle',
+          personalSharePercent: null,
+          sharedTotalAmount: -200,
+          sharedSharePercent: 50,
+        }}
+        scope="me"
+      />,
+    )
+    expect(screen.getByText(/50\s?%/)).toBeInTheDocument()
+    expect(screen.getByText(/-.*100[.,]00/)).toBeInTheDocument()
+    expect(screen.queryByText(/50[.,]00/)).not.toBeInTheDocument()
+    expect(screen.getByText('budget.recurring.ofRawAmount')).toBeInTheDocument()
+  })
+
+  it.each(['joint', 'household'] as const)(
+    'omits the co-payer badge and raw caption in %s scope',
+    (scope) => {
+      render(
+        <TransactionRow
+          transaction={{
+            ...tx(-100),
+            personalSharePercent: null,
+            sharedTotalAmount: -200,
+            sharedSharePercent: 50,
+          }}
+          scope={scope}
+        />,
+      )
+      expect(screen.queryByText(/50\s?%/)).not.toBeInTheDocument()
+      expect(screen.queryByText('budget.recurring.ofRawAmount')).not.toBeInTheDocument()
+      expect(screen.getByText(/-.*100[.,]00/)).toBeInTheDocument()
+    },
+  )
 })

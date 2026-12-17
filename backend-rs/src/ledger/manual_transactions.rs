@@ -142,6 +142,16 @@ pub struct TransactionResponse {
     /// scopes, and outside budget views).
     #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
     pub effective_share_percent: Option<Decimal>,
+    /// Signed original total of a pre-split co-payer expense (e.g. a Tricount
+    /// `IMPORTED_CO_PAYER` entry whose `amount` already holds the member's personal share).
+    /// Omitted when the member owns 100% of the entry, when `effective_share_percent` is set,
+    /// outside `Me` scope, or outside budget views.
+    #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
+    pub shared_total_amount: Option<Decimal>,
+    /// Member's share percentage (`0 <= pct < 100`) of `shared_total_amount`, computed from
+    /// `self_share / total_amount * 100`. Omitted alongside `shared_total_amount`.
+    #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
+    pub shared_share_percent: Option<Decimal>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_exceptional: bool,
     pub peer_loan_link: Option<PeerLoanLink>,
@@ -185,6 +195,8 @@ impl TransactionResponse {
             personal_share_percent: tx.personal_share_percent.map(|d| d.normalize()),
             personal_share_manual: tx.personal_share_manual,
             effective_share_percent: None,
+            shared_total_amount: None,
+            shared_share_percent: None,
             is_exceptional: tx.is_exceptional,
             peer_loan_link,
         }
@@ -194,6 +206,23 @@ impl TransactionResponse {
     pub fn with_effective_share(mut self, share_percent: Decimal) -> Self {
         self.effective_share_percent =
             (share_percent < Decimal::ONE_HUNDRED).then(|| share_percent.normalize());
+        self
+    }
+
+    /// Stamps the original shared total and share percentage for a pre-split co-payer row
+    /// (e.g. Tricount `IMPORTED_CO_PAYER`) whose `amount` already holds the member's personal
+    /// share. Never sets `effective_share_percent` so callers never weight `amount` a second time.
+    /// No-op when `effective_share_percent` is already set, when `share_percent >= 100`, or when
+    /// `total_amount` is zero.
+    pub fn with_shared_origin(mut self, total_amount: Decimal, share_percent: Decimal) -> Self {
+        if self.effective_share_percent.is_none()
+            && share_percent >= Decimal::ZERO
+            && share_percent < Decimal::ONE_HUNDRED
+            && !total_amount.is_zero()
+        {
+            self.shared_total_amount = Some(total_amount);
+            self.shared_share_percent = Some(share_percent.normalize());
+        }
         self
     }
 

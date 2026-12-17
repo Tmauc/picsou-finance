@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { resolveDisplayedSharePercent, weighTransactionAmount } from './transactions'
+import {
+  resolveDisplayedSharePercent,
+  resolveTransactionRowDisplay,
+  weighTransactionAmount,
+} from './transactions'
 
 describe('resolveDisplayedSharePercent', () => {
   it('returns null in joint and household scopes even when shares are below 100', () => {
@@ -46,5 +50,103 @@ describe('weighTransactionAmount', () => {
   it('returns unsigned zero when amount or share is zero', () => {
     expect(Object.is(weighTransactionAmount(-90, 0), 0)).toBe(true)
     expect(Object.is(weighTransactionAmount(0, 50), 0)).toBe(true)
+  })
+})
+
+describe('resolveTransactionRowDisplay', () => {
+  it('displays pre-split co-payer rows at tx.amount (never re-divided) with badge and sharedTotalAmount in me scope', () => {
+    expect(
+      resolveTransactionRowDisplay(
+        {
+          amount: -100,
+          personalSharePercent: null,
+          sharedTotalAmount: -200,
+          sharedSharePercent: 50,
+        },
+        'me',
+      ),
+    ).toEqual({
+      displayAmount: -100,
+      sharePercent: 50,
+      rawAmount: -200,
+    })
+
+    // Uneven split & positive income
+    expect(
+      resolveTransactionRowDisplay(
+        {
+          amount: -50,
+          personalSharePercent: null,
+          sharedTotalAmount: -150,
+          sharedSharePercent: 33.33,
+        },
+        'me',
+      ),
+    ).toEqual({
+      displayAmount: -50,
+      sharePercent: 33.33,
+      rawAmount: -150,
+    })
+    expect(
+      resolveTransactionRowDisplay(
+        {
+          amount: 100,
+          personalSharePercent: null,
+          sharedTotalAmount: 200,
+          sharedSharePercent: 50,
+        },
+      ),
+    ).toEqual({
+      displayAmount: 100,
+      sharePercent: 50,
+      rawAmount: 200,
+    })
+  })
+
+  it('omits co-payer badge and raw total in joint/household scopes or when share >= 100', () => {
+    const coPayer = {
+      amount: -100,
+      personalSharePercent: null,
+      sharedTotalAmount: -200,
+      sharedSharePercent: 50,
+    }
+    expect(resolveTransactionRowDisplay(coPayer, 'joint')).toEqual({
+      displayAmount: -100,
+      sharePercent: null,
+      rawAmount: null,
+    })
+    expect(resolveTransactionRowDisplay(coPayer, 'household')).toEqual({
+      displayAmount: -100,
+      sharePercent: null,
+      rawAmount: null,
+    })
+    expect(
+      resolveTransactionRowDisplay(
+        { amount: -80, sharedTotalAmount: -80, sharedSharePercent: 100 },
+        'me',
+      ),
+    ).toEqual({
+      displayAmount: -80,
+      sharePercent: null,
+      rawAmount: null,
+    })
+  })
+
+  it('prefers effectiveSharePercent over shared origin when both are present', () => {
+    expect(
+      resolveTransactionRowDisplay(
+        {
+          amount: -90,
+          effectiveSharePercent: 50,
+          sharedTotalAmount: -180,
+          sharedSharePercent: 50,
+        },
+        'me',
+      ),
+    ).toEqual({
+      displayAmount: -45,
+      sharePercent: 50,
+      rawAmount: -90,
+    })
   })
 })

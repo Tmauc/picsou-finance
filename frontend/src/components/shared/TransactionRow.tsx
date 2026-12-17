@@ -8,9 +8,8 @@ import { useMoney } from '@/hooks/use-money'
 import { cn, formatPercent } from '@/lib/utils'
 import {
   isCorumLifeOperation,
-  resolveDisplayedSharePercent,
+  resolveTransactionRowDisplay,
   transactionDescription,
-  weighTransactionAmount,
 } from '@/lib/transactions'
 
 interface TransactionRowProps {
@@ -48,14 +47,10 @@ export const TransactionRow = memo(function TransactionRow({
     ? transactionDescription(tx, t, accountProvider)
     : tx.merchantLabel || transactionDescription(tx, t, accountProvider)
   const badge = corum ? 'inContract' : 'notInBudget'
-  const effectiveShare = resolveDisplayedSharePercent(tx, scope)
-  const isWeighted = effectiveShare != null
-  const displayAmount = isWeighted
-    ? weighTransactionAmount(tx.amount, effectiveShare)
-    : tx.amount
-  const shareLabel = isWeighted
+  const { displayAmount, sharePercent, rawAmount } = resolveTransactionRowDisplay(tx, scope)
+  const shareLabel = sharePercent != null
     ? (() => {
-        const rounded = Math.round(effectiveShare * 10) / 10
+        const rounded = Math.round(sharePercent * 10) / 10
         return formatPercent(rounded, {
           fractionDigits: Number.isInteger(rounded) ? 0 : 1,
         })
@@ -129,10 +124,10 @@ export const TransactionRow = memo(function TransactionRow({
           colorBySign="inflow"
           className="block text-base font-semibold tabular-nums text-foreground"
         />
-        {isWeighted && (
+        {rawAmount != null && (
           <span className="block text-xs text-muted-foreground tabular-nums">
             {t('budget.recurring.ofRawAmount', {
-              amount: money.amount(Math.abs(tx.amount), tx.nativeCurrency),
+              amount: money.amount(Math.abs(rawAmount), tx.nativeCurrency),
             })}
           </span>
         )}

@@ -2388,7 +2388,9 @@ handlers.set(key('PATCH', '/transactions/:id'), (config, { id }) => {
   Object.assign(row, JSON.parse(config.data || '{}'))
   const accountShare = _demoAccounts.find((a) => a.id === row.accountId)?.sharePercent ?? 100
   const share = row.personalSharePercent ?? accountShare
-  return share < 100 ? { ...row, effectiveSharePercent: share } : { ...row, effectiveSharePercent: undefined }
+  return share < 100
+    ? { ...row, effectiveSharePercent: share, sharedTotalAmount: undefined, sharedSharePercent: undefined }
+    : { ...row, effectiveSharePercent: undefined }
 })
 
 // The budget ledger on the main checking account: the rows the Spending pages and the review

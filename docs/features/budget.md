@@ -144,9 +144,14 @@ for the browser session, with the period:
 - `GET /api/spending/category/{id}`, `GET /api/transactions` and `PATCH /api/transactions/{id}`
   expose `effectiveSharePercent` whenever a transaction counts for less than 100% under the active
   scope (`personal_share_percent` when set, else the account's `account_ownership.share_percent` in
-  `me` scope; omitted at 100% and in `joint`/`household`). `TransactionRow` displays the percentage
-  badge, the `HALF_UP`-weighted personal share and the raw amount caption in `me` scope, and the
-  full 100% amount in `joint` and `household` scopes so row amounts always match the scope totals.
+  `me` scope; omitted at 100% and in `joint`/`household`). For Tricount `IMPORTED_CO_PAYER` rows
+  whose `transaction.amount` already holds the member's personal share (`self_share < total_amount`),
+  the same endpoints batch-expose `sharedTotalAmount` (signed like `amount`, in EUR) and
+  `sharedSharePercent` (`self_share / total_amount * 100`, omitted at 100%, when an explicit
+  `effectiveSharePercent` applies, and outside `me` scope). `TransactionRow` displays the percentage
+  badge, the personal share (`HALF_UP`-weighted for `effectiveSharePercent`, or `amount` untouched
+  for pre-split co-payer rows — never double-divided) and the original total caption in `me` scope,
+  omitting them in `joint` and `household` scopes so rows always match the scope totals.
 
 ### Shared between partners
 

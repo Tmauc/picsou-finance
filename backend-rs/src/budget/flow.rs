@@ -825,17 +825,33 @@ pub async fn category_detail_request(
     let refs = Refs::load(&state.db, &rows).await?;
     rows.retain(|tx| window.takes(window.counts_on(tx.date, tx.amount, refs.category(tx), &refs)));
     let kb = state.ledger.knowledge_base(&state.db).await?;
+    let co_payer_origins = if req.lens.scope == super::lens::Scope::Me {
+        let tx_ids: Vec<i64> = rows.iter().map(|tx| tx.id).collect();
+        repo::co_payer_origins(
+            &state.db,
+            &*state.ledger.prices,
+            state.clock.today(),
+            member_id,
+            &tx_ids,
+        )
+        .await?
+    } else {
+        HashMap::new()
+    };
     let mut total = Decimal::ZERO;
     let mut per_child: HashMap<i64, (Decimal, i32)> = HashMap::new();
     let mut transactions = Vec::with_capacity(rows.len());
     for tx in &rows {
         let share = perimeter.share(tx.account_id, tx.personal_share_percent);
-        let Some(resp) = refs
+        let Some(mut resp) = refs
             .response(tx)
             .map(|r| r.with_resolved_brand(&kb).with_effective_share(share))
         else {
             continue;
         };
+        if let Some(origin) = co_payer_origins.get(&tx.id) {
+            resp = origin.apply(resp);
+        }
         let weighted = counted[&tx.id];
         total += weighted;
         transactions.push(resp);

@@ -712,3 +712,154 @@ pub fn column_scale(value: Decimal, scale: u32) -> Decimal {
     }
     v
 }
+
+#[derive(DbFromRow)]
+struct CoPayerOriginRow {
+    transaction_id: i64,
+    total_amount: Decimal,
+    self_share: Decimal,
+    currency: String,
+}
+
+/// Original shared expense metadata for a pre-split co-payer transaction (Tricount
+/// `IMPORTED_CO_PAYER`), where `transaction.amount` already holds the member's personal share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CoPayerOrigin {
+    /// Positive original total in EUR, rounded to 2 decimal places.
+    pub total_eur: Decimal,
+    /// Member's share percentage (`0 <= pct < 100`), rounded to 2 decimal places and normalized.
+    pub share_percent: Decimal,
+}
+
+impl CoPayerOrigin {
+    /// Stamps `shared_total_amount` (signed like `resp.amount`) and `shared_share_percent` onto
+    /// a `TransactionResponse`. Never touches `amount` or `effective_share_percent`.
+    pub fn apply(self, resp: TransactionResponse) -> TransactionResponse {
+        if resp.amount.is_zero() {
+            return resp;
+        }
+        let signed_total = if resp.amount.is_sign_negative() {
+            -self.total_eur
+        } else {
+            self.total_eur
+        };
+        resp.with_shared_origin(signed_total, self.share_percent)
+    }
+}
+
+/// Computes `CoPayerOrigin` for a Tricount `IMPORTED_CO_PAYER` entry when `total_amount > 0`,
+/// `0 <= self_share < total_amount`, and the rounded share percentage stays below 100%.
+fn build_co_payer_origin(
+    total_eur: Decimal,
+    total_amount: Decimal,
+    self_share: Decimal,
+) -> Option<CoPayerOrigin> {
+    if total_amount <= Decimal::ZERO || self_share < Decimal::ZERO || self_share >= total_amount {
+        return None;
+    }
+    let total_eur = set_scale(total_eur.abs(), 2, HALF_UP);
+    if total_eur <= Decimal::ZERO {
+        return None;
+    }
+    let pct = (self_share * Decimal::ONE_HUNDRED) / total_amount;
+    let share_percent = set_scale(pct, 2, HALF_UP).normalize();
+    if share_percent >= Decimal::ONE_HUNDRED {
+        return None;
+    }
+    Some(CoPayerOrigin {
+        total_eur,
+        share_percent,
+    })
+}
+
+/// Batch-loads Tricount `IMPORTED_CO_PAYER` shared-origin metadata for the given transaction IDs,
+/// scoped to `member_id`'s Tricount connections. Numeric filters run in Rust so PostgreSQL
+/// (`NUMERIC`) and SQLite (`TEXT`) behave identically.
+pub(super) async fn co_payer_origins(
+    db: &Db,
+    prices: &dyn PriceRead,
+    today: NaiveDate,
+    member_id: i64,
+    tx_ids: &[i64],
+) -> sqlx::Result<HashMap<i64, CoPayerOrigin>> {
+    if tx_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<CoPayerOriginRow> = crate::db::query_as(
+        "SELECT e.matched_transaction_id AS transaction_id, e.total_amount, e.self_share, e.currency \
+         FROM tricount_entry e \
+         JOIN tricount_connection c ON c.id = e.connection_id \
+         WHERE c.member_id = $1 \
+           AND e.match_status = 'IMPORTED_CO_PAYER' \
+           AND e.matched_transaction_id = ANY($2)",
+    )
+    .bind(member_id)
+    .bind(tx_ids)
+    .fetch_all(db)
+    .await?;
+
+    let mut origins = HashMap::with_capacity(rows.len());
+    for row in rows {
+        if row.total_amount <= Decimal::ZERO
+            || row.self_share < Decimal::ZERO
+            || row.self_share >= row.total_amount
+        {
+            continue;
+        }
+        let total_eur = amount_in_eur(prices, today, row.total_amount, &row.currency).await;
+        if let Some(origin) = build_co_payer_origin(total_eur, row.total_amount, row.self_share) {
+            origins.insert(row.transaction_id, origin);
+        }
+    }
+    Ok(origins)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
+
+    fn d(s: &str) -> Decimal {
+        Decimal::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn build_co_payer_origin_computes_exact_and_rounded_shares() {
+        assert_eq!(
+            build_co_payer_origin(d("200.00"), d("200.00"), d("100.00")),
+            Some(CoPayerOrigin {
+                total_eur: d("200.00"),
+                share_percent: d("50"),
+            })
+        );
+        assert_eq!(
+            build_co_payer_origin(d("150.00"), d("150.00"), d("50.00")),
+            Some(CoPayerOrigin {
+                total_eur: d("150.00"),
+                share_percent: d("33.33"),
+            })
+        );
+    }
+
+    #[test]
+    fn build_co_payer_origin_omits_full_share_and_invalid_entries() {
+        assert_eq!(
+            build_co_payer_origin(d("80.00"), d("80.00"), d("80.00")),
+            None
+        );
+        assert_eq!(
+            build_co_payer_origin(d("80.00"), d("80.00"), d("90.00")),
+            None
+        );
+        assert_eq!(build_co_payer_origin(d("0"), d("0"), d("0")), None);
+        assert_eq!(
+            build_co_payer_origin(d("100.00"), d("100.00"), d("-10.00")),
+            None
+        );
+        // Rounds to 100.00% -> omitted rather than showing a misleading 100% badge.
+        assert_eq!(
+            build_co_payer_origin(d("200.00"), d("200.00"), d("199.999")),
+            None
+        );
+    }
+}

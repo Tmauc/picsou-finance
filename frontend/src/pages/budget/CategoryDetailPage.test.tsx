@@ -269,4 +269,55 @@ describe('CategoryDetailPage back control', () => {
     expect(screen.getByText(/-.*90[.,]00/)).toBeInTheDocument()
     expect(screen.getByText(/-.*100[.,]00/)).toBeInTheDocument()
   })
+
+  it('displays a Tricount IMPORTED_CO_PAYER row as -100,00 + 50% + of 200,00 (never -50,00) in Me scope', () => {
+    hooks.useCategoryDetail.mockReturnValue({
+      data: {
+        categoryId: 12,
+        name: 'Logement',
+        color: '#6366f1',
+        total: -145,
+        count: 2,
+        from: '2026-10-01',
+        to: '2026-10-31',
+        children: [],
+        transactions: [
+          makeTx({
+            id: 10,
+            merchantLabel: 'Ramonage Poêle',
+            amount: -100,
+            personalSharePercent: null,
+            sharedTotalAmount: -200,
+            sharedSharePercent: 50,
+          }),
+          makeTx({
+            id: 11,
+            merchantLabel: 'Aide Ménagère',
+            amount: -90,
+            personalSharePercent: null,
+            effectiveSharePercent: 50,
+          }),
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    })
+
+    renderPage('/budget/spending/12', true)
+
+    // Both rows show a 50% badge; co-payer shows -100,00 + of 200,00 (NEVER -50,00)
+    expect(screen.getAllByText(/50\s?%/)).toHaveLength(2)
+    expect(screen.getByText(/^-\s?145[.,]00/)).toBeInTheDocument()
+    expect(screen.getByText(/^-\s?100[.,]00/)).toBeInTheDocument()
+    expect(screen.queryByText(/50[.,]00/)).not.toBeInTheDocument()
+    expect(screen.getByText(/budget\.recurring\.ofRawAmount:.*200[.,]00/)).toBeInTheDocument()
+    expect(screen.getByText(/^-\s?45[.,]00/)).toBeInTheDocument()
+    expect(screen.getByText(/budget\.recurring\.ofRawAmount:.*90[.,]00/)).toBeInTheDocument()
+
+    // Switching to joint removes badges and raw captions on both rows
+    fireEvent.click(screen.getByRole('button', { name: 'scope:joint' }))
+    expect(screen.queryByText(/50\s?%/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/budget\.recurring\.ofRawAmount/)).not.toBeInTheDocument()
+  })
 })
