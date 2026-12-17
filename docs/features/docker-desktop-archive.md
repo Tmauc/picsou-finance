@@ -1,6 +1,6 @@
 # Feature: Encrypted archive to move between Docker and desktop
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-17
 
 ## Context
 
@@ -152,6 +152,8 @@ than an announced one. The default stays under the 512 MiB `mem_limit` of the `a
 `docker/docker-compose.yml`. An instance with a bigger database and more memory raises the limit.
 The plain zip stays in memory until it is written to the staging folder: it is the copy that gets
 staged, so it is not dropped before the database is read.
+A refusal before the end of the upload still reaches the browser: the rest of the body is discarded
+(`backend-rs/src/http/unread_body.rs`).
 The commands (`import-archive`) read the file from disk and keep the 1 GiB entry cap.
 
 Requirements of the route (the commands have the same ones):
@@ -526,7 +528,7 @@ row counts and `created_at`.
 - Integration (`tests/integration/archive_api.rs`): staging and restart request without touching
   the data; wrong, short or missing passphrase, not an archive, overridden key, missing file
   (nothing staged, no restart); refusal once an account exists or setup is complete; the upload
-  limit versus the 1 MiB anonymous cap; rate limit; Desktop Mode gate; the next start applying a
+  limit versus the 1 MiB anonymous cap; a refused upload that still gets its answer; rate limit; Desktop Mode gate; the next start applying a
   staged import into SQLite and PostgreSQL; a failed apply keeping the data, moving the staging
   aside and reporting `failed` once; a corrupt staging; a staging marked `.applied` ignored by the next start; an account created
   while the archive uploads discarding the staging; `run` returning `Exit::Restart`; the

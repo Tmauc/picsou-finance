@@ -266,9 +266,6 @@ async fn raw_http_exchange(base_url: &str, request: &[u8]) -> (String, String) {
         match stream.read(&mut chunk).await {
             Ok(0) => break,
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            // Hyper closes with `Connection: close` without draining unread body bytes; on macOS
-            // loopback that can emit ECONNRESET after the full 413 response has been delivered.
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset && !buf.is_empty() => break,
             Err(e) => panic!("read raw response: {e}"),
         }
     }

@@ -319,6 +319,45 @@ async fn an_import_is_limited_but_not_by_the_one_mebibyte_cap_of_anonymous_route
     assert_eq!(res.status, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
+/// Sends the whole body before it reads anything, as a browser does.
+async fn upload_then_read(app: &TestApp, path: &str, length: usize) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let addr = app.base_url.strip_prefix("http://").expect("http base url");
+    let mut stream = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+         Content-Type: multipart/form-data; boundary=b\r\nContent-Length: {length}\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).await.expect("send head");
+    stream
+        .write_all(&vec![b'x'; length])
+        .await
+        .expect("the server takes the whole body");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .await
+        .expect("the response arrives without a reset");
+    response
+}
+
+#[tokio::test]
+async fn a_refused_upload_still_delivers_its_answer() {
+    let (app, _home) = app_with(&[("PICSOU_ARCHIVE_MAX_UPLOAD_BYTES", "2000000")]).await;
+    // Refused by the handler, then by a guard: neither reads the body.
+    for (path, code) in [
+        ("/api/setup/import-archive", "ARCHIVE_TOO_LARGE"),
+        ("/api/setup/admin", "payload_too_large"),
+    ] {
+        let response = upload_then_read(&app, path, 12_000_000).await;
+        assert!(
+            response.starts_with("HTTP/1.1 413 ") && response.contains(code),
+            "{path}: {response}"
+        );
+    }
+}
+
 /// A multipart body of `(name, bytes)` parts, sent as chunks so the request announces no length.
 fn streamed(parts: &[(&str, Vec<u8>)]) -> (String, reqwest::Body) {
     let mut body = Vec::new();
@@ -776,6 +815,49 @@ async fn a_restart_request_ends_run_with_exit_restart() {
         .await
         .expect("run");
     assert_eq!(exit, picsou::Exit::Stopped);
+}
+
+#[tokio::test]
+async fn a_client_still_sending_a_refused_upload_does_not_hold_the_restart() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let target = Instance::new("restart_refused");
+    let state = start(&sqlite_env(&target)).await;
+    let length = state.config.archive_max_upload_bytes + 1_000_000;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let running = tokio::spawn(picsou::run(
+        state.clone(),
+        listener,
+        std::future::pending::<()>(),
+    ));
+
+    let stream = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    let (mut reader, mut writer) = stream.into_split();
+    let head = format!(
+        "POST /api/setup/import-archive HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {length}\r\n\r\n"
+    );
+    writer.write_all(head.as_bytes()).await.expect("send head");
+    let sending = tokio::spawn(async move {
+        while writer.write_all(b"x").await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    let mut answer = [0u8; 12];
+    reader.read_exact(&mut answer).await.expect("the answer");
+    assert_eq!(&answer, b"HTTP/1.1 413");
+    assert!(!sending.is_finished(), "the rest of the body is still read");
+
+    state.restart.request();
+    let exit = tokio::time::timeout(Duration::from_secs(15), running)
+        .await
+        .expect("run returns while the client is still sending")
+        .expect("joined")
+        .expect("run");
+    assert_eq!(exit, picsou::Exit::Restart);
+    sending.abort();
 }
 
 // ---- POST /api/admin/archive -----------------------------------------------------------------

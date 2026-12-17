@@ -4,6 +4,7 @@ pub mod client_ip;
 pub mod json;
 pub mod rate_limit;
 pub mod spa;
+mod unread_body;
 
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
@@ -718,6 +719,7 @@ pub fn build(routes: crate::routes::Routes, state: AppState) -> Router {
                 .quality(CompressionLevel::Precise(4))
                 .compress_when(SizeAbove::new(20).and(CompressibleType)),
         )
+        .layer(from_fn(unread_body::discard))
         .with_state(state)
 }
 
