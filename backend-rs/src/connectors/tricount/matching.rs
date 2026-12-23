@@ -4,8 +4,13 @@
 //!   `description`. When there is one it is the date of the purchase, and the posted date is ignored.
 //! - The sync only offers an expense the card purchases ([`is_purchase`]): no transfer, direct debit
 //!   or cash withdrawal. The member can still link those by hand.
-//! - Pass 1 (Exact): `|bank - total| <= 0.05 EUR` within `±5 days`, or exact to the cent
-//!   (`<= 0.01 EUR`) within `±10 days` (scoring higher for smaller date offsets).
+//! - A transaction that contradicts an entry is never linked without asking: the entry names a shop
+//!   the transaction does not carry, or their kinds of shop have nothing to do with each other. Nor
+//!   is a subscription, utility, rent or tax, in any pass. It stays a suggestion.
+//! - Pass 1 (Exact): `|bank - total| <= 0.05 EUR` within `±5 days`, or `<= 0.01 EUR` within
+//!   `±10 days` (scoring higher for smaller date offsets), for a transaction that agrees with the
+//!   entry (shop, word or kind of shop). One that says nothing about it must be exact to the cent,
+//!   within `±4 days` and the only one, else the entry is queued for review.
 //! - Pass 2 (Safe rounded / partial ticket): `effective_day_diff <= 3 days`,
 //!   `bank >= total - 2.00`, `bank <= max(total * 2.5, total + 45.00)`, with a strict guardrail
 //!   rejecting subscription/loan candidates and requiring a compatible domain bucket or a common
@@ -14,7 +19,8 @@
 //! - Pass 3 (Needs review): no silent guessing — queued for 1-click manual linking or ignoring.
 //! - Pass 4 (Split payment, [`match_split_payment`]): an expense that no single transaction
 //!   explains, paid by a meal voucher plus a bank card (above the 25 EUR daily voucher cap), or
-//!   debited twice by the same merchant. It runs once passes 1-3 have seen every entry, so a pair
+//!   debited twice by the same merchant. The entry must agree with one of the two by the shop, or
+//!   with both by the kind of shop; more than 0.05 EUR apart, only the shop will do. It runs once passes 1-3 have seen every entry, so a pair
 //!   never takes a transaction that matches another entry on its own.
 
 use std::collections::HashSet;
@@ -423,6 +429,52 @@ const LEISURE_KW: &[&str] = &[
     "librairie",
 ];
 
+/// Shops an entry can name, each with the ways a bank label spells it.
+const BRANDS: &[&[&str]] = &[
+    &["amazon", "amzn"],
+    &["deliveroo"],
+    &["uber"],
+    &["just eat", "justeat"],
+    &["mcdo", "mcdonald"],
+    &["auchan"],
+    &["carrefour"],
+    &["leclerc"],
+    &["intermarche"],
+    &["monoprix", "monop"],
+    &["franprix"],
+    &["lidl"],
+    &["aldi"],
+    &["picard"],
+    &["picnic"],
+    &["biocoop"],
+    &["naturalia"],
+    &["ikea"],
+    &["leroy"],
+    &["castorama"],
+    &["conforama"],
+    &["darty"],
+    &["decathlon"],
+    &["fnac"],
+    &["zooplus"],
+    &["vinted"],
+    &["sncf"],
+    &["airbnb"],
+];
+
+/// Kinds of shop only the contradiction check knows: streaming, games, sport clubs, florists.
+const ELSEWHERE_KW: &[&str] = &[
+    "netflix",
+    "spotify",
+    "disney",
+    "steam",
+    "boxe",
+    "fitness",
+    "basic fit",
+    "fleurs",
+    "fleuriste",
+    "interflora",
+];
+
 const FORBIDDEN_MERCHANT_KW: &[&str] = &[
     "canal+",
     "canal plus",
@@ -430,6 +482,7 @@ const FORBIDDEN_MERCHANT_KW: &[&str] = &[
     "netflix",
     "spotify",
     "disney+",
+    "disney plus",
     "amazon prime",
     "free mobile",
     "freebox",
@@ -504,7 +557,7 @@ fn bucket_for_category_slug(slug: &str) -> Option<DomainBucket> {
     }
 }
 
-fn is_forbidden_for_fuzzy(cand: &BankCandidate, cand_text_norm: &str) -> bool {
+fn is_bill(cand: &BankCandidate, cand_text_norm: &str) -> bool {
     if let Some(slug) = cand.category_slug.as_deref() {
         let s = slug.to_ascii_lowercase();
         if s.starts_with("abonnements")
@@ -568,6 +621,50 @@ fn has_compatible_bucket(
     entry_buckets.iter().any(|b| cand_buckets.contains(b))
 }
 
+fn brands_in(normalized: &str) -> Vec<&'static str> {
+    BRANDS
+        .iter()
+        .filter(|spellings| contains_any(normalized, spellings))
+        .map(|spellings| spellings[0])
+        .collect()
+}
+
+/// Food shops sell meals, household goods and medicine; other kinds of shop do not mix.
+fn mixes(a: DomainBucket, b: DomainBucket) -> bool {
+    use DomainBucket::{Groceries, Health, Housing, Restaurants};
+    a == b
+        || matches!(
+            (a, b),
+            (Groceries, Restaurants | Housing | Health)
+                | (Restaurants | Housing | Health, Groceries)
+        )
+}
+
+/// Whether the transaction says it is another purchase than the entry: the entry names a shop it
+/// does not carry, or both have a kind of shop and none of them mix. The voucher part of a Deliveroo
+/// order carries the name of the restaurant: there the card part has to say Deliveroo.
+fn contradicts(entry_norm: &str, cand: &BankCandidate, voucher_part: bool) -> bool {
+    let text = normalize_text(&candidate_text(cand));
+    let named = brands_in(entry_norm);
+    let other_shop = !named.is_empty()
+        && !(voucher_part && named.contains(&"deliveroo"))
+        && !brands_in(&text).iter().any(|b| named.contains(b));
+    let wanted = buckets_for_text(entry_norm);
+    let mut shown = buckets_for_text(&text);
+    shown.extend(
+        cand.category_slug
+            .as_deref()
+            .and_then(bucket_for_category_slug),
+    );
+    if contains_any(&text, ELSEWHERE_KW) {
+        shown.push(DomainBucket::Leisure);
+    }
+    let other_kind = !wanted.is_empty()
+        && !shown.is_empty()
+        && !wanted.iter().any(|w| shown.iter().any(|s| mixes(*w, *s)));
+    other_shop || other_kind
+}
+
 /// Runs passes 1 to 3 for a single self-paid Tricount entry against the eligible
 /// unlinked bank candidates.
 pub fn match_entry(
@@ -587,7 +684,10 @@ pub fn match_entry(
     // ── Pass 1: exact amount (±0.05 EUR within ±5d, or ±0.01 EUR within ±10d) ─
     let tolerance = Decimal::new(5, 2); // 0.05
     let cent_tolerance = Decimal::new(1, 2); // 0.01
-    let mut pass1: Vec<(i64, i32)> = Vec::new();
+    let same_cent = Decimal::new(5, 3); // 0.005
+    let entry_brands = brands_in(&entry_norm);
+    let mut agreeing: Vec<(i64, i32)> = Vec::new();
+    let mut silent: Vec<(i64, i32)> = Vec::new();
     for cand in candidates {
         let amt_diff = (cand.abs_amount_eur - total_eur).abs();
         if amt_diff > tolerance {
@@ -598,29 +698,38 @@ pub fn match_entry(
         if day_diff > max_days {
             continue;
         }
+        let cand_raw = candidate_text(cand);
+        let cand_norm = normalize_text(&cand_raw);
+        if is_bill(cand, &cand_norm) || contradicts(&entry_norm, cand, false) {
+            continue;
+        }
         let cents_diff = (amt_diff * Decimal::ONE_HUNDRED)
             .trunc()
             .to_string()
             .parse::<i32>()
             .unwrap_or(5);
-        let mut score = 100 - (day_diff as i32) * 5 - cents_diff;
-        let cand_raw = candidate_text(cand);
-        let cand_norm = normalize_text(&cand_raw);
-        let cand_tokens = significant_tokens(&cand_raw);
-        if shares_common_token(&entry_tokens, &cand_tokens)
+        let score = 100 - (day_diff as i32) * 5 - cents_diff;
+        if shares_common_token(&entry_tokens, &significant_tokens(&cand_raw))
             || has_compatible_bucket(&entry_buckets, cand, &cand_norm)
+            || brands_in(&cand_norm)
+                .iter()
+                .any(|b| entry_brands.contains(b))
         {
-            score += 10;
+            agreeing.push((cand.tx_id, score + 10));
+        } else if amt_diff < same_cent && day_diff <= 4 {
+            silent.push((cand.tx_id, score));
         }
-        pass1.push((cand.tx_id, score));
     }
-    pass1.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    if let Some(&(best_id, best_score)) = pass1.first() {
-        // Two purchases of the same amount on the same day are worth the same: take the first one.
-        return MatchOutcome::MatchedExact {
-            tx_id: best_id,
-            score: best_score,
-        };
+    agreeing.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    // Two purchases of the same amount on the same day are worth the same: take the first one.
+    // Without a word in common, only the amount speaks: it has to point at one transaction.
+    let exact = match (agreeing.first(), silent.as_slice()) {
+        (Some(best), _) | (None, [best]) => Some(*best),
+        (None, []) => None,
+        (None, _) => return MatchOutcome::NeedsReview,
+    };
+    if let Some((tx_id, score)) = exact {
+        return MatchOutcome::MatchedExact { tx_id, score };
     }
 
     // ── Pass 2: safe rounded / partial ticket within ±3 days ──────────────────
@@ -640,7 +749,7 @@ pub fn match_entry(
         let cand_norm = normalize_text(&cand_raw);
 
         // Strict guardrail: never auto-match subscriptions, credits, utilities, or taxes.
-        if is_forbidden_for_fuzzy(cand, &cand_norm) {
+        if is_bill(cand, &cand_norm) || contradicts(&entry_norm, cand, false) {
             continue;
         }
 
@@ -722,9 +831,12 @@ struct Evidence {
 
 impl Evidence {
     fn of_entry(description: &str) -> Self {
+        let norm = normalize_text(description);
+        let mut tokens = significant_tokens(description);
+        tokens.extend(brands_in(&norm).into_iter().map(str::to_owned));
         Self {
-            tokens: significant_tokens(description),
-            buckets: buckets_for_text(&normalize_text(description)),
+            tokens,
+            buckets: buckets_for_text(&norm),
         }
     }
 
@@ -733,7 +845,7 @@ impl Evidence {
     fn of_purchase(cand: &BankCandidate) -> Option<Self> {
         let raw = candidate_text(cand);
         let norm = normalize_text(&raw);
-        if is_forbidden_for_fuzzy(cand, &norm) || !is_purchase(cand) {
+        if is_bill(cand, &norm) || !is_purchase(cand) {
             return None;
         }
         let mut buckets = buckets_for_text(&norm);
@@ -742,10 +854,9 @@ impl Evidence {
                 .as_deref()
                 .and_then(bucket_for_category_slug),
         );
-        Some(Self {
-            tokens: significant_tokens(&raw),
-            buckets,
-        })
+        let mut tokens = significant_tokens(&raw);
+        tokens.extend(brands_in(&norm).into_iter().map(str::to_owned));
+        Some(Self { tokens, buckets })
     }
 
     /// [`SAME_MERCHANT`] for the same merchant word, 5 for the same kind of shop, 0 when nothing agrees.
@@ -765,6 +876,8 @@ impl Evidence {
 /// - A voucher and a bank card, above the daily voucher cap: the voucher within the cap and ±2 days,
 ///   the bank part within ±4 days, their sum within 1.50 EUR of the total. Among the entry and the
 ///   two labels, at least two of the three pairs must agree on the merchant or the kind of shop.
+///   The entry itself must agree with one leg by the merchant, or with both by the kind of shop;
+///   more than 0.05 EUR apart, only the merchant will do.
 /// - Two bank debits within ±4 days: they add up to the total to 0.05 EUR, and both name the merchant
 ///   of the entry.
 ///
@@ -784,10 +897,12 @@ pub fn match_split_payment(
         days: i32,
         says: Evidence,
     }
+    let entry_norm = normalize_text(entry_description);
     let legs = |leg: SplitLeg, max_days: i64| -> Vec<Leg<'_>> {
         candidates
             .iter()
             .filter(|c| c.split_leg == Some(leg) && c.abs_amount_eur > Decimal::ZERO)
+            .filter(|c| !contradicts(&entry_norm, c, leg == SplitLeg::Voucher))
             .filter_map(|cand| {
                 let days = effective_day_diff(cand, entry_date);
                 if days > max_days {
@@ -822,7 +937,12 @@ pub fn match_split_payment(
         for bank in &banks {
             let gap = gap_of(voucher, bank);
             let agreements = agreements_of(voucher, bank);
-            if gap > tolerance || agreements.iter().filter(|a| **a > 0).count() < 2 {
+            let [to_voucher, to_bank, _] = agreements;
+            let named = to_voucher == SAME_MERCHANT || to_bank == SAME_MERCHANT;
+            if gap > tolerance
+                || agreements.iter().filter(|a| **a > 0).count() < 2
+                || !(named || (to_voucher > 0 && to_bank > 0 && gap <= cent_tolerance))
+            {
                 continue;
             }
             let mut score = 60 + agreements.iter().sum::<i32>();
@@ -863,15 +983,18 @@ pub fn match_split_payment(
 /// a complement within 4 that add up to the entry to the cent. None unless exactly one pair does.
 pub fn match_swile_complement(
     entry_date: NaiveDate,
+    entry_description: &str,
     total_eur: Decimal,
     candidates: &[BankCandidate],
 ) -> Option<SplitMatch> {
     let within = |c: &BankCandidate, days: i64| effective_day_diff(c, entry_date) <= days;
     let cent = Decimal::new(1, 2);
+    let entry_norm = normalize_text(entry_description);
     let mut found = None;
     for voucher in candidates
         .iter()
         .filter(|c| c.split_leg == Some(SplitLeg::Voucher) && within(c, 2))
+        .filter(|c| !contradicts(&entry_norm, c, true))
     {
         for complement in candidates
             .iter()
@@ -938,7 +1061,7 @@ pub fn rank_review_candidates(
             if has_compatible_bucket(&entry_buckets, cand, &cand_norm) {
                 score += 15;
             }
-            if is_forbidden_for_fuzzy(cand, &cand_norm) {
+            if is_bill(cand, &cand_norm) {
                 score -= 25;
             }
             Some(ScoredCandidate {
@@ -1221,7 +1344,7 @@ mod tests {
             let cafe = cand(1, "2026-10-15", "39.50", label, Some("restaurants"));
             assert_eq!(effective_day_diff(&cafe, day("2026-10-16")), 7, "{label}");
             assert_eq!(
-                match_entry(day("2026-10-16"), "Deliveroo", d("39"), &[cafe]),
+                match_entry(day("2026-10-16"), "Resto", d("39"), &[cafe]),
                 MatchOutcome::NeedsReview
             );
         }
@@ -1233,13 +1356,15 @@ mod tests {
     #[test]
     fn pass2_refuses_another_restaurant_at_another_price() {
         let cafe = |amount| cand(1, "2026-10-16", amount, "CAFE ETI", Some("restaurants"));
-        let outcome =
-            |amount| match_entry(day("2026-10-16"), "Deliveroo", d("39"), &[cafe(amount)]);
+        let outcome = |amount| match_entry(day("2026-10-16"), "Resto", d("39"), &[cafe(amount)]);
         assert_eq!(outcome("49.50"), MatchOutcome::NeedsReview);
         assert!(matches!(
             outcome("40.00"),
             MatchOutcome::MatchedFuzzy { .. }
         ));
+        // A named shop is another purchase, however close the price.
+        let named = match_entry(day("2026-10-16"), "Deliveroo", d("39"), &[cafe("40.00")]);
+        assert_eq!(named, MatchOutcome::NeedsReview);
     }
 
     #[test]
@@ -1555,5 +1680,121 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    fn exact(entry: &str, candidates: &[BankCandidate]) -> Option<i64> {
+        match match_entry(day("2026-01-10"), entry, d("30.00"), candidates) {
+            MatchOutcome::MatchedExact { tx_id, .. } => Some(tx_id),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_contradiction_is_never_linked_on_the_amount() {
+        for (entry, label) in [
+            ("Deliveroo", "CB STEAM GAMES"),
+            ("Amazon", "CB APPLE COM BILL"),
+            ("Amazon", "CB RESTAURANT DU PORT"),
+            ("Courses", "CB TEMPLE BOXE CLUB"),
+            ("Courses", "CB DISNEY PLUS"),
+            ("Courses", "CB NETFLIX"),
+            ("Courses", "CB INTERFLORA"),
+            ("Taxi", "CB RESTAURANT DU PORT"),
+            ("Courses Auchan", "CB CARREFOUR"),
+        ] {
+            let other = cand(1, "2026-01-10", "30.00", label, None);
+            assert_eq!(exact(entry, &[other]), None, "{entry} / {label}");
+        }
+        // The same shop, however the label spells it, and the kinds of shop that mix.
+        for (entry, label) in [
+            ("Deliveroo", "CB DELIVEROO"),
+            ("Amazon", "CB AMZN MKTP"),
+            ("Amazon cadeau", "CB AMAZON EU"),
+            ("Courses", "CB FRANPRIX"),
+            ("Taxi", "CB G7 TAXI"),
+            ("Courses Auchan", "CB AUCHAN"),
+            ("Dejeuner", "CB BOULANGERIE DUPONT"),
+        ] {
+            let same = cand(1, "2026-01-10", "30.00", label, None);
+            assert_eq!(exact(entry, &[same]), Some(1), "{entry} / {label}");
+        }
+    }
+
+    #[test]
+    fn a_label_that_says_nothing_needs_the_exact_cent_and_no_rival() {
+        for (entry, label) in [
+            ("Chat", "CB CROQUETTES DIRECT"),
+            ("Litiere", "CB ANIMALERIE EN LIGNE"),
+            ("Lave vaisselle", "CB SOS REPARATEUR"),
+            ("Canape", "CB GRAND MEUBLE"),
+            ("Sac chat", "CB AMAZON EU"),
+            ("Verre", "CB LE COMPTOIR"),
+            ("Vie claire", "CB VINTED"),
+            ("Shampoing", "CB MEUBLES MARTIN"),
+            ("Rideau", "CB CAGNOTTE"),
+        ] {
+            let paid = |date, amount| cand(1, date, amount, label, None);
+            let cent_exact = paid("2026-01-14", "30.00");
+            assert_eq!(exact(entry, &[cent_exact]), Some(1), "{entry} / {label}");
+            for (date, amount) in [("2026-01-10", "30.01"), ("2026-01-15", "30.00")] {
+                assert_eq!(
+                    exact(entry, &[paid(date, amount)]),
+                    None,
+                    "{entry} / {label}"
+                );
+            }
+            let rival = cand(2, "2026-01-10", "30.00", "CB ZORGLUB", None);
+            assert_eq!(exact(entry, &[paid("2026-01-10", "30.00"), rival]), None);
+        }
+        let subscription = cand(1, "2026-01-10", "30.00", "CB NETFLIX", None);
+        assert_eq!(exact("Chat", &[subscription]), None);
+    }
+
+    #[test]
+    fn pass4_needs_the_entry_to_agree_with_the_pair() {
+        use SplitLeg::{Bank, Voucher};
+        let pair = |first: &str, second: &str| {
+            [
+                leg(1, Voucher, "2026-01-10", "25.00", first),
+                leg(2, Bank, "2026-01-12", "13.96", second),
+            ]
+        };
+        // A voucher and an unrelated bar, two days later, whose sum is close.
+        let stray = pair("SUSHI SHOP", "CB LE COMPTOIR BAR");
+        assert_eq!(split("Deliveroo", "38.96", &stray), None);
+        assert_eq!(split("Deliveroo", "40.00", &stray), None);
+        // The voucher of a Deliveroo order names the restaurant, the card names Deliveroo.
+        let order = pair("SUSHI SHOP", "CB DELIVEROO");
+        assert_eq!(split("Deliveroo", "38.96", &order), Some((1, 2)));
+        assert_eq!(split("Deliveroo", "40.00", &order), Some((1, 2)));
+        // The kind of shop with both legs is enough to the cent only.
+        let meal = pair("SUSHI SHOP", "CB LE COMPTOIR BAR");
+        assert_eq!(split("Resto", "38.96", &meal), Some((1, 2)));
+        assert_eq!(split("Resto", "40.00", &meal), None);
+    }
+
+    #[test]
+    fn a_complement_is_refused_to_an_entry_the_voucher_contradicts() {
+        let voucher = leg(1, SplitLeg::Voucher, "2026-01-10", "25.00", "CARREFOUR");
+        let complement = BankCandidate {
+            complement: Some(Complement {
+                charge_id: 2,
+                refund_id: 3,
+                charge: d("50"),
+                refund: d("43"),
+            }),
+            ..leg(
+                2,
+                SplitLeg::Bank,
+                "2026-01-10",
+                "7.00",
+                "Transaction carte : Swile",
+            )
+        };
+        let pair = [voucher, complement];
+        let linked = |entry| match_swile_complement(day("2026-01-10"), entry, d("32.00"), &pair);
+        assert!(linked("Courses").is_some());
+        assert!(linked("Auchan").is_none());
+        assert!(linked("Taxi").is_none());
     }
 }

@@ -37,6 +37,25 @@ A label that carries a purchase date (`PAIEMENT CB 0910`, `CARTE 0910`, `0910 CA
 dated by it alone; the posted date only counts without one. In pass 2, a transaction more than 10 EUR
 away from the entry must name the same merchant, except for groceries, where a basket is often mixed.
 
+### What is never linked without asking
+
+A transaction that contradicts the entry stays a suggestion, in every pass (the complement pass
+included):
+
+- the entry names a shop (`BRANDS`: Amazon, Deliveroo, Uber, Auchan, IKEA, etc.) and the transaction
+  carries another or none. The voucher part of a Deliveroo order is the exception: it names the
+  restaurant, so the card part has to say Deliveroo;
+- both have a kind of shop and they do not mix (groceries and a sport club, streaming or florist; a
+  taxi and a restaurant). Food shops mix with restaurants, home and health.
+
+Subscriptions, utilities, rent and taxes are never linked either.
+
+Without a contradiction but with nothing in common (no shop, word or kind of shop: `Chat` and a pet
+food seller), pass 1 wants the amount to the cent, within 4 days, and a single such transaction.
+With something in common, it keeps its tolerances.
+
+Links already made are kept by later syncs, and the manual suggestions are ranked as before.
+
 ### Pass 4: split payments
 
 Meal vouchers are capped at 25 EUR a day, so a larger purchase is often two transactions: 25.00 on
@@ -50,6 +69,8 @@ single transaction, for the entries still unmatched. A voucher pair needs an ent
 - The two add up to the entry's total within 1.50 EUR.
 - At least two of entry, voucher and bank label agree on the merchant or the kind of shop.
   Subscriptions, utilities, rent, taxes, transfers and direct debits are never a leg.
+- The entry itself agrees with one leg by the merchant, or with both by the kind of shop. More than
+  0.05 EUR apart, only the merchant will do.
 
 A purchase a merchant debits twice is found too: two bank debits within 4 days of the entry that add up
 to it within 0.05 EUR, both naming the merchant of the entry.

@@ -3153,3 +3153,39 @@ async fn a_swile_refusal_removes_the_line_and_frees_the_entry_it_paid() {
         assert_eq!(t.shares().await, [share("16.6667")]);
     }
 }
+
+#[tokio::test]
+async fn a_link_made_before_the_contradiction_rule_stays() {
+    let t = Linked::new(
+        &[("order", "2026-01-10", "Deliveroo", "30.00", "15.00")],
+        &[("2026-01-10", "CB STEAM GAMES", "-30.00")],
+    )
+    .await;
+    assert_eq!(t.entry("order").await["matchStatus"], "NEEDS_REVIEW");
+    // What an earlier sync linked on the amount alone.
+    let order = t.entry("order").await;
+    let entry_id = order["id"].as_i64().unwrap();
+    db::query(
+        "INSERT INTO tricount_entry_transaction (entry_id, transaction_id, created_at) \
+         VALUES ($1, $2, $3)",
+    )
+    .bind(entry_id)
+    .bind(t.ids[0])
+    .bind(epoch())
+    .execute(&t.app.state.db)
+    .await
+    .unwrap();
+    db::query(
+        "UPDATE tricount_entry SET match_status = 'MATCHED_EXACT', matched_transaction_id = $2 \
+         WHERE id = $1",
+    )
+    .bind(entry_id)
+    .bind(t.ids[0])
+    .execute(&t.app.state.db)
+    .await
+    .unwrap();
+    t.sync().await;
+    let order = t.entry("order").await;
+    assert_eq!(order["matchStatus"], "MATCHED_EXACT", "{order}");
+    assert_eq!(linked_ids(&order), [t.ids[0]]);
+}

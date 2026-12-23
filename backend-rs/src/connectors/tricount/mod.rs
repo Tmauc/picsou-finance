@@ -2091,7 +2091,13 @@ async fn apply_registry_sync(
         // The close amount is kept in case pass 4 finds the voucher line taken.
         let mut close = None;
         if !matches!(outcome, MatchOutcome::MatchedExact { .. })
-            && match_swile_complement(entry.entry_date, entry.total_eur, &available).is_some()
+            && match_swile_complement(
+                entry.entry_date,
+                &entry.description,
+                entry.total_eur,
+                &available,
+            )
+            .is_some()
         {
             if let MatchOutcome::MatchedFuzzy { tx_id, score } = outcome {
                 close = Some((tx_id, score));
@@ -2138,7 +2144,12 @@ async fn apply_registry_sync(
     for (entry, entry_id, close) in unmatched {
         let available =
             automatic_candidates(entry, entry_id, &candidates, &claimed_tx_ids, &rejected);
-        let complement = match_swile_complement(entry.entry_date, entry.total_eur, &available);
+        let complement = match_swile_complement(
+            entry.entry_date,
+            &entry.description,
+            entry.total_eur,
+            &available,
+        );
         let Some(pair) = complement.or_else(|| {
             match_split_payment(
                 entry.entry_date,

@@ -70,6 +70,9 @@ Code: `backend-rs/src/connectors/tricount/`, `frontend/src/pages/sync/TricountTa
 - **Matching in 4 passes**: exact amount; close amount and same merchant or kind of shop; ranked
   candidates to pick by hand; a pair that adds up to the expense, `Swile + card` or two debits of the
   same merchant. The `DDMM` date written in a card label is the purchase date.
+- **A close amount is not enough**: another shop or an unrelated kind of shop is never linked without
+  asking, a label with nothing in common must be exact to the cent and the only one, and a
+  subscription is never linked.
 - **Only card purchases are matched to an expense without asking**: no transfer, direct debit or cash
   withdrawal. They can still be linked by hand.
 - **One entry, several transactions** (`V9178`, `tricount_entry_transaction`): add or remove a
@@ -360,6 +363,7 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F38 | A renamed Fortuneo operation is updated in place | Fork-only | Medium: upstream may fix `fortuneo/sync.rs` | none | Take upstream's version if it keeps the row id, else keep the fork's |
 | F39 | A pay cycle is named after the month it ends in, with its dates, in the period selector and the cashflow series labels | Fork-only | Low: upstream may touch `PeriodNavigator.tsx` | none | Keep the fork's |
 | F40 | A refused Swile operation is not imported, and one already imported is removed | Fork-only | Low | none | Keep the fork's |
+| F41 | Stricter automatic Tricount linking: contradictions, exact cent without common word, stricter pairs | Fork-only | Low: `tricount/matching.rs` is the fork's | none | Keep the fork's |
 
 Before each sync, read the state of the issues above and the release notes. Then:
 
