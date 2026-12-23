@@ -1567,7 +1567,7 @@ async fn tricount_pass4_links_a_meal_voucher_and_its_bank_complement() {
     assert_eq!(resync["needsReview"], 1);
     assert_eq!(shares(&app, &ids).await, expected);
 
-    // The bank leg is taken: no other entry is offered it.
+    // The bank leg is taken: another entry finds it by searching only, to share it.
     let sushi = entry("entry-sushi")["id"].as_i64().unwrap();
     let offered = alice
         .get(&format!(
@@ -1576,7 +1576,17 @@ async fn tricount_pass4_links_a_meal_voucher_and_its_bank_complement() {
         .send()
         .await
         .json();
-    assert_eq!(offered, json!([]));
+    for leg in offered.as_array().unwrap() {
+        assert_eq!(leg["linkedTo"][0]["description"], "Deliveroo", "{offered}");
+    }
+    let suggested = alice
+        .get(&format!("/api/tricount/entries/{sushi}/candidates"))
+        .send()
+        .await
+        .json();
+    for leg in suggested.as_array().unwrap() {
+        assert!(leg.get("linkedTo").is_none(), "{suggested}");
+    }
 
     // Unlinking frees both legs.
     let id = deliveroo["id"].as_i64().unwrap();
@@ -1908,7 +1918,7 @@ async fn tricount_income_is_a_credit_and_links_by_hand_are_checked() {
 }
 
 #[tokio::test]
-async fn a_bank_transaction_explains_one_tricount_entry() {
+async fn the_sync_gives_a_linked_transaction_to_no_second_entry() {
     let server = MockServer::start().await;
     mount_tricount_mocks(
         &server,
@@ -1942,6 +1952,8 @@ async fn a_bank_transaction_explains_one_tricount_entry() {
         .await
         .json();
     assert_eq!(list["entries"][0]["externalUuid"], "second");
+    // The sync left it to the first entry.
+    assert_eq!(shares(&app, &ids).await, [Some("50".to_owned())]);
     let taken = alice
         .post(&format!(
             "/api/tricount/entries/{}/match",
@@ -1950,8 +1962,9 @@ async fn a_bank_transaction_explains_one_tricount_entry() {
         .json(&json!({ "transactionId": ids[0] }))
         .send()
         .await;
-    assert_eq!(taken.status, 400, "{}", taken.text());
-    assert_eq!(shares(&app, &ids).await, [Some("50".to_owned())]);
+    // By hand it can pay both: nothing of 12.00 is the member's once 41.00 is the partner's.
+    assert_eq!(taken.status, 204, "{}", taken.text());
+    assert_eq!(shares(&app, &ids).await, [Some("0".to_owned())]);
 }
 
 #[tokio::test]

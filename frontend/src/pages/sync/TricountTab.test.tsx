@@ -1010,7 +1010,7 @@ describe('TricountTab', () => {
       resultingPersonalAmount: -6.47, linkedTo: [amazon], remainingAmount: 12.47,
     }]
     render(<TricountTab />)
-    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.toggle:1' }))
+    fireEvent.click(screen.getByRole('button', { name: /sync\.tricount\.entries\.toggle/ }))
 
     fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.searchMatchAction' }))
     const dialog = within(screen.getByRole('dialog'))

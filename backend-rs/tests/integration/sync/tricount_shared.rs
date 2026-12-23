@@ -198,7 +198,7 @@ async fn one_payment_pays_two_expenses() {
     let t = Home::new(order(), &[ORDER]).await;
     assert_eq!(t.status("a").await, "NEEDS_REVIEW");
     assert_eq!(t.link("a", &t.bank).await, 204);
-    assert_eq!(t.shares().await, [share("43.04")]);
+    assert_eq!(t.shares().await, [share("43.0445")]);
 
     // A linked payment is only found by searching, with what is left of it.
     assert!(t.candidates("b", "?covered=0").await.is_empty());
@@ -207,11 +207,11 @@ async fn one_payment_pays_two_expenses() {
     assert_eq!(found[0]["linkedTo"][0]["description"], "a");
     assert_eq!(d(&num(&found[0]["linkedTo"][0]["totalAmount"])), d("16.50"));
     assert_eq!(d(&num(&found[0]["remainingAmount"])), d("12.47"));
-    assert_eq!(num(&found[0]["resultingPersonalSharePercent"]), "22.33");
+    assert_eq!(num(&found[0]["resultingPersonalSharePercent"]), "22.3334");
     assert_eq!(d(&num(&found[0]["resultingPersonalAmount"])), d("-6.47"));
 
     assert_eq!(t.link("b", &t.bank).await, 204);
-    assert_eq!(t.shares().await, [share("22.33")]);
+    assert_eq!(t.shares().await, [share("22.3334")]);
     let (a, b) = (t.entry("a").await, t.entry("b").await);
     assert_eq!(shared_with(&a), ["b"]);
     assert_eq!(shared_with(&b), ["a"]);
@@ -246,7 +246,7 @@ async fn one_payment_pays_two_expenses() {
     );
 
     t.sync().await;
-    assert_eq!(t.shares().await, [share("22.33")]);
+    assert_eq!(t.shares().await, [share("22.3334")]);
     assert_eq!(shared_with(&t.entry("a").await), ["b"]);
 }
 
@@ -261,7 +261,7 @@ async fn joining_a_payment_linked_before_computes_its_old_flag_again() {
         .await
         .unwrap();
     assert_eq!(t.link("b", &t.bank).await, 204);
-    assert_eq!(t.shares().await, [share("22.33")]);
+    assert_eq!(t.shares().await, [share("22.3334")]);
     let a = t.entry("a").await;
     assert_eq!(
         a["matchedTransactions"][0]["sharedWith"][0]["description"],
@@ -277,7 +277,7 @@ async fn taking_one_expense_off_keeps_the_payment_for_the_others() {
 
     // Unlinked: the other keeps it, and the refusal is remembered.
     assert_eq!(t.act("b", "unlink", json!({})).await.0, 204);
-    assert_eq!(t.shares().await, [share("43.04")]);
+    assert_eq!(t.shares().await, [share("43.0445")]);
     assert_eq!(linked(&t.entry("a").await), t.bank);
     assert!(shared_with(&t.entry("a").await).is_empty());
     let refused: i64 = db::query_scalar("SELECT COUNT(*) FROM tricount_entry_rejection")
@@ -289,14 +289,14 @@ async fn taking_one_expense_off_keeps_the_payment_for_the_others() {
     // Ignored.
     assert_eq!(t.link("b", &t.bank).await, 204);
     assert_eq!(t.act("b", "ignore", json!({})).await.0, 204);
-    assert_eq!(t.shares().await, [share("43.04")]);
+    assert_eq!(t.shares().await, [share("43.0445")]);
     assert_eq!(t.status("b").await, "IGNORED");
 
     // The last one unlinked frees the payment.
     assert_eq!(t.link("b", &t.bank).await, 204);
     assert_eq!(t.act("a", "unlink", json!({})).await.0, 204);
     // 28.97 with 6.00 of Partner's.
-    assert_eq!(t.shares().await, [share("79.29")]);
+    assert_eq!(t.shares().await, [share("79.2889")]);
     assert_eq!(t.act("b", "unlink", json!({})).await.0, 204);
     assert_eq!(t.shares().await, [None]);
 }
@@ -313,10 +313,10 @@ async fn an_expense_removed_or_edited_in_tricount_weighs_the_payment_again() {
         expense("b", "14.00", "7.00"),
     ])
     .await;
-    assert_eq!(t.shares().await, [share("18.88")]);
+    assert_eq!(t.shares().await, [share("18.8816")]);
 
     t.registry(vec![expense("a", "16.50", "16.50")]).await;
-    assert_eq!(t.shares().await, [share("43.04")]);
+    assert_eq!(t.shares().await, [share("43.0445")]);
     assert_eq!(linked(&t.entry("a").await), t.bank);
 
     // Paid by Partner now: it leaves the payment, the other stays.
@@ -332,7 +332,7 @@ async fn an_expense_removed_or_edited_in_tricount_weighs_the_payment_again() {
     ])
     .await;
     assert_eq!(t.status("b").await, "IMPORTED_CO_PAYER");
-    assert_eq!(t.shares().await, [share("43.04")]);
+    assert_eq!(t.shares().await, [share("43.0445")]);
 }
 
 #[tokio::test]
@@ -434,7 +434,7 @@ async fn a_typed_share_stays_and_a_deleted_payment_is_weighed_at_the_next_sync()
     assert_eq!(t.link("a", &[big, rest]).await, 204);
     assert_eq!(t.link("b", &[big]).await, 204);
     // 38.97 paid, 22.50 of it Partner's.
-    assert_eq!(t.shares().await, [share("42.26"), share("70")]);
+    assert_eq!(t.shares().await, [share("42.2633"), share("70")]);
 
     // A bank row replaced by a resync goes with its links: what is left is weighed again.
     let extra = t.bank[1];
@@ -446,7 +446,7 @@ async fn a_typed_share_stays_and_a_deleted_payment_is_weighed_at_the_next_sync()
     let mut t = t;
     t.bank.truncate(1);
     t.sync().await;
-    assert_eq!(t.shares().await, [share("22.33")]);
+    assert_eq!(t.shares().await, [share("22.3334")]);
 }
 
 #[tokio::test]
@@ -531,7 +531,7 @@ async fn removing_a_tricount_weighs_a_payment_it_shared_with_another() {
         t.post(&path, json!({ "transactionIds": t.bank })).await.0,
         204
     );
-    assert_eq!(t.shares().await, [share("22.33")]);
+    assert_eq!(t.shares().await, [share("22.3334")]);
 
     let gone = t
         .alice
@@ -539,7 +539,7 @@ async fn removing_a_tricount_weighs_a_payment_it_shared_with_another() {
         .send()
         .await;
     assert_eq!(gone.status, 204, "{}", gone.text());
-    assert_eq!(t.shares().await, [share("43.04")]);
+    assert_eq!(t.shares().await, [share("43.0445")]);
 }
 
 #[tokio::test]
@@ -643,9 +643,9 @@ async fn a_refused_swile_line_leaves_a_shared_payment_to_the_others() {
     assert_eq!(t.link("a", &[t.bank[0], voucher]).await, 204);
     assert_eq!(t.link("b", &t.bank).await, 204);
     // 38.97 paid, 22.50 of it Partner's.
-    assert_eq!(t.shares().await, [share("42.26")]);
+    assert_eq!(t.shares().await, [share("42.2633")]);
     import("DECLINED").await;
-    assert_eq!(t.shares().await, [share("22.33")]);
+    assert_eq!(t.shares().await, [share("22.3334")]);
     assert_eq!(linked(&t.entry("a").await), t.bank);
     assert_eq!(shared_with(&t.entry("a").await), ["b"]);
 }
