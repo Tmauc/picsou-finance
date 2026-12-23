@@ -321,6 +321,18 @@ async fn ensure_swile_account(
             return Ok(id);
         }
     }
+    // A disconnect can keep the account: a second one would import the whole history twice.
+    let kept: Option<i64> = db::query_scalar(
+        "SELECT id FROM account WHERE member_id = $1 AND provider = $2 AND deleted_at IS NULL \
+         ORDER BY id LIMIT 1",
+    )
+    .bind(member_id)
+    .bind(SOURCE)
+    .fetch_optional(&state.db)
+    .await?;
+    if let Some(id) = kept {
+        return Ok(id);
+    }
 
     let mut draft = NewAccount::new(
         member_id,

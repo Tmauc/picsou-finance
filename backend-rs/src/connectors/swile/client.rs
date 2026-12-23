@@ -828,7 +828,13 @@ fn parse_operations_value(value: &Value) -> Result<SwileFetchResult, SwileClient
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let amount = apply_sign_hint(raw_amount, &op_type);
+        // Swile's own operations are signed; a P2P cashback or transfer received has "payment" in
+        // its type. The hint is for hand-made imports.
+        let amount = if op_type.starts_with("operations::") {
+            raw_amount
+        } else {
+            apply_sign_hint(raw_amount, &op_type)
+        };
         let is_topup = amount > Decimal::ZERO
             || op_type.contains("topup")
             || op_type.contains("top_up")
@@ -2120,5 +2126,45 @@ mod tests {
             ]
         );
         assert_eq!(result.refused, ["swile:c"]);
+    }
+
+    /// Every shape of operation seen on the real API, with made-up values.
+    #[test]
+    fn the_shapes_of_the_real_api_are_read_as_swile_shows_them() {
+        let money = |cents: i64| json!({ "value": cents, "currency": { "iso_3": "EUR" } });
+        let tx = |status: &str, method: Option<&str>, cents: i64| json!({ "status": status, "payment_method": method, "amount": money(cents) });
+        let op = |id: &str, kind: &str, cents: i64, transactions: Vec<Value>| {
+            json!({ "id": id, "type": format!("Operations::{kind}"), "name": id,
+                    "date": "2025-03-10T12:30:00.000+01:00", "amount": money(cents),
+                    "transactions": transactions })
+        };
+        let meal = Some("Wallets::MealVoucherWallet");
+        let gift = Some("Wallets::GiftWallet");
+        let result = parse(json!({ "has_more": false, "next_cursor": null, "items": [
+            op("meal", "Merchant", -900, vec![tx("CAPTURED", meal, -900)]),
+            op("mixed", "Merchant", -4200, vec![
+                tx("CAPTURED", Some("CreditCard"), -1700), tx("CAPTURED", meal, -2500)]),
+            op("gift", "Merchant", -3000, vec![tx("CAPTURED", gift, -3000)]),
+            op("declined", "Merchant", -4200, vec![tx("DECLINED", None, -4200)]),
+            op("topup", "Emission", 20000, vec![tx("VALIDATED", meal, 20000)]),
+            op("lapsed", "Benefits::Expiration", -150, vec![tx("VALIDATED", gift, -150)]),
+            op("taken-back", "Payments::ForcedCompensation", -800, vec![
+                tx("CAPTURED", meal, -800)]),
+            op("cashback", "P2PPayments::Cashback", 120, vec![tx("VALIDATED", meal, 120)]),
+        ] }));
+        let expected = [
+            ("swile:meal", "-9.00"),
+            ("swile:mixed", "-25.00"),
+            ("swile:gift", "-30.00"),
+            ("swile:topup", "200.00"),
+            ("swile:lapsed", "-1.50"),
+            ("swile:taken-back", "-8.00"),
+            ("swile:cashback", "1.20"),
+        ];
+        assert_eq!(
+            kept(&result),
+            expected.map(|(id, amount)| (id, amount.to_owned()))
+        );
+        assert_eq!(result.refused, ["swile:declined"]);
     }
 }

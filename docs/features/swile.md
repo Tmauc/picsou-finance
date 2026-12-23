@@ -89,6 +89,9 @@ mean a dead operation. Every other word keeps the line.
 - Only the Swile account's synced lines named in the answer are touched. An operation without an id
   of its own is left in place; a CSV file has no status.
 
+A reconnection after a disconnect that kept the account uses that account again. An amount of an
+operation of the API keeps Swile's sign, whatever its type.
+
 ### Balance
 
 The balance is the sum of the meal voucher and gift wallets (the Christmas allowance is one), in euros and

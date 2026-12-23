@@ -961,3 +961,28 @@ async fn a_sync_drops_the_operations_swile_refused_on_any_page() {
         assert_eq!(left, ["swile:failed", "swile:released", "swile:unknown"]);
     }
 }
+
+#[tokio::test]
+async fn reconnecting_swile_reuses_the_account_the_member_kept() {
+    let app = TestApp::with_admin().await;
+    app.clock.set(epoch());
+    app.create_member("alice", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+    let import = async || {
+        let answer = alice
+            .post("/api/swile/import")
+            .json(&json!({ "content": "date;libelle;montant\n2025-12-09;Lunch;-9,00" }))
+            .send()
+            .await;
+        assert!(answer.status.is_success(), "{}", answer.text());
+        answer.json()["status"].clone()
+    };
+    let first = import().await;
+    let gone = alice.delete("/api/swile/connection").send().await;
+    assert_eq!(gone.status, 204, "{}", gone.text());
+
+    let again = import().await;
+
+    assert_eq!(again["accountId"], first["accountId"]);
+    assert_eq!(again["transactionCount"], 1);
+}
