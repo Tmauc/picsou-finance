@@ -2786,21 +2786,22 @@ async fn tricount_counts_a_swile_charge_and_its_cancellation_as_their_net() {
     let (_, alice_id) = app.create_member("alice", "password-1234").await;
     let alice = app.login("alice", "password-1234").await;
 
-    // The first pair costs nothing. The second charge is booked the day the first comes back.
+    // As the bank writes them: a cancellation names its own day, after the charge's. The first
+    // pair costs nothing.
     let bank = insert_bank_account(
         &app,
         alice_id,
         &[
-            ("2026-01-08", CHARGE, "-50.00"),
+            ("2026-01-07", CHARGE, "-50.00"),
             (
-                "2026-01-10",
+                "2026-01-08",
                 "Annulation de la transaction carte du 08/01/2026 : Swile",
                 "50.00",
             ),
             ("2026-01-10", CHARGE, "-50.00"),
             (
                 "2026-01-12",
-                "Annulation de la transaction carte du 10/01/2026 : Swile",
+                "Annulation de la transaction carte du 12/01/2026 : Swile",
                 "43.00",
             ),
         ],
@@ -2992,7 +2993,7 @@ async fn tricount_complement_leaves_a_voucher_line_to_the_entry_it_pays_exactly(
             ("2026-01-10", "Transaction carte : Swile", "-50.00"),
             (
                 "2026-01-12",
-                "Annulation de la transaction carte du 10/01/2026 : Swile",
+                "Annulation de la transaction carte du 12/01/2026 : Swile",
                 "43.00",
             ),
         ],

@@ -2,21 +2,21 @@
 //! it did not need: what the pair really cost is the charge less the cancellation. The pairs are read
 //! from the bank rows, which are never rewritten.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
 
-use crate::db::{self, DbExec, DbFromRow};
+use crate::db::{self, Db, DbExec, DbFromRow};
 
 use super::matching::normalize_text;
 
 const CHARGE_LABEL: &str = "transaction carte swile";
 const CANCEL_PREFIX: &str = "annulation de la transaction carte du ";
-/// The latest a cancellation comes back.
-const CANCEL_DAYS: u64 = 10;
-/// How long after the date it names a charge can be booked.
-const BOOKING_DAYS: u64 = 3;
+/// How long before the day of its cancellation a charge can be booked.
+const DAYS_BEFORE: u64 = 5;
+/// How long after that day it can still be booked.
+const DAYS_AFTER: u64 = 1;
 
 #[derive(Debug, Clone, DbFromRow)]
 pub struct Movement {
@@ -46,17 +46,19 @@ impl Complement {
     }
 }
 
-/// The date of the charge a cancellation names.
-fn cancelled_date(label: &str) -> Option<NaiveDate> {
+/// The day of the cancellation, as its label names it: not the day of the charge.
+fn cancellation_date(label: &str) -> Option<NaiveDate> {
     let rest = label.strip_prefix(CANCEL_PREFIX)?.strip_suffix(" swile")?;
     let mut parts = rest.split(' ').map(|p| p.parse::<u32>().ok());
     let (day, month, year) = (parts.next()??, parts.next()??, parts.next()??);
     NaiveDate::from_ymd_opt(i32::try_from(year).ok()?, month, day)
 }
 
-/// One cancellation for one charge of the same account, at most as large as it. The cancellation
-/// names the day of its charge, which tells it from a new charge booked on the day it comes back.
-/// Charges of that day with different amounts cannot be told apart: they stay unpaired.
+/// One cancellation for one charge of the same account, at most as large as it. In the order of the
+/// days they name, each takes the latest free charge booked from 5 days before that day to 1 day
+/// after, and never after the cancellation itself: the latest, so that a charge Swile never
+/// cancelled does not shift the pairs that follow. Free charges of one day with different amounts
+/// cannot be told apart: they stay unpaired.
 pub fn pair(rows: &[Movement]) -> Vec<Complement> {
     let mut charges: Vec<&Movement> = Vec::new();
     let mut refunds: Vec<(NaiveDate, &Movement)> = Vec::new();
@@ -65,30 +67,27 @@ pub fn pair(rows: &[Movement]) -> Vec<Complement> {
         if row.amount.is_sign_negative() && label == CHARGE_LABEL {
             charges.push(row);
         } else if row.amount > Decimal::ZERO
-            && let Some(named) = cancelled_date(&label)
+            && let Some(named) = cancellation_date(&label)
         {
             refunds.push((named, row));
         }
     }
     refunds.sort_by_key(|(named, r)| (*named, r.date, r.id));
-    charges.sort_by_key(|c| (c.date, c.id));
+    // The latest day first, and within a day the lowest id.
+    charges.sort_by_key(|c| (std::cmp::Reverse(c.date), c.id));
 
     let mut used: HashSet<i64> = HashSet::new();
     let mut pairs = Vec::new();
     for (named, refund) in refunds {
-        let earliest = refund.date.checked_sub_days(Days::new(CANCEL_DAYS));
-        let latest = named.checked_add_days(Days::new(BOOKING_DAYS));
+        let earliest = named.checked_sub_days(Days::new(DAYS_BEFORE));
+        let latest = named
+            .checked_add_days(Days::new(DAYS_AFTER))
+            .map_or(refund.date, |l| l.min(refund.date));
         let open: Vec<&&Movement> = charges
             .iter()
             .filter(|c| c.account_id == refund.account_id && !used.contains(&c.id))
-            .filter(|c| -c.amount >= refund.amount && c.date <= refund.date)
+            .filter(|c| -c.amount >= refund.amount && c.date <= latest)
             .filter(|c| earliest.is_none_or(|e| c.date >= e))
-            .filter(|c| {
-                c.date == named
-                    || (c.date > named
-                        && c.date < refund.date
-                        && latest.is_some_and(|l| c.date <= l))
-            })
             .collect();
         let Some(first) = open.first() else {
             continue;
@@ -124,43 +123,30 @@ pub async fn pairs_of_accounts(
     Ok(pair(&rows))
 }
 
-#[derive(DbFromRow)]
-struct LinkedMovement {
-    entry_id: i64,
-    id: i64,
-    account_id: i64,
-    date: NaiveDate,
-    description: String,
-    amount: Decimal,
-}
-
 /// What a linked pair counts for in the budget, by transaction: the net on the charge, nothing on
 /// the cancellation. A pair linked to no Tricount entry counts as the bank shows it.
-pub async fn budget_amounts(
-    db: impl DbExec<'_>,
-    account_ids: &[i64],
-) -> sqlx::Result<HashMap<i64, Decimal>> {
-    let linked: Vec<LinkedMovement> = db::query_as(
-        "SELECT l.entry_id, t.id, t.account_id, t.date, t.description, t.amount \
-         FROM tricount_entry_transaction l JOIN \"transaction\" t ON t.id = l.transaction_id \
-         WHERE t.account_id = ANY($1) AND LOWER(t.description) LIKE '%swile%'",
+pub async fn budget_amounts(db: &Db, account_ids: &[i64]) -> sqlx::Result<HashMap<i64, Decimal>> {
+    // Paired over the whole account: the linked rows alone could pair otherwise.
+    let pairs = pairs_of_accounts(db, account_ids).await?;
+    let ids: Vec<i64> = pairs
+        .iter()
+        .flat_map(|p| [p.charge_id, p.refund_id])
+        .collect();
+    let linked: Vec<(i64, i64)> = db::query_as(
+        "SELECT transaction_id, entry_id FROM tricount_entry_transaction \
+         WHERE transaction_id = ANY($1)",
     )
-    .bind(account_ids)
+    .bind(&ids)
     .fetch_all(db)
     .await?;
-    let mut entries: BTreeMap<i64, Vec<Movement>> = BTreeMap::new();
-    for row in linked {
-        entries.entry(row.entry_id).or_default().push(Movement {
-            id: row.id,
-            account_id: row.account_id,
-            date: row.date,
-            description: row.description,
-            amount: row.amount,
-        });
-    }
-    Ok(entries
-        .values()
-        .flat_map(|rows| pair(rows))
+    let entry_of: HashMap<i64, i64> = linked.into_iter().collect();
+    Ok(pairs
+        .into_iter()
+        .filter(|p| {
+            entry_of
+                .get(&p.charge_id)
+                .is_some_and(|entry| entry_of.get(&p.refund_id) == Some(entry))
+        })
         .flat_map(|p| [(p.charge_id, -p.net()), (p.refund_id, Decimal::ZERO)])
         .collect())
 }
@@ -169,9 +155,6 @@ pub async fn budget_amounts(
 struct CategorizedLeg {
     id: i64,
     account_id: i64,
-    date: NaiveDate,
-    description: String,
-    amount: Decimal,
     category_id: Option<i64>,
     category_manual: bool,
     category_kind: Option<String>,
@@ -185,24 +168,16 @@ pub async fn take_purchase_category(
     tx_ids: &[i64],
 ) -> sqlx::Result<()> {
     let legs: Vec<CategorizedLeg> = db::query_as(
-        "SELECT t.id, t.account_id, t.date, t.description, t.amount, t.category_id, \
-         t.category_manual, CAST(c.kind AS TEXT) AS category_kind FROM \"transaction\" t \
+        "SELECT t.id, t.account_id, t.category_id, t.category_manual, \
+         CAST(c.kind AS TEXT) AS category_kind FROM \"transaction\" t \
          LEFT JOIN category c ON c.id = t.category_id WHERE t.id = ANY($1) ORDER BY t.id",
     )
     .bind(tx_ids)
     .fetch_all(&mut *tx)
     .await?;
-    let movements: Vec<Movement> = legs
-        .iter()
-        .map(|l| Movement {
-            id: l.id,
-            account_id: l.account_id,
-            date: l.date,
-            description: l.description.clone(),
-            amount: l.amount,
-        })
-        .collect();
-    let pairs = pair(&movements);
+    let account_ids: Vec<i64> = legs.iter().map(|l| l.account_id).collect();
+    let mut pairs = pairs_of_accounts(&mut *tx, &account_ids).await?;
+    pairs.retain(|p| tx_ids.contains(&p.charge_id) && tx_ids.contains(&p.refund_id));
     let Some(category) = legs
         .iter()
         .filter(|l| !pairs.iter().any(|p| p.holds(l.id)))
@@ -259,12 +234,12 @@ pub async fn give_category_back(tx: &mut crate::db::DbTx<'_>, tx_ids: &[i64]) ->
 mod tests {
     use super::*;
 
-    fn row(id: i64, day: u32, amount: i64, cancelled: Option<u32>) -> Movement {
+    fn row(id: i64, day: u32, amount: i64, named: Option<u32>) -> Movement {
         Movement {
             id,
             account_id: 1,
             date: NaiveDate::from_ymd_opt(2025, 3, day).unwrap(),
-            description: cancelled.map_or("Transaction carte : Swile".to_owned(), |d| {
+            description: named.map_or("Transaction carte : Swile".to_owned(), |d| {
                 format!("Annulation de la transaction carte du {d:02}/03/2025 : Swile")
             }),
             amount: Decimal::from(amount),
@@ -279,37 +254,61 @@ mod tests {
     }
 
     #[test]
-    fn a_cancellation_goes_to_the_charge_it_names_not_to_the_one_of_its_day() {
+    fn a_cancellation_names_its_own_day_up_to_five_days_after_the_charge() {
+        for named in [10, 12, 15] {
+            // Booked on the day it names, or the day after.
+            for booked in [named, named + 1] {
+                let rows = [row(1, 10, -50, None), row(2, booked, 43, Some(named))];
+                assert_eq!(ids(&rows), [(1, 2)], "named {named}, booked {booked}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_charge_booked_the_day_after_the_named_day_is_found() {
+        let rows = [row(1, 11, -50, None), row(2, 11, 43, Some(10))];
+        assert_eq!(ids(&rows), [(1, 2)]);
+    }
+
+    #[test]
+    fn a_charge_swile_never_cancelled_shifts_no_pair() {
         let rows = [
-            row(9, 2, -50, None),
-            row(3, 2, 43, Some(1)),
-            row(7, 1, -50, None),
-            row(1, 4, 50, Some(2)),
+            row(1, 8, -50, None),
+            row(2, 10, -50, None),
+            row(3, 11, 50, Some(11)),
+            row(4, 12, -50, None),
+            row(5, 13, 43, Some(13)),
         ];
-        assert_eq!(ids(&rows), [(7, 3), (9, 1)]);
+        assert_eq!(ids(&rows), [(2, 3), (4, 5)]);
+    }
+
+    #[test]
+    fn two_charges_cancelled_the_same_day_each_get_one() {
+        // The ids follow neither order.
+        let rows = [
+            row(9, 10, -50, None),
+            row(3, 11, -50, None),
+            row(5, 12, 43, Some(12)),
+            row(7, 12, 50, Some(12)),
+        ];
+        assert_eq!(ids(&rows), [(3, 5), (9, 7)]);
     }
 
     #[test]
     fn what_cannot_be_told_apart_or_does_not_fit_stays_unpaired() {
-        // Two amounts on the named day.
+        // Two amounts on one day.
         let two = [
             row(1, 1, -50, None),
             row(2, 1, -30, None),
-            row(3, 2, 20, Some(1)),
+            row(3, 2, 20, Some(2)),
         ];
         assert!(ids(&two).is_empty());
-        // No cancellation, a larger one, a late one, one naming another day.
+        // No cancellation, a larger one.
         assert!(ids(&[row(1, 1, -50, None)]).is_empty());
-        assert!(ids(&[row(1, 1, -50, None), row(2, 2, 60, Some(1))]).is_empty());
-        assert!(ids(&[row(1, 1, -50, None), row(2, 12, 40, Some(1))]).is_empty());
-        assert!(ids(&[row(1, 5, -50, None), row(2, 6, 40, Some(1))]).is_empty());
-    }
-
-    #[test]
-    fn a_charge_booked_after_its_date_is_found() {
-        assert_eq!(
-            ids(&[row(1, 3, -50, None), row(2, 5, 43, Some(1))]),
-            [(1, 2)]
-        );
+        assert!(ids(&[row(1, 1, -50, None), row(2, 2, 60, Some(2))]).is_empty());
+        // Six days before the named day, two days after it, or after the cancellation.
+        assert!(ids(&[row(1, 1, -50, None), row(2, 7, 40, Some(7))]).is_empty());
+        assert!(ids(&[row(1, 4, -50, None), row(2, 5, 40, Some(2))]).is_empty());
+        assert!(ids(&[row(1, 3, -50, None), row(2, 2, 40, Some(2))]).is_empty());
     }
 }

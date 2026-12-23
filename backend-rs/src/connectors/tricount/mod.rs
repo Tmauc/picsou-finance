@@ -398,25 +398,22 @@ impl From<swile::Complement> for ComplementDto {
 }
 
 /// Shows a linked charge and its cancellation as one line, at what they cost.
-fn merge_complements(rows: Vec<&LinkedTxRow>) -> Vec<MatchedTransactionDto> {
-    let movements: Vec<swile::Movement> = rows
+fn merge_complements(
+    rows: Vec<&LinkedTxRow>,
+    pairs: &[swile::Complement],
+) -> Vec<MatchedTransactionDto> {
+    let linked = |id: i64| rows.iter().any(|t| t.id == id);
+    let pairs: Vec<&swile::Complement> = pairs
         .iter()
-        .map(|t| swile::Movement {
-            id: t.id,
-            account_id: t.account_id,
-            date: t.date,
-            description: t.description.clone(),
-            amount: t.amount,
-        })
+        .filter(|p| linked(p.charge_id) && linked(p.refund_id))
         .collect();
-    let pairs = swile::pair(&movements);
     rows.into_iter()
         .filter(|t| !pairs.iter().any(|p| p.refund_id == t.id))
         .map(|t| {
             let mut dto = to_matched_tx_dto(t);
             if let Some(pair) = pairs.iter().find(|p| p.charge_id == t.id) {
                 dto.amount = (-pair.net()).normalize();
-                dto.complement = Some((*pair).into());
+                dto.complement = Some((**pair).into());
             }
             dto
         })
@@ -1285,18 +1282,7 @@ async fn load_eligible_candidates(
             .map(|c| (c.id, c))
             .collect();
 
-    let movements: Vec<swile::Movement> = txs
-        .iter()
-        .filter(|tx| !tx.is_manual)
-        .map(|tx| swile::Movement {
-            id: tx.id,
-            account_id: tx.account_id,
-            date: tx.date,
-            description: tx.description.clone(),
-            amount: tx.amount,
-        })
-        .collect();
-    let pairs = swile::pair(&movements);
+    let pairs = swile::pairs_of_accounts(&mut *conn, &eligible_account_ids).await?;
 
     let mut out = Vec::new();
     for tx in txs {
@@ -2462,6 +2448,11 @@ async fn list_entries(
         rows.into_iter().map(|r| (r.id, r)).collect()
     };
 
+    let mut account_ids: Vec<i64> = linked_map.values().map(|t| t.account_id).collect();
+    account_ids.sort_unstable();
+    account_ids.dedup();
+    let pairs = swile::pairs_of_accounts(&mut conn, &account_ids).await?;
+
     let linked_of = |entry_id: i64| {
         links
             .get(&entry_id)
@@ -2528,7 +2519,7 @@ async fn list_entries(
 
     let mut entries = Vec::with_capacity(status_rows.len());
     for entry in status_rows {
-        let linked = merge_complements(linked_of(entry.id).collect());
+        let linked = merge_complements(linked_of(entry.id).collect(), &pairs);
 
         if let Some(q) = search_q.as_deref() {
             let mut haystack = format!("{} {}", entry.description, entry.payer_name);

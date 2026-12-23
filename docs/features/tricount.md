@@ -59,12 +59,17 @@ The best pair must stand out from the next one; otherwise the entry stays in rev
 ### The Swile complement
 
 When the voucher card cannot pay a whole purchase, Swile takes 50.00 from the linked bank card and
-cancels what it did not need 0 to 10 days later: `Transaction carte : Swile`, then `Annulation de la
-transaction carte du DD/MM/YYYY : Swile`. `tricount/swile.rs` pairs them when they are read: same
-account, one cancellation per charge, never larger than it, on the day the cancellation names (or a
-booking up to 3 days later, but before the cancellation). The ids are never used to order them. Two
-charges of that day with different amounts stay unpaired, as does a charge without a cancellation.
-The pairs are not stored, and the date, amount and label of the bank rows never change.
+cancels what it did not need a few days later: `Transaction carte : Swile`, then `Annulation de la
+transaction carte du DD/MM/YYYY : Swile`. The date in that label is **the day of the cancellation**,
+not of the charge; the cancellation is booked that day or the next one.
+
+`tricount/swile.rs` pairs them when they are read. Cancellations are taken in the order of the day they
+name, then of their booking, and each gets the latest free charge of the same account, at least as
+large, booked from 5 days before the named day to 1 day after it, and not after the cancellation. The
+latest one, so that a charge never cancelled does not shift the pairs that follow. Free charges of one
+day with different amounts stay unpaired. The pairs are always read over the whole account, then kept
+where both rows are linked to one entry. They are not stored, and the date, amount and label of the
+bank rows never change.
 
 - **Dialog and suggestions**: the pair is one candidate, under the charge's id, at its net, with both
   amounts below it. A pair at zero is not offered and cannot be linked.
