@@ -806,3 +806,22 @@ async fn an_old_sale_is_spent_in_the_category_of_the_withdrawals() {
         ]
     );
 }
+
+/// The screens find the wallet by this flag: without it none of its buttons shows.
+#[tokio::test]
+async fn the_accounts_say_which_one_is_the_cash_wallet() {
+    let home = Home::new(entries(), &[WITHDRAWAL_1]).await;
+    home.activate().await;
+    let wallet = home.wallet().await;
+    let bank = home.account_of(home.bank[0]).await;
+    let list = home.alice.get("/api/accounts").send().await.json();
+    for account in list.as_array().unwrap() {
+        let is_wallet = account["id"].as_i64() == Some(wallet);
+        assert_eq!(account["isCashWallet"].as_bool(), is_wallet.then_some(true));
+        assert!(account.get("externalAccountId").is_none());
+    }
+    for (id, flag) in [(wallet, Some(true)), (bank, None)] {
+        let account = home.alice.get(&format!("/api/accounts/{id}")).send().await;
+        assert_eq!(account.json()["isCashWallet"].as_bool(), flag);
+    }
+}

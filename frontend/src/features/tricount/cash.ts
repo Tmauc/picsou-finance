@@ -1,7 +1,6 @@
 import { useInvalidatingMutation } from '@/hooks/use-invalidating-mutation'
 import { useAccounts } from '@/features/accounts/hooks'
 import { api } from '@/lib/api-client'
-import { isCashWallet } from '@/lib/cash-wallet'
 import { tricountKeys } from './hooks'
 
 const INVALIDATES = [tricountKeys.all, ['accounts'], ['account'], ['budget']]
@@ -9,7 +8,7 @@ const INVALIDATES = [tricountKeys.all, ['accounts'], ['account'], ['budget']]
 /** The member's own cash wallet, and whether the answer is in. */
 export function useCashWallet() {
   const { data, isSuccess } = useAccounts()
-  return { wallet: data?.find(isCashWallet), isLoaded: isSuccess }
+  return { wallet: data?.find((account) => account.isCashWallet), isLoaded: isSuccess }
 }
 
 export function useActivateCashWallet() {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isCashWallet, isWithdrawalLabel } from './cash-wallet'
+import { isWithdrawalLabel } from './cash-wallet'
 import { formatApiError } from './errors'
 
 describe('cash wallet', () => {
@@ -9,11 +9,6 @@ describe('cash wallet', () => {
     for (const label of ['PayPal — Retrait solde (NOM)', 'VIR RETRAIT LIVRET', 'FRAIS RETRAIT DAB']) {
       expect(isWithdrawalLabel(label)).toBe(false)
     }
-  })
-
-  it('knows the wallet by its marker', () => {
-    expect(isCashWallet({ externalAccountId: 'picsou:cash:2024-10-06:2026-12-23' })).toBe(true)
-    expect(isCashWallet({ externalAccountId: null })).toBe(false)
   })
 
   it('says a refusal of the server in the reader\'s language', () => {

@@ -76,6 +76,9 @@ pub struct AccountResponse {
     /// sync provenance so the frontend does not rely on the user-editable provider label.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_insurer_contract: bool,
+    /// True for the « Liquide » cash wallet; omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_cash_wallet: bool,
     /// True when the member can switch this synced Enable Banking cash-ledger account to manual
     /// management (#560); omitted when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -127,6 +130,7 @@ impl AccountResponse {
             tracked_isin: a.tracked_isin.clone(),
             tracked_ticker: None,
             is_insurer_contract: crate::ledger::providers::is_insurer_contract(a),
+            is_cash_wallet: crate::connectors::tricount::cash::is_wallet(a),
             can_take_over: a.can_be_taken_over(),
             dashboard_pinned: false,
         }
