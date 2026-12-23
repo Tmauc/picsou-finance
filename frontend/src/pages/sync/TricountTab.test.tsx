@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { sortGaps } from '@/features/tricount/gaps'
+import { correctionOf, sortGaps } from '@/features/tricount/gaps'
 import { TricountTab } from './TricountTab'
 import type {
   TricountConnection,
@@ -975,5 +975,56 @@ describe('TricountTab', () => {
     await waitFor(() =>
       expect(mocks.matchMutateAsync).toHaveBeenCalledWith({ entryId: 77, transactionIds: [301] }),
     )
+  })
+
+  it('shows a payment shared between expenses, and offers a linked one with what is left', async () => {
+    mocks.cashWallet = { id: 9 }
+    mocks.connections = [{
+      id: 1, title: 'Home', currency: 'EUR', selfAlias: 'Alice', autoNeutralizeSettlements: true,
+      matchedCount: 1, coPayerImportedCount: 0, needsReviewCount: 1, settlementCount: 0, ignoredCount: 0,
+    }]
+    const payment = {
+      id: 201, accountId: 3, accountName: 'Bank', date: '2025-12-10',
+      description: 'CB AMAZON', amount: -28.97, currency: 'EUR',
+    }
+    const amazon = { entryId: 40, description: 'Amazon', totalAmount: 16.5, currency: 'EUR' }
+    const counts = { all: 2, needsReview: 1, matched: 1, coPayerImported: 0, settlement: 0, ignored: 0, gaps: 1 }
+    const paid = {
+      id: 41, externalUuid: 'b', entryDate: '2025-12-10', entryType: 'NORMAL', description: 'Cable',
+      payerName: 'Alice', totalAmount: 12, currency: 'EUR', selfShare: 6, otherShare: 6,
+      candidates: [],
+    }
+    mocks.entriesByStatus.NEEDS_REVIEW = {
+      counts, gapSummary: NO_GAPS,
+      entries: [{ ...paid, matchStatus: 'NEEDS_REVIEW', matchedTransactions: [] }],
+    }
+    mocks.entriesByStatus.MATCHED = {
+      counts, gapSummary: NO_GAPS,
+      entries: [{
+        ...paid, matchStatus: 'MATCHED_MANUAL', matchedTransactions: [payment], sharedWith: [amazon],
+        gap: { bankAmount: 28.97, amount: -0.47, balanceImpact: -0.37, tricountAmount: 28.5 },
+      }],
+    }
+    mocks.candidates = [{
+      ...payment, transactionId: 201, score: 90, resultingPersonalSharePercent: 22.33,
+      resultingPersonalAmount: -6.47, linkedTo: [amazon], remainingAmount: 12.47,
+    }]
+    render(<TricountTab />)
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.toggle:1' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.searchMatchAction' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(/links\.linkedTo/)).toBeInTheDocument()
+    expect(dialog.getByText(/links\.leftOver/)).toBeInTheDocument()
+    fireEvent.click(dialog.getByRole('button', { name: 'sync.tricount.links.add' }))
+    // 12.00 less what the payment leaves after Amazon: 12.47, not 28.97.
+    expect(dialog.getByText(/links\.exceeds/).textContent).toMatch(/0[.,]47/)
+    fireEvent.click(dialog.getByRole('button', { name: 'common.cancel' }))
+
+    const matched = screen.getByRole('tab', { name: 'sync.tricount.entries.tabMatched:1' })
+    fireEvent.mouseDown(matched)
+    fireEvent.click(matched)
+    expect(screen.getByText('sync.tricount.links.sharedWith')).toBeInTheDocument()
+    expect(correctionOf(mocks.entriesByStatus.MATCHED.entries[0])).toBeUndefined()
   })
 })

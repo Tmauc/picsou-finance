@@ -27,6 +27,10 @@
         "CASH_WITHDRAWAL_LINKED": "This withdrawal is in the cash wallet: use “Paid in cash”.",
         "CASH_WITHDRAWAL_SHARE": "This withdrawal is in the cash wallet: set the share on the wallet’s lines.",
         "CASH_NO_EXCHANGE_RATE": "No exchange rate for this currency: try again later."
+      },
+      "tricount": {
+        "TRICOUNT_SHARED_PAYMENT": "This payment is shared between several expenses: the bank amount cannot be applied to one of them, and cash cannot complete it.",
+        "TRICOUNT_CASH_NOT_SHARED": "A withdrawal or a cash wallet line pays only one expense."
       }
     },
     "dateHint": "dd/mm/yyyy",
@@ -2375,7 +2379,10 @@
         "exactComplement": "Exact complement",
         "complementAction": "Complement",
         "bankTotal": "Bank total",
-        "swileComplement": "Swile top-up: {{amount}}"
+        "swileComplement": "Swile top-up: {{amount}}",
+        "linkedTo": "Already linked to: {{list}}",
+        "leftOver": "Left: {{amount}}",
+        "sharedWith": "Payment shared with: {{list}}"
       },
       "household": {
         "title": "Household Tricounts available",

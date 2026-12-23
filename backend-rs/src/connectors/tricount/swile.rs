@@ -134,9 +134,10 @@ pub async fn pairs_of_accounts(
     account_ids: &[i64],
 ) -> sqlx::Result<Vec<Complement>> {
     let rows: Vec<Movement> = db::query_as(
-        "SELECT t.id, t.account_id, t.date, t.description, t.amount, l.entry_id \
+        "SELECT t.id, t.account_id, t.date, t.description, t.amount, \
+         (SELECT MIN(l.entry_id) FROM tricount_entry_transaction l \
+          WHERE l.transaction_id = t.id) AS entry_id \
          FROM \"transaction\" t \
-         LEFT JOIN tricount_entry_transaction l ON l.transaction_id = t.id \
          WHERE t.account_id = ANY($1) AND LOWER(t.description) LIKE '%swile%'",
     )
     .bind(account_ids)
@@ -160,13 +161,14 @@ pub async fn budget_amounts(db: &Db, account_ids: &[i64]) -> sqlx::Result<HashMa
     .bind(&ids)
     .fetch_all(db)
     .await?;
-    let entry_of: HashMap<i64, i64> = linked.into_iter().collect();
+    // A shared payment has a link per expense.
+    let links: HashSet<(i64, i64)> = linked.iter().copied().collect();
     Ok(pairs
         .into_iter()
         .filter(|p| {
-            entry_of
-                .get(&p.charge_id)
-                .is_some_and(|entry| entry_of.get(&p.refund_id) == Some(entry))
+            linked
+                .iter()
+                .any(|(tx, entry)| *tx == p.charge_id && links.contains(&(p.refund_id, *entry)))
         })
         .flat_map(|p| [(p.charge_id, -p.net()), (p.refund_id, Decimal::ZERO)])
         .collect())
@@ -234,7 +236,8 @@ pub async fn take_purchase_category(
 pub async fn give_category_back(tx: &mut crate::db::DbTx<'_>, tx_ids: &[i64]) -> sqlx::Result<()> {
     db::query(
         "UPDATE \"transaction\" SET category_id = (SELECT l.category_before \
-         FROM tricount_entry_transaction l WHERE l.transaction_id = \"transaction\".id) \
+         FROM tricount_entry_transaction l WHERE l.transaction_id = \"transaction\".id \
+         AND l.category_taken = true ORDER BY l.entry_id LIMIT 1) \
          WHERE id = ANY($1) AND category_manual = false AND id IN \
          (SELECT transaction_id FROM tricount_entry_transaction WHERE category_taken = true)",
     )

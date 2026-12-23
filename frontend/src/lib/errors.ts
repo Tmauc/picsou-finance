@@ -272,6 +272,7 @@ export function formatApiError(err: unknown, t: TFunc, fallbackKey = 'common.err
 
   const problem = getErrorCode(err)
   if (problem?.startsWith('CASH_')) return t(`common.errors.cash.${problem}`)
+  if (problem?.startsWith('TRICOUNT_')) return t(`common.errors.tricount.${problem}`)
 
   const safe = safeBackendMessage(err)
   if (safe) return safe

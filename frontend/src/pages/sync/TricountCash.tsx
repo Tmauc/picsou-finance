@@ -19,7 +19,8 @@ export function CashButton({ entry, disabled }: { entry: TricountEntryDetail; di
     entry.matchStatus === 'NEEDS_REVIEW' ||
     (linked.some((tx) => isWithdrawalLabel(tx.description)) &&
       !linked.some((tx) => tx.accountId === wallet?.id))
-  if (!wallet || !offered) return null
+  // Cash never completes a payment shared between expenses.
+  if (!wallet || !offered || entry.sharedWith?.length) return null
 
   async function handleClick() {
     try {

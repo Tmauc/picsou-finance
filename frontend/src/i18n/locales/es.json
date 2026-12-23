@@ -26,6 +26,10 @@
         "CASH_WITHDRAWAL_LINKED": "Esta retirada está en la hucha: use «Pagado en efectivo».",
         "CASH_WITHDRAWAL_SHARE": "Esta retirada está en la hucha: ajuste la parte en las líneas de la hucha.",
         "CASH_NO_EXCHANGE_RATE": "No hay tipo de cambio para esta moneda: vuelva a intentarlo más tarde."
+      },
+      "tricount": {
+        "TRICOUNT_SHARED_PAYMENT": "Este pago se reparte entre varios gastos: no se puede aplicar el importe del banco a uno solo ni completarlo en efectivo.",
+        "TRICOUNT_CASH_NOT_SHARED": "Una retirada o una línea de la hucha de efectivo paga un solo gasto."
       }
     },
     "dateHint": "dd/mm/aaaa",
@@ -1792,7 +1796,10 @@
         "exactComplement": "Complemento exacto",
         "complementAction": "Complemento",
         "bankTotal": "Total banco",
-        "swileComplement": "Complemento Swile: {{amount}}"
+        "swileComplement": "Complemento Swile: {{amount}}",
+        "linkedTo": "Ya vinculado a: {{list}}",
+        "leftOver": "Resto: {{amount}}",
+        "sharedWith": "Pago compartido con: {{list}}"
       },
       "household": {
         "title": "Tricounts del hogar disponibles",

@@ -3136,6 +3136,18 @@ export interface TricountReviewCandidate {
   complement?: TricountComplement | null
   resultingPersonalSharePercent: number
   resultingPersonalAmount: number
+  /** The expenses this transaction already pays: it can pay this one too. */
+  linkedTo?: TricountSharedEntry[]
+  /** In euros, what those expenses leave of the payment. */
+  remainingAmount?: number | null
+}
+
+/** An expense paid by the same payment. */
+export interface TricountSharedEntry {
+  entryId: number
+  description: string
+  totalAmount: number
+  currency: string
 }
 
 export type TricountEntryStatusFilter =
@@ -3167,6 +3179,8 @@ export interface TricountMatchedTransaction {
   currency: string
   personalSharePercent?: number | null
   complement?: TricountComplement | null
+  /** The other expenses this transaction pays. */
+  sharedWith?: TricountSharedEntry[]
 }
 
 export interface TricountEntryCounts {
@@ -3186,6 +3200,8 @@ export interface TricountAmountGap {
   amount: number
   /** What the gap adds to the couple balance: above zero in the member's favour. */
   balanceImpact: number
+  /** Set for a shared payment: what all its expenses add up to, in euros. */
+  tricountAmount?: number | null
 }
 
 export interface TricountEntryDetail {
@@ -3204,6 +3220,8 @@ export interface TricountEntryDetail {
   /** Every transaction linked to the entry. */
   matchedTransactions: TricountMatchedTransaction[]
   gap?: TricountAmountGap | null
+  /** The other expenses paid by the same payment. */
+  sharedWith?: TricountSharedEntry[]
   candidates: TricountReviewCandidate[]
 }
 

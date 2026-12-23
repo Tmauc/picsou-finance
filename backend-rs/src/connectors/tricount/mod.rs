@@ -4,6 +4,7 @@
 pub mod cash;
 pub mod client;
 pub mod matching;
+pub mod shared;
 pub mod swile;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -24,7 +25,7 @@ use crate::ledger::decimal::{HALF_UP, set_scale};
 use crate::ledger::model::{AccountType, Category, CategoryKind, NewTransaction, Transaction};
 use crate::ledger::prices::{PriceNeeds, PriceRead};
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
-use crate::ledger::{access, accounts, categorize, transactions};
+use crate::ledger::{access, accounts, categorize, members, transactions};
 use crate::routes::Routes;
 
 use self::client::{
@@ -380,6 +381,9 @@ struct MatchedTransactionDto {
     personal_share_percent: Option<Decimal>,
     /// Set on a Swile charge shown with its cancellation: `amount` is then the net of the two.
     complement: Option<ComplementDto>,
+    /// The other expenses this transaction pays.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    shared_with: Vec<SharedEntryDto>,
 }
 
 /// The two bank rows behind a Swile complement, both positive.
@@ -448,6 +452,10 @@ struct AmountGapDto {
     /// What the gap adds to the couple balance: above zero in the member's favour.
     #[serde(with = "rust_decimal::serde::arbitrary_precision")]
     balance_impact: Decimal,
+    /// Set for a shared payment: what all its expenses add up to. The gap is that of the group,
+    /// carried by its first expense.
+    #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
+    tricount_amount: Option<Decimal>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -506,6 +514,9 @@ struct EntryDetailDto {
     split_transaction: Option<MatchedTransactionDto>,
     /// Present on a linked entry whose amount is not the one the bank shows.
     gap: Option<AmountGapDto>,
+    /// The other expenses paid by the same payment.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    shared_with: Vec<SharedEntryDto>,
     candidates: Vec<ReviewCandidateDto>,
 }
 
@@ -595,6 +606,47 @@ struct ReviewCandidateDto {
     resulting_personal_share_percent: Decimal,
     #[serde(with = "rust_decimal::serde::arbitrary_precision")]
     resulting_personal_amount: Decimal,
+    /// The expenses this transaction already pays: it can pay this one too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    linked_to: Vec<SharedEntryDto>,
+    /// In euros, what those expenses leave of the payment.
+    #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
+    remaining_amount: Option<Decimal>,
+}
+
+/// An expense paid by the same payment.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedEntryDto {
+    entry_id: i64,
+    description: String,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    total_amount: Decimal,
+    currency: String,
+}
+
+/// The other entries of the group, in the order of their date.
+fn shared_entries(
+    group: &shared::Group,
+    terms: &HashMap<i64, shared::Terms>,
+    entry_id: i64,
+) -> Vec<SharedEntryDto> {
+    let mut others: Vec<&shared::Terms> = group
+        .entry_ids
+        .iter()
+        .filter(|id| **id != entry_id)
+        .filter_map(|id| terms.get(id))
+        .collect();
+    others.sort_by_key(|t| (t.entry_date, t.id));
+    others
+        .into_iter()
+        .map(|t| SharedEntryDto {
+            entry_id: t.id,
+            description: t.description.clone(),
+            total_amount: t.total_amount.normalize(),
+            currency: t.currency.clone(),
+        })
+        .collect()
 }
 
 #[serde_with::skip_serializing_none]
@@ -1289,13 +1341,17 @@ async fn load_eligible_candidates(
             .collect();
 
     let pairs = swile::pairs_of_accounts(&mut *conn, &eligible_account_ids).await?;
+    let others = shared::linked_by_others(&mut *conn, member_id).await?;
 
     let mut out = Vec::new();
     for tx in txs {
         if tx.amount.is_zero() {
             continue;
         }
-        if already_linked_tx_ids.contains(&tx.id) || credited.contains(&tx.id) {
+        if already_linked_tx_ids.contains(&tx.id)
+            || others.contains(&tx.id)
+            || credited.contains(&tx.id)
+        {
             continue;
         }
         // The wallet's computed rows are no payment: only what the member typed there is.
@@ -1375,9 +1431,13 @@ async fn load_settlement_candidates(
     .fetch_all(&mut *conn)
     .await?;
 
+    let others = shared::linked_by_others(&mut *conn, member_id).await?;
     let mut pool = Vec::with_capacity(rows.len());
     for row in rows {
-        if row.amount.is_zero() || already_linked_tx_ids.contains(&row.id) {
+        if row.amount.is_zero()
+            || already_linked_tx_ids.contains(&row.id)
+            || others.contains(&row.id)
+        {
             continue;
         }
         let abs_eur = to_eur(prices, today, row.amount.abs(), &row.native_currency).await;
@@ -1574,6 +1634,8 @@ fn review_candidate(
         } else {
             personal
         },
+        linked_to: Vec::new(),
+        remaining_amount: None,
     }
 }
 
@@ -1615,49 +1677,63 @@ pub async fn delete_void_transactions(
     let now = state.clock.now();
     let prices = &*state.ledger.prices;
 
-    // Read and converted before the write transaction (SQLite one-writer rule).
+    // The rates are read before the write transaction (SQLite one-writer rule).
+    cash::prefetch(state, member_id).await?;
     let mut conn = state.db.pool_handle();
+    let links = links_of_member(&mut conn, member_id).await?;
+    let terms = shared::terms_of_member(&mut conn, member_id).await?;
+    let mut after = links.clone();
+    let mut affected = HashSet::new();
+    let mut prior = HashMap::new();
     let mut freed = Vec::new();
-    for (entry_id, old) in links_of_member(&mut conn, member_id).await? {
-        if !old.iter().any(|id| void.contains(id)) {
+    for group in shared::groups(&links) {
+        if !group.tx_ids.iter().any(|id| void.contains(id)) {
             continue;
         }
-        let entry = load_member_entry(&mut conn, entry_id, member_id).await?;
-        let mut left: Vec<i64> = old
-            .iter()
-            .copied()
-            .filter(|id| !void.contains(id))
-            .collect();
-        let other_eur = to_eur(prices, today, entry.other_share, &entry.currency).await;
-        let old_share = if entry.match_status == "MATCHED_MANUAL" {
-            let legs = load_legs(&mut conn, &old).await?;
-            Some(share_of_legs(prices, today, &legs, other_eur).await)
-        } else {
-            None
+        affected.extend(group.tx_ids.iter().copied());
+        let manual = |id: &i64| {
+            terms
+                .get(id)
+                .is_some_and(|t| t.match_status == "MATCHED_MANUAL")
         };
-        let legs = load_legs(&mut conn, &left).await?;
-        let share = share_of_legs(prices, today, &legs, other_eur).await;
-        let automatic = matches!(
-            entry.match_status.as_str(),
-            "MATCHED_EXACT" | "MATCHED_FUZZY"
-        );
-        if automatic {
-            left.clear();
+        if group.entry_ids.iter().any(manual) {
+            let (_, share) =
+                shared::share_of_group(&mut conn, prices, today, &terms, &group).await?;
+            prior.extend(group.tx_ids.iter().map(|id| (*id, share)));
         }
-        freed.push((entry, old, left, legs, automatic, old_share, share));
+        for entry_id in group.entry_ids {
+            let Some(left) = after.get_mut(&entry_id) else {
+                continue;
+            };
+            if !left.iter().any(|id| void.contains(id)) {
+                continue;
+            }
+            let status = terms.get(&entry_id).map_or("", |t| t.match_status.as_str());
+            if matches!(status, "MATCHED_EXACT" | "MATCHED_FUZZY") {
+                left.clear();
+            } else {
+                left.retain(|id| !void.contains(id));
+            }
+            freed.push((entry_id, left.clone(), Role::of_status(status)));
+        }
     }
+    // What no entry holds any more counts in full again.
+    let held: HashSet<i64> = after.values().flatten().copied().collect();
+    let released: Vec<i64> = affected
+        .iter()
+        .copied()
+        .filter(|id| !held.contains(id) && !void.contains(id))
+        .collect();
+    let released = load_legs(&mut conn, &released).await?;
 
     let mut tx = state.db.begin().await?;
-    for (entry, old, left, legs, automatic, old_share, share) in freed {
-        swile::give_category_back(&mut tx, &old).await?;
-        if Role::of_status(&entry.match_status) == Role::SelfPaid {
-            if automatic {
-                release_legs(&mut tx, legs.iter(), None).await?;
-            } else {
-                for leg in legs.iter().filter(|leg| !leg.is_typed(old_share)) {
-                    set_link_share(&mut tx, leg.id, share).await?;
-                }
-            }
+    let touched: Vec<i64> = affected.iter().copied().collect();
+    swile::give_category_back(&mut tx, &touched).await?;
+    for leg in &released {
+        release_legs(&mut tx, std::iter::once(leg), prior.get(&leg.id).copied()).await?;
+    }
+    for (entry_id, left, role) in freed {
+        if role == Role::SelfPaid {
             let (status, score) = if left.is_empty() {
                 ("NEEDS_REVIEW", None)
             } else {
@@ -1667,18 +1743,22 @@ pub async fn delete_void_transactions(
                 "UPDATE tricount_entry SET match_status = $2, match_score = $3, updated_at = $4 \
                  WHERE id = $1",
             )
-            .bind(entry.id)
+            .bind(entry_id)
             .bind(status)
             .bind(score)
             .bind(now)
             .execute(&mut tx)
             .await?;
         }
-        set_links(&mut tx, entry.id, &left, now).await?;
+        set_links(&mut tx, entry_id, &left, now).await?;
     }
     for id in void {
         transactions::delete(&mut tx, *id).await?;
     }
+    shared::reweigh(&mut tx, prices, today, member_id, &prior, |g| {
+        g.tx_ids.iter().any(|id| affected.contains(id))
+    })
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -1781,22 +1861,34 @@ async fn apply_registry_sync(
     };
 
     // Load unlinked candidate bank transfers for settlement neutralization (both inflows and outflows).
-    let settlement_candidates: Vec<SettlementCandidate> = if conn_row.auto_neutralize_settlements {
-        load_settlement_candidates(
-            &mut read_conn,
-            prices,
-            today,
-            conn_row.member_id,
-            conn_row.budget_account_id,
-            &linked_tx_ids,
-        )
-        .await?
-    } else {
-        Vec::new()
-    };
+    let mut settlement_candidates: Vec<SettlementCandidate> =
+        if conn_row.auto_neutralize_settlements {
+            load_settlement_candidates(
+                &mut read_conn,
+                prices,
+                today,
+                conn_row.member_id,
+                conn_row.budget_account_id,
+                &linked_tx_ids,
+            )
+            .await?
+        } else {
+            Vec::new()
+        };
+
+    cash::prefetch(state, conn_row.member_id).await?;
 
     // Open write transaction to apply all updates atomically.
     let mut tx = state.db.begin().await?;
+    // A link made while this sync was reading must not be shared by it.
+    members::lock(&mut tx, conn_row.member_id).await?;
+    let taken_since: HashSet<i64> = links_of_member(&mut tx, conn_row.member_id)
+        .await?
+        .into_values()
+        .flatten()
+        .collect();
+    candidates.retain(|c| !taken_since.contains(&c.tx_id));
+    settlement_candidates.retain(|c| !taken_since.contains(&c.tx_id));
 
     // Ensure budget account exists (or recreate if deleted/missing).
     let budget_account_id = match conn_row.budget_account_id {
@@ -1871,6 +1963,7 @@ async fn apply_registry_sync(
     // Undo what an entry did once it left the Tricount, or once an edit gave it another role. Its
     // transactions are candidates again from the next sync. No entry at all is an unusable answer
     // rather than a Tricount emptied on purpose: nothing is undone then.
+    let mut released: HashSet<i64> = HashSet::new();
     if !prepared.is_empty() {
         let roles: HashMap<&str, Role> = prepared
             .iter()
@@ -1885,6 +1978,7 @@ async fn apply_registry_sync(
             }
             let linked = links.remove(&prev.id).unwrap_or_default();
             release_transactions(&mut tx, prev, &linked, prices, today).await?;
+            released.extend(linked);
             if role.is_none() {
                 gone.push(prev.id);
                 continue;
@@ -2280,6 +2374,18 @@ async fn apply_registry_sync(
         matched_fuzzy += 1;
     }
 
+    // A shared payment is weighed over all its expenses, this Tricount's or not. The sync itself
+    // never shares one: the candidates leave out what is linked.
+    shared::reweigh(
+        &mut tx,
+        prices,
+        today,
+        conn_row.member_id,
+        &HashMap::new(),
+        |g| g.entry_ids.len() > 1 || g.tx_ids.iter().any(|id| released.contains(id)),
+    )
+    .await?;
+
     // Update connection metadata and last_synced_at.
     let updated_row: ConnectionRow = db::query_as(
         "UPDATE tricount_connection \
@@ -2496,6 +2602,7 @@ fn amount_gap(
     }
     let part = set_scale(gap * other_share_eur / total_eur, 2, HALF_UP);
     Some(AmountGapDto {
+        tricount_amount: None,
         bank_amount: bank_eur,
         amount: gap,
         balance_impact: if entry_type.eq_ignore_ascii_case("INCOME") {
@@ -2561,11 +2668,17 @@ async fn list_entries(
 
     // Every linked transaction in one query: the gaps are counted whatever the filter.
     let links = links_of_member(&mut conn, auth.member_id).await?;
+    let terms = shared::terms_of_member(&mut conn, auth.member_id).await?;
+    let groups = shared::groups(&links);
+    let group_of: HashMap<i64, &shared::Group> = groups
+        .iter()
+        .flat_map(|g| g.entry_ids.iter().map(move |id| (*id, g)))
+        .collect();
+    // A shared payment brings the transactions of the other expenses with it.
     let linked_ids: Vec<i64> = all_rows
         .iter()
-        .filter_map(|r| links.get(&r.id))
-        .flatten()
-        .copied()
+        .filter_map(|r| group_of.get(&r.id))
+        .flat_map(|g| g.tx_ids.iter().copied())
         .collect();
     let linked_map: HashMap<i64, LinkedTxRow> = if linked_ids.is_empty() {
         HashMap::new()
@@ -2603,14 +2716,29 @@ async fn list_entries(
         if Role::of_status(&r.match_status) != Role::SelfPaid || linked_of(r.id).next().is_none() {
             continue;
         }
+        let Some(group) = group_of.get(&r.id) else {
+            continue;
+        };
+        let members = || group.entry_ids.iter().filter_map(|id| terms.get(id));
+        // One gap for a shared payment, on its first expense.
+        let first = members().min_by_key(|t| (t.entry_date, t.id)).map(|t| t.id);
+        if first != Some(r.id) {
+            continue;
+        }
         let mut bank_eur = Decimal::ZERO;
-        for leg in linked_of(r.id) {
+        for leg in group.tx_ids.iter().filter_map(|id| linked_map.get(id)) {
             bank_eur += signed_eur(prices, today, leg.amount, &leg.native_currency).await;
         }
         let bank_eur = bank_eur.abs();
-        let total_eur = to_eur(prices, today, r.total_amount, &r.currency).await;
-        let other_eur = to_eur(prices, today, r.other_share, &r.currency).await;
-        if let Some(gap) = amount_gap(&r.entry_type, total_eur, other_eur, bank_eur) {
+        let mut total_eur = Decimal::ZERO;
+        let mut other_eur = Decimal::ZERO;
+        for t in members() {
+            total_eur += to_eur(prices, today, t.total_amount, &t.currency).await;
+            other_eur += to_eur(prices, today, t.other_share, &t.currency).await;
+        }
+        if let Some(mut gap) = amount_gap(&r.entry_type, total_eur, other_eur, bank_eur) {
+            gap.tricount_amount =
+                (group.entry_ids.len() > 1).then(|| set_scale(total_eur, 2, HALF_UP));
             counts.gaps += 1;
             gap_summary.all.add(&gap);
             if gap.amount > Decimal::ZERO {
@@ -2655,7 +2783,18 @@ async fn list_entries(
 
     let mut entries = Vec::with_capacity(status_rows.len());
     for entry in status_rows {
-        let linked = merge_complements(linked_of(entry.id).collect(), &pairs);
+        let mut linked = merge_complements(linked_of(entry.id).collect(), &pairs);
+        for mt in &mut linked {
+            let holders = shared::Group {
+                entry_ids: links
+                    .iter()
+                    .filter(|(_, txs)| txs.contains(&mt.id))
+                    .map(|(id, _)| *id)
+                    .collect(),
+                tx_ids: Vec::new(),
+            };
+            mt.shared_with = shared_entries(&holders, &terms, entry.id);
+        }
 
         if let Some(q) = search_q.as_deref() {
             let mut haystack = format!("{} {}", entry.description, entry.payer_name);
@@ -2711,6 +2850,10 @@ async fn list_entries(
             split_transaction: linked.get(1).cloned(),
             matched_transactions: linked,
             gap: gaps.remove(&entry.id),
+            shared_with: group_of
+                .get(&entry.id)
+                .map(|g| shared_entries(g, &terms, entry.id))
+                .unwrap_or_default(),
             candidates: entry_cands,
         });
     }
@@ -2810,6 +2953,7 @@ fn to_matched_tx_dto(t: &LinkedTxRow) -> MatchedTransactionDto {
         currency: t.native_currency.clone(),
         personal_share_percent: t.personal_share_percent.map(|d| d.normalize()),
         complement: None,
+        shared_with: Vec::new(),
     }
 }
 
@@ -3049,21 +3193,40 @@ async fn entry_candidates(
     let mut conn = state.db.pool_handle();
 
     let entry = load_member_entry(&mut conn, entry_id, auth.member_id).await?;
+    let terms = shared::terms_of_member(&mut conn, auth.member_id).await?;
     let mut links = links_of_member(&mut conn, auth.member_id).await?;
+    let groups = shared::groups(&links);
     let linked = links.remove(&entry.id).unwrap_or_default();
-    // A transaction another entry explains is no candidate; one of this entry is, see below.
-    let other_linked_ids: HashSet<i64> = links.into_values().flatten().collect();
+    // A transaction another entry explains is no candidate, unless the member searches for it to
+    // share it between expenses. One of this entry is a candidate, see below.
+    let shares_payments =
+        search_q.is_some() && terms.get(&entry.id).is_some_and(shared::Terms::may_share);
+    let others_linked: HashSet<i64> = links.values().flatten().copied().collect();
+    let excluded: HashSet<i64> = links
+        .iter()
+        .filter(|(id, _)| !(shares_payments && terms.get(id).is_some_and(shared::Terms::may_share)))
+        .flat_map(|(_, txs)| txs.iter().copied())
+        .filter(|id| !linked.contains(id))
+        .collect();
 
-    let candidates = load_eligible_candidates(
+    let mut candidates = load_eligible_candidates(
         &mut conn,
         prices,
         today,
         auth.member_id,
         entry.budget_account_id,
-        &other_linked_ids,
+        &excluded,
     )
     .await?;
-    let candidates = candidates_for(&entry.entry_type, &candidates);
+    candidates = candidates_for(&entry.entry_type, &candidates);
+    // Cash pays one expense only: neither side of such a share is offered.
+    let (wallet, _) = cash::converted(&mut conn, auth.member_id).await?;
+    let holds_cash = shared::holds_cash(&mut conn, wallet, &linked).await?;
+    candidates.retain(|c| {
+        !others_linked.contains(&c.tx_id)
+            || linked.contains(&c.tx_id)
+            || !(holds_cash || Some(c.account_id) == wallet || cash::is_withdrawal(&c.description))
+    });
 
     let total_eur = to_eur(prices, today, entry.total_amount, &entry.currency).await;
     let other_eur = to_eur(prices, today, entry.other_share, &entry.currency).await;
@@ -3075,7 +3238,18 @@ async fn entry_candidates(
             .map(|c| c.abs_amount_eur)
             .sum(),
     };
-    let missing_eur = total_eur - covered_eur;
+    // What the other expenses of a shared payment take out of what is chosen.
+    let mut taken_by_others = Decimal::ZERO;
+    let own_group = groups.iter().find(|g| g.entry_ids.contains(&entry.id));
+    for other in own_group
+        .iter()
+        .flat_map(|g| &g.entry_ids)
+        .filter(|id| **id != entry.id)
+        .filter_map(|id| terms.get(id))
+    {
+        taken_by_others += to_eur(prices, today, other.total_amount, &other.currency).await;
+    }
+    let missing_eur = total_eur - (covered_eur - taken_by_others);
     let target_eur = if missing_eur < GAP_THRESHOLD {
         total_eur
     } else {
@@ -3145,6 +3319,54 @@ async fn entry_candidates(
     // Those already linked to this entry are listed with the entry.
     out.retain(|c| !linked.contains(&c.transaction_id) || covered.is_some());
 
+    // A candidate another expense holds is weighed over its whole group.
+    for candidate in &mut out {
+        let id = candidate.transaction_id;
+        let Some(group) = groups
+            .iter()
+            .find(|g| g.tx_ids.contains(&id) && g.entry_ids.iter().any(|e| *e != entry.id))
+        else {
+            continue;
+        };
+        let mut other = other_eur;
+        let joined = groups
+            .iter()
+            .filter(|g| g.tx_ids.contains(&id) || g.entry_ids.contains(&entry.id))
+            .flat_map(|g| &g.entry_ids)
+            .filter(|e| **e != entry.id)
+            .filter_map(|e| terms.get(e));
+        for t in joined {
+            other += to_eur(prices, today, t.other_share, &t.currency).await;
+        }
+        let mut total = Decimal::ZERO;
+        let mut extra = Decimal::ZERO;
+        for leg in load_legs(&mut conn, &group.tx_ids).await? {
+            let eur = signed_eur(prices, today, leg.amount, &leg.native_currency).await;
+            total += eur;
+            if leg.id != id && !linked.contains(&leg.id) {
+                extra += eur;
+            }
+        }
+        let mut claimed = Decimal::ZERO;
+        for t in group
+            .entry_ids
+            .iter()
+            .filter(|e| **e != entry.id)
+            .filter_map(|e| terms.get(e))
+        {
+            claimed += to_eur(prices, today, t.total_amount, &t.currency).await;
+        }
+        let Some(bank) = candidates.iter().find(|c| c.tx_id == id) else {
+            continue;
+        };
+        let weighed = review_candidate(bank, candidate.score, other, covered_eur + extra.abs());
+        *candidate = ReviewCandidateDto {
+            linked_to: shared_entries(group, &terms, entry.id),
+            remaining_amount: Some(set_scale(total.abs() - claimed, 2, HALF_UP)),
+            ..weighed
+        };
+    }
+
     Ok(axum::Json(out))
 }
 
@@ -3185,13 +3407,26 @@ async fn relink(
     let now = state.clock.now();
     let prices = &*state.ledger.prices;
 
-    // Read and converted before the write transaction (SQLite one-writer rule).
+    // The rates are read before the write transaction (SQLite one-writer rule).
+    cash::prefetch(state, member_id).await?;
     let mut conn = state.db.pool_handle();
     let entry = load_member_entry(&mut conn, entry_id, member_id).await?;
     require_self_paid(&entry.match_status)?;
+    let terms = shared::terms_of_member(&mut conn, member_id).await?;
     let mut links = links_of_member(&mut conn, member_id).await?;
+    let old_group = shared::groups(&links)
+        .into_iter()
+        .find(|g| g.entry_ids.contains(&entry.id));
     let old = links.remove(&entry.id).unwrap_or_default();
-    let taken: HashSet<i64> = links.into_values().flatten().collect();
+    let taken: HashSet<i64> = links.values().flatten().copied().collect();
+    // Held by an entry that cannot share it, or by any when this one cannot.
+    let may_share = terms.get(&entry.id).is_some_and(shared::Terms::may_share);
+    let blocked: HashSet<i64> = links
+        .iter()
+        .filter(|(id, _)| !may_share || !terms.get(id).is_some_and(shared::Terms::may_share))
+        .flat_map(|(_, txs)| txs.iter().copied())
+        .chain(shared::linked_by_others(&mut conn, member_id).await?)
+        .collect();
 
     let is_ignored = matches!(change, LinkChange::Ignore);
     let removed_id = match change {
@@ -3275,36 +3510,68 @@ async fn relink(
                 "An expense is linked to a debit, an income to a credit".to_owned(),
             ));
         }
-        if taken.contains(tx_id) {
+        if blocked.contains(tx_id) {
             return Err(AppError::BadRequest(
                 "This transaction is already linked to another Tricount entry".to_owned(),
             ));
         }
     }
 
-    let other_eur = to_eur(prices, today, entry.other_share, &entry.currency).await;
+    // A new link must not leave cash in a payment shared between expenses.
+    let mut after = links.clone();
+    after.insert(entry.id, wanted.clone());
+    if wanted.iter().any(|id| !old.contains(id))
+        && let Some(group) = shared::groups(&after)
+            .into_iter()
+            .find(|g| g.entry_ids.len() > 1 && g.entry_ids.contains(&entry.id))
+        && shared::holds_cash(&mut conn, wallet, &group.tx_ids).await?
+    {
+        return Err(AppError::coded(
+            StatusCode::BAD_REQUEST,
+            "TRICOUNT_CASH_NOT_SHARED",
+            "A withdrawal or a cash line pays one expense only",
+        ));
+    }
+
     let old_legs = load_legs(&mut conn, &old).await?;
-    let new_legs = load_legs(&mut conn, &wanted).await?;
-    let old_share = if entry.match_status == "MATCHED_MANUAL" {
-        Some(share_of_legs(prices, today, &old_legs, other_eur).await)
-    } else {
-        None
+    let affected: HashSet<i64> = old_group
+        .iter()
+        .flat_map(|g| g.tx_ids.iter().copied())
+        .chain(wanted.iter().copied())
+        .collect();
+    // What links by hand had computed, to tell it from a share the member typed: for this entry
+    // and for those it joins.
+    let mut before = links.clone();
+    before.insert(entry.id, old.clone());
+    let manual = |id: &i64| {
+        terms
+            .get(id)
+            .is_some_and(|t| t.match_status == "MATCHED_MANUAL")
     };
-    let share = share_of_legs(prices, today, &new_legs, other_eur).await;
+    let mut prior = HashMap::new();
+    for group in shared::groups(&before) {
+        if group.tx_ids.iter().any(|id| affected.contains(id)) && group.entry_ids.iter().any(manual)
+        {
+            let (_, share) =
+                shared::share_of_group(&mut conn, prices, today, &terms, &group).await?;
+            prior.extend(group.tx_ids.iter().map(|id| (*id, share)));
+        }
+    }
+    let old_share = old.first().and_then(|id| prior.get(id).copied());
 
     let mut tx = state.db.begin().await?;
-    swile::give_category_back(&mut tx, &old).await?;
+    let touched: Vec<i64> = affected.iter().copied().collect();
+    swile::give_category_back(&mut tx, &touched).await?;
     let removed: Vec<&Leg> = old_legs
         .iter()
         .filter(|leg| !wanted.contains(&leg.id))
         .collect();
-    release_legs(&mut tx, removed.iter().copied(), old_share).await?;
-    for leg in &new_legs {
-        if leg.is_typed(old_share.filter(|_| old.contains(&leg.id))) {
-            continue;
-        }
-        set_link_share(&mut tx, leg.id, share).await?;
-    }
+    // One another expense still holds keeps its share, computed again below.
+    let released = removed
+        .iter()
+        .copied()
+        .filter(|leg| !taken.contains(&leg.id));
+    release_legs(&mut tx, released, old_share).await?;
 
     let (status, score) = if is_ignored {
         ("IGNORED", None)
@@ -3324,6 +3591,10 @@ async fn relink(
     .execute(&mut tx)
     .await?;
     set_links(&mut tx, entry.id, &wanted, now).await?;
+    shared::reweigh(&mut tx, prices, today, member_id, &prior, |g| {
+        g.tx_ids.iter().any(|id| affected.contains(id))
+    })
+    .await?;
 
     if !is_ignored {
         for leg in &removed {
@@ -3404,6 +3675,11 @@ struct Correction {
     bank_total: Decimal,
 }
 
+/// What a shared payment does not allow.
+fn shared_payment(detail: &'static str) -> AppError {
+    AppError::coded(StatusCode::BAD_REQUEST, "TRICOUNT_SHARED_PAYMENT", detail)
+}
+
 /// Checks each entry the member wants corrected, in their order. Nothing is sent yet.
 async fn plan_corrections(
     state: &AppState,
@@ -3423,12 +3699,21 @@ async fn plan_corrections(
     .await?;
     let mut rows: HashMap<i64, EntryRow> = rows.into_iter().map(|r| (r.id, r)).collect();
     let mut links = links_of_member(&mut conn, connection.member_id).await?;
+    let shared: HashSet<i64> = shared::groups(&links)
+        .into_iter()
+        .filter(|g| g.entry_ids.len() > 1)
+        .flat_map(|g| g.entry_ids)
+        .collect();
 
     let mut seen = HashSet::new();
     let mut planned = Vec::new();
     for id in entry_ids.iter().copied().filter(|id| seen.insert(*id)) {
         let correction = match rows.remove(&id) {
             None => Err(AppError::NotFound("Tricount entry not found".to_owned())),
+            // The payment is no single expense's amount.
+            Some(_) if shared.contains(&id) => Err(shared_payment(
+                "This payment is shared between several expenses: correct their amounts in Tricount",
+            )),
             Some(entry) => {
                 let tx_ids = links.remove(&id).unwrap_or_default();
                 let legs = load_legs(&mut conn, &tx_ids).await?;
@@ -3642,6 +3927,7 @@ async fn delete_connection(
     let delete_budget_account =
         Params::parse(query.as_deref()).boolean("deleteBudgetAccount", false)?;
     let now = state.clock.now();
+    cash::prefetch(&state, auth.member_id).await?;
     let mut tx = state.db.begin().await?;
     let conn_row = load_connection(&mut tx, id, auth.member_id).await?;
 
@@ -3652,9 +3938,11 @@ async fn delete_connection(
             .await?
             .into_iter()
             .collect();
+    let mut freed = HashSet::new();
     for (entry_id, linked) in links_of_member(&mut tx, auth.member_id).await? {
         if entry_ids.contains(&entry_id) {
             swile::give_category_back(&mut tx, &linked).await?;
+            freed.extend(linked);
         }
     }
 
@@ -3674,6 +3962,16 @@ async fn delete_connection(
         .execute(&mut tx)
         .await?;
     }
+    // A payment another Tricount shares is weighed again on what is left.
+    shared::reweigh(
+        &mut tx,
+        &*state.ledger.prices,
+        state.clock.today(),
+        auth.member_id,
+        &HashMap::new(),
+        |g| g.tx_ids.iter().any(|id| freed.contains(id)),
+    )
+    .await?;
 
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)

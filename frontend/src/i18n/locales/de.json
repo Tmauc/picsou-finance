@@ -26,6 +26,10 @@
         "CASH_WITHDRAWAL_LINKED": "Diese Abhebung liegt in der Bargeldkasse: Verwenden Sie „Bar bezahlt“.",
         "CASH_WITHDRAWAL_SHARE": "Diese Abhebung liegt in der Bargeldkasse: Legen Sie den Anteil auf den Zeilen der Kasse fest.",
         "CASH_NO_EXCHANGE_RATE": "Kein Wechselkurs für diese Währung: Versuchen Sie es später erneut."
+      },
+      "tricount": {
+        "TRICOUNT_SHARED_PAYMENT": "Diese Zahlung ist auf mehrere Ausgaben aufgeteilt: Der Bankbetrag kann nicht für eine einzelne übernommen und nicht bar ergänzt werden.",
+        "TRICOUNT_CASH_NOT_SHARED": "Eine Abhebung oder eine Zeile der Bargeldkasse bezahlt nur eine Ausgabe."
       }
     },
     "dateHint": "tt.mm.jjjj",
@@ -1792,7 +1796,10 @@
         "exactComplement": "Genauer Restbetrag",
         "complementAction": "Ergänzen",
         "bankTotal": "Summe Bank",
-        "swileComplement": "Swile-Zuzahlung: {{amount}}"
+        "swileComplement": "Swile-Zuzahlung: {{amount}}",
+        "linkedTo": "Bereits verknüpft mit: {{list}}",
+        "leftOver": "Rest: {{amount}}",
+        "sharedWith": "Zahlung geteilt mit: {{list}}"
       },
       "household": {
         "title": "Verfügbare Tricounts des Haushalts",

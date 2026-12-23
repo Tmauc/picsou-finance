@@ -10,6 +10,7 @@ mod member_sync;
 mod simplefin;
 mod swile;
 mod tricount;
+mod tricount_shared;
 mod wallets;
 mod wise;
 mod yomoni;

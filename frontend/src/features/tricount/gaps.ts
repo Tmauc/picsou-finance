@@ -22,6 +22,8 @@ export interface TricountCorrection {
 export function correctionOf(entry: TricountEntryDetail): TricountCorrection | undefined {
   const cents = centsIn(entry.currency, entry.matchedTransactions)
   if (!entry.gap || entry.entryType !== 'NORMAL' || !cents) return undefined
+  // A shared payment is no single expense's amount.
+  if (entry.sharedWith?.length) return undefined
   return {
     entry,
     newAmount: cents / 100,

@@ -27,6 +27,10 @@
         "CASH_WITHDRAWAL_LINKED": "Ce retrait est dans la tirelire : utilisez « Payé en liquide ».",
         "CASH_WITHDRAWAL_SHARE": "Ce retrait est dans la tirelire : réglez la part sur les lignes de la tirelire.",
         "CASH_NO_EXCHANGE_RATE": "Taux de change indisponible pour cette devise : réessayez plus tard."
+      },
+      "tricount": {
+        "TRICOUNT_SHARED_PAYMENT": "Ce paiement est partagé entre plusieurs dépenses : son montant ne peut pas être repris de la banque ni complété en liquide.",
+        "TRICOUNT_CASH_NOT_SHARED": "Un retrait ou une ligne de la tirelire ne paie qu’une seule dépense."
       }
     },
     "dateHint": "jj/mm/aaaa",
@@ -2375,7 +2379,10 @@
         "exactComplement": "Complément exact",
         "complementAction": "Complément",
         "bankTotal": "Total banque",
-        "swileComplement": "Complément Swile : {{amount}}"
+        "swileComplement": "Complément Swile : {{amount}}",
+        "linkedTo": "Déjà lié à : {{list}}",
+        "leftOver": "Reste : {{amount}}",
+        "sharedWith": "Paiement partagé avec : {{list}}"
       },
       "household": {
         "title": "Tricounts du foyer disponibles",

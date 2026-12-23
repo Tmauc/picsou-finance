@@ -84,6 +84,7 @@ import type {
   TricountPreviewResponse,
   TricountReviewCandidate,
   TricountSettlementBreakdownItem,
+  TricountSharedEntry,
 } from '@/types/api'
 
 function formatSharePercent(pct: number): string {
@@ -370,10 +371,30 @@ interface ChosenTransaction {
   amount: number
   currency: string
   complement?: TricountComplement | null
+  /** The other expenses this transaction pays. */
+  sharedWith?: TricountSharedEntry[]
 }
 
 function chosenFromCandidate(cand: TricountReviewCandidate): ChosenTransaction {
-  return { ...cand, id: cand.transactionId }
+  return { ...cand, id: cand.transactionId, sharedWith: cand.linkedTo }
+}
+
+/** What other expenses take of these transactions, in cents; undefined in another currency. */
+function takenCents(currency: string, transactions: { sharedWith?: TricountSharedEntry[] }[]) {
+  const others = new Map(
+    transactions.flatMap((tx) => tx.sharedWith ?? []).map((other) => [other.entryId, other]),
+  )
+  return centsIn(
+    currency,
+    [...others.values()].map((other) => ({ amount: other.totalAmount, currency: other.currency })),
+  )
+}
+
+/** « Amazon, 16,50 € », one per expense paid by the same payment. */
+function useSharedList() {
+  const money = useMoney()
+  return (entries: TricountSharedEntry[]) =>
+    entries.map((e) => `${e.description}, ${money.amount(e.totalAmount, e.currency)}`).join(' · ')
 }
 
 /** A gap under five cents is a rounding, as for the server. */
@@ -394,9 +415,14 @@ function LinkDialog({
   const bankLabel = useBankLabel()
   const [search, setSearch] = useState('')
   const [chosen, setChosen] = useState<ChosenTransaction[]>(() => entry.matchedTransactions)
+  const money = useMoney()
+  const sharedList = useSharedList()
   const chosenCents = centsIn(entry.currency, chosen)
+  const othersCents = takenCents(entry.currency, chosen)
   const remaining =
-    chosenCents == null ? undefined : (toCents(entry.totalAmount) - chosenCents) / 100
+    chosenCents == null || othersCents == null
+      ? undefined
+      : (toCents(entry.totalAmount) - (chosenCents - othersCents)) / 100
   const { data, isLoading, isError, refetch } = useTricountEntryCandidates(
     entry.id,
     search,
@@ -414,7 +440,10 @@ function LinkDialog({
 
   function completes(cand: TricountReviewCandidate) {
     if (chosen.length === 0 || remaining == null || cand.currency !== entry.currency) return false
-    return Math.abs(toCents(remaining) - toCents(Math.abs(cand.amount))) < GAP_CENTS
+    const left = takenCents(entry.currency, [...chosen, chosenFromCandidate(cand)])
+    if (left == null || othersCents == null) return false
+    const brings = toCents(Math.abs(cand.amount)) - (left - othersCents)
+    return Math.abs(toCents(remaining) - brings) < GAP_CENTS
   }
 
   return (
@@ -531,6 +560,18 @@ function LinkDialog({
                       />{' '}
                       ({formatSharePercent(cand.resultingPersonalSharePercent)})
                     </p>
+                    {cand.linkedTo && cand.linkedTo.length > 0 && (
+                      <p className="text-xs break-words text-muted-foreground">
+                        {t('sync.tricount.links.linkedTo', { list: sharedList(cand.linkedTo) })}
+                        {cand.remainingAmount != null && (
+                          <span className="block tabular-nums">
+                            {t('sync.tricount.links.leftOver', {
+                              amount: money.amount(cand.remainingAmount, 'EUR'),
+                            })}
+                          </span>
+                        )}
+                      </p>
+                    )}
                     {completes(cand) && (
                       <Badge variant="secondary" className="mt-1">
                         {t('sync.tricount.links.exactComplement')}
@@ -660,7 +701,10 @@ function GapLine({ entry, gap }: { entry: TricountEntryDetail; gap: TricountAmou
   return (
     <p className="text-sm tabular-nums">
       {t('sync.tricount.gaps.line', {
-        tricount: money.amount(entry.totalAmount, entry.currency),
+        tricount:
+          gap.tricountAmount != null
+            ? money.amount(gap.tricountAmount, 'EUR')
+            : money.amount(entry.totalAmount, entry.currency),
         bank: money.amount(gap.bankAmount, 'EUR'),
       })}{' '}
       →{' '}
@@ -685,6 +729,7 @@ function EntriesInspector({
 }) {
   const { t } = useTranslation()
   const bankLabel = useBankLabel()
+  const sharedList = useSharedList()
   const [searchQuery, setSearchQuery] = useState('')
   const [editedEntry, setEditedEntry] = useState<TricountEntryDetail | null>(null)
   const [gapFilter, setGapFilter] = useState<GapFilter>('all')
@@ -983,6 +1028,13 @@ function EntriesInspector({
                             currency={entry.currency}
                             className="font-semibold tabular-nums"
                           />
+                        </p>
+                      )}
+                      {entry.sharedWith && entry.sharedWith.length > 0 && (
+                        <p className="border-t border-border/50 pt-1.5 text-xs break-words text-muted-foreground">
+                          {t('sync.tricount.links.sharedWith', {
+                            list: sharedList(entry.sharedWith),
+                          })}
                         </p>
                       )}
                       {linked.length === 0 && (

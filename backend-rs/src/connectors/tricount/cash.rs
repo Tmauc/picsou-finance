@@ -59,7 +59,7 @@ pub fn is_wallet(account: &Account) -> bool {
 }
 
 /// « RETRAIT DAB 0504 … », « Retrait carte : … », « ATM … »; never a transfer or a fee.
-fn is_withdrawal(description: &str) -> bool {
+pub(super) fn is_withdrawal(description: &str) -> bool {
     let tokens = anomalies::ascii_tokens(description);
     let has = |w: &str| tokens.iter().any(|t| t == w);
     (has("retrait") || has("dab") || tokens.first().is_some_and(|t| t == "atm"))
@@ -347,7 +347,7 @@ pub async fn reconcile_recategorized(
 }
 
 /// The exchange rates, read before the write transaction.
-async fn prefetch(state: &AppState, member_id: i64) -> AppResult<()> {
+pub(super) async fn prefetch(state: &AppState, member_id: i64) -> AppResult<()> {
     let currencies: Vec<String> = db::query_scalar(
         "SELECT DISTINCT e.currency FROM tricount_entry e \
          JOIN tricount_connection c ON c.id = e.connection_id WHERE c.member_id = $1",
@@ -1121,6 +1121,15 @@ pub(super) async fn pay_in_cash(
     let outflow = transactions::find_by_account_and_external_id(&mut tx, wallet.id, &key).await?;
     if outflow.as_ref().is_some_and(|o| linked.contains(&o.id)) {
         return Ok(StatusCode::NO_CONTENT);
+    }
+    if link_rows(&mut tx, member_id)
+        .await?
+        .iter()
+        .any(|row| row.entry_id != entry_id && linked.contains(&row.transaction_id))
+    {
+        return Err(super::shared_payment(
+            "This payment is shared between several expenses: cash cannot complete it",
+        ));
     }
     let prices = &*state.ledger.prices;
     let paid = paid_by(prices, &load_legs(&mut tx, &linked).await?).await?;

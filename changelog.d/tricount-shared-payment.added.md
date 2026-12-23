@@ -1,0 +1,1 @@
+- Tricount: one bank payment can now be linked, by hand, to several expenses. Your part is computed over all of them.

@@ -16,7 +16,7 @@ An expense paid in cash goes through the [cash wallet](./cash-wallet.md), which 
 corrects amounts in it, `matching.rs` holds
 the matching rules (pure functions, no database), `mod.rs` the sync and the routes. Entries live in
 `tricount_entry`, the transactions behind each one in `tricount_entry_transaction` (V9178 / SQLite
-V9024), and the pairs the member refused in `tricount_entry_rejection`.
+V9024, unique per pair only since V9183 / V9029), and the pairs the member refused in `tricount_entry_rejection`.
 
 An entry paid by the member (`self_alias`) goes through these passes. A transaction explains at most
 one entry, and a share or a category the member chose (`personal_share_manual`, `category_manual`) is
@@ -112,7 +112,7 @@ entry is edited and saved.
 
 ### Several transactions for one entry
 
-Any number of transactions (20 at most) can pay an entry, and a transaction pays one entry. They all get
+Any number of transactions (20 at most) can pay an entry. They all get
 the same share, `(S - other share) / S`, where `S` is their sum, so a partial purchase follows the same
 rule whatever their number. A share the member typed is left alone, and is still there once unlinked.
 
@@ -125,6 +125,27 @@ rule whatever their number. A share the member typed is left alone, and is still
 
 `matched_transaction_id` and `split_transaction_id` mirror the first two links. `set_links` is the only
 writer of the three.
+
+### One transaction for several entries
+
+An order paid once is often entered as several expenses. The member can link one payment to each of
+them **by hand**; the sync never does, since its candidates leave out what is linked. Entries and
+transactions linked to one another, directly or not, form a group (`tricount/shared.rs`), and the rule
+above applies to the group: `S` is the sum of its transactions and the other share the sum of those of
+its entries. 28.97 paid for 16.50 (all the partner's) and 12.00 (by half) leaves
+`(28.97 - 22.50) / 28.97`, or 6.47, to the member. A group of one entry is computed as before.
+
+- Unlinking, ignoring, editing or removing one entry weighs what is left again; a transaction no entry
+  holds any more counts in full. A sync, a Swile refusal and the removal of a connection do the same.
+- The gap is the group's (its transactions less its entries), carried by its first entry only.
+- Only expenses the member paid share a transaction: never an income, a reimbursement, a co-payer's
+  copy, a withdrawal or a cash wallet line, and never across two members. Cash does not complete a
+  shared payment either (`TRICOUNT_CASH_NOT_SHARED`, `TRICOUNT_SHARED_PAYMENT`).
+- A shared payment is not offered to « apply the bank amount », alone or in a batch.
+- The search of the dialog also offers linked transactions (`linkedTo`, `remainingAmount`); the
+  suggestions do not.
+- A Swile complement still comes and goes as a pair for each entry, and the category borrowed for the
+  charge is chosen over the whole group.
 
 ### Refused links
 
@@ -154,7 +175,7 @@ again on the bank transactions, unless the member typed that share (`personal_sh
 ### Links made by hand
 
 Only an entry the member paid can be linked, unlinked or ignored. A link is refused with a 400 when
-the transaction goes the wrong way or already explains another entry. Choosing the transaction is
+the transaction goes the wrong way or explains an entry it cannot be shared with. Choosing the transaction is
 not typing a share: it stays computed, and follows later corrections.
 
 ### Amount gaps
@@ -230,4 +251,5 @@ either, and a new budget account no longer keeps it in `external_account_id`.
 - `backend-rs/src/connectors/tricount/matching.rs`: the rules, pass by pass.
 - `backend-rs/src/connectors/tricount/swile.rs`: how charges and cancellations are paired.
 - `backend-rs/tests/integration/sync/tricount.rs`: the sync through the API, on a synthetic registry.
+- `backend-rs/tests/integration/sync/tricount_shared.rs`: one payment for several entries.
 - `frontend/src/pages/sync/TricountTab.test.tsx`: the tab.

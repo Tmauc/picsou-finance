@@ -73,6 +73,8 @@ const V9027_REAL_ESTATE_HOUSING_COSTS: &str =
     include_str!("migrations/V9027__real_estate_housing_costs.sql");
 const V9028_TRICOUNT_LINK_CATEGORY_BEFORE: &str =
     include_str!("migrations/V9028__tricount_link_category_before.sql");
+const V9029_TRICOUNT_SHARED_PAYMENT: &str =
+    include_str!("migrations/V9029__tricount_shared_payment.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -340,6 +342,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "tricount link category before",
             sql: V9028_TRICOUNT_LINK_CATEGORY_BEFORE,
             checksum: sha256_checksum(V9028_TRICOUNT_LINK_CATEGORY_BEFORE),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "9029",
+            description: "tricount shared payment",
+            sql: V9029_TRICOUNT_SHARED_PAYMENT,
+            checksum: sha256_checksum(V9029_TRICOUNT_SHARED_PAYMENT),
             mode: MigrationMode::Transactional,
         },
     ]
@@ -1380,6 +1389,11 @@ mod tests {
                 .collect::<Result<_, _>>()?;
             // A transaction two entries claimed stays with the first.
             assert_eq!(links, [(1, 901), (1, 902), (2, 903)]);
+            // Since V9029 a second entry may share it, the rows before kept.
+            conn.execute(
+                "INSERT INTO tricount_entry_transaction (entry_id, transaction_id) VALUES (3, 903)",
+                [],
+            )?;
             Ok(())
         })
         .expect("migration");
