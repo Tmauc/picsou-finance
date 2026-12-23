@@ -67,8 +67,8 @@ not of the charge; the cancellation is booked that day or the next one.
 name, then of their booking, and each gets the latest free charge of the same account, at least as
 large, booked from 5 days before the named day to 1 day after it, and not after the cancellation. The
 latest one, so that a charge never cancelled does not shift the pairs that follow. Free charges of one
-day with different amounts stay unpaired. The pairs are always read over the whole account, then kept
-where both rows are linked to one entry. They are not stored, and the date, amount and label of the
+day with different amounts stay unpaired. Two rows linked to one entry and fitting each other stay a
+pair whatever is booked later; the others are paired over the whole account. They are not stored, and the date, amount and label of the
 bank rows never change.
 
 - **Dialog and suggestions**: the pair is one candidate, under the charge's id, at its net, with both

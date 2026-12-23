@@ -2,7 +2,7 @@
 //! it did not need: what the pair really cost is the charge less the cancellation. The pairs are read
 //! from the bank rows, which are never rewritten.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Days, NaiveDate};
 use rust_decimal::Decimal;
@@ -25,6 +25,8 @@ pub struct Movement {
     pub date: NaiveDate,
     pub description: String,
     pub amount: Decimal,
+    /// The Tricount entry it is linked to.
+    pub entry_id: Option<i64>,
 }
 
 /// A charge and its cancellation, both amounts positive, in the account's currency.
@@ -54,12 +56,30 @@ fn cancellation_date(label: &str) -> Option<NaiveDate> {
     NaiveDate::from_ymd_opt(i32::try_from(year).ok()?, month, day)
 }
 
+/// The pairs of these rows. Two rows linked to one entry and fitting each other stay a pair, so that
+/// a charge booked later cannot take the cancellation away from them; the others are paired next.
+pub fn pair(rows: &[Movement]) -> Vec<Complement> {
+    let mut entries: BTreeMap<i64, Vec<&Movement>> = BTreeMap::new();
+    for row in rows {
+        if let Some(entry) = row.entry_id {
+            entries.entry(entry).or_default().push(row);
+        }
+    }
+    let mut pairs: Vec<Complement> = entries.values().flat_map(|e| match_rows(e)).collect();
+    let rest: Vec<&Movement> = rows
+        .iter()
+        .filter(|row| !pairs.iter().any(|p| p.holds(row.id)))
+        .collect();
+    pairs.extend(match_rows(&rest));
+    pairs
+}
+
 /// One cancellation for one charge of the same account, at most as large as it. In the order of the
 /// days they name, each takes the latest free charge booked from 5 days before that day to 1 day
 /// after, and never after the cancellation itself: the latest, so that a charge Swile never
 /// cancelled does not shift the pairs that follow. Free charges of one day with different amounts
 /// cannot be told apart: they stay unpaired.
-pub fn pair(rows: &[Movement]) -> Vec<Complement> {
+fn match_rows(rows: &[&Movement]) -> Vec<Complement> {
     let mut charges: Vec<&Movement> = Vec::new();
     let mut refunds: Vec<(NaiveDate, &Movement)> = Vec::new();
     for row in rows {
@@ -114,8 +134,11 @@ pub async fn pairs_of_accounts(
     account_ids: &[i64],
 ) -> sqlx::Result<Vec<Complement>> {
     let rows: Vec<Movement> = db::query_as(
-        "SELECT id, account_id, date, description, amount FROM \"transaction\" \
-         WHERE account_id = ANY($1) AND is_manual = false AND LOWER(description) LIKE '%swile%'",
+        "SELECT t.id, t.account_id, t.date, t.description, t.amount, l.entry_id \
+         FROM \"transaction\" t \
+         LEFT JOIN tricount_entry_transaction l ON l.transaction_id = t.id \
+         WHERE t.account_id = ANY($1) AND t.is_manual = false \
+         AND LOWER(t.description) LIKE '%swile%'",
     )
     .bind(account_ids)
     .fetch_all(db)
@@ -126,7 +149,6 @@ pub async fn pairs_of_accounts(
 /// What a linked pair counts for in the budget, by transaction: the net on the charge, nothing on
 /// the cancellation. A pair linked to no Tricount entry counts as the bank shows it.
 pub async fn budget_amounts(db: &Db, account_ids: &[i64]) -> sqlx::Result<HashMap<i64, Decimal>> {
-    // Paired over the whole account: the linked rows alone could pair otherwise.
     let pairs = pairs_of_accounts(db, account_ids).await?;
     let ids: Vec<i64> = pairs
         .iter()
@@ -243,6 +265,7 @@ mod tests {
                 format!("Annulation de la transaction carte du {d:02}/03/2025 : Swile")
             }),
             amount: Decimal::from(amount),
+            entry_id: None,
         }
     }
 
@@ -280,6 +303,20 @@ mod tests {
             row(5, 13, 43, Some(13)),
         ];
         assert_eq!(ids(&rows), [(2, 3), (4, 5)]);
+    }
+
+    #[test]
+    fn a_charge_arriving_after_the_link_takes_nothing_from_it() {
+        let linked = |mut row: Movement| {
+            row.entry_id = Some(7);
+            row
+        };
+        let rows = [
+            linked(row(1, 8, -50, None)),
+            linked(row(2, 10, 43, Some(10))),
+            row(3, 10, -50, None),
+        ];
+        assert_eq!(ids(&rows), [(1, 2)]);
     }
 
     #[test]

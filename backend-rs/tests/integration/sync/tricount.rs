@@ -2948,6 +2948,28 @@ async fn tricount_counts_a_swile_charge_and_its_cancellation_as_their_net() {
     assert_eq!(saved.status, 204, "{}", saved.text());
     assert_eq!(spent_in_january(&alice).await, d("16"));
 
+    // A charge booked since, later than the linked one, takes nothing from the pair.
+    let account: i64 = db::query_scalar("SELECT account_id FROM \"transaction\" WHERE id = $1")
+        .bind(charge)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    let tx = NewTransaction::new(account, day("2026-01-12"), CHARGE, d("-50.00"));
+    let later = transactions::insert(&app.state.db, &tx, epoch())
+        .await
+        .unwrap()
+        .id;
+    set_category(&app, later, transfer).await;
+    assert_eq!(spent_in_january(&alice).await, d("16"));
+    let saved = alice
+        .post(&format!("/api/tricount/entries/{id}/match"))
+        .json(&json!({ "transactionIds": [voucher, charge] }))
+        .send()
+        .await;
+    assert_eq!(saved.status, 204, "{}", saved.text());
+    assert_eq!(shares(&app, &[later]).await, [None]);
+    assert_eq!(spent_in_january(&alice).await, d("16"));
+
     // A second sync keeps the link; the unlink gives the transfer back.
     let synced = alice
         .post(&format!("/api/tricount/connections/{connection}/sync"))
