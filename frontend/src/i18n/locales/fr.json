@@ -18,7 +18,16 @@
       "forbidden": "Vous n'avez pas l'autorisation d'effectuer cette action.",
       "tooManyRequests": "Trop de tentatives. Veuillez patienter un instant et réessayer.",
       "serverError": "Une erreur est survenue de notre côté. Veuillez réessayer.",
-      "network": "Impossible de joindre Picsou. Vérifiez votre connexion et réessayez."
+      "network": "Impossible de joindre Picsou. Vérifiez votre connexion et réessayez.",
+      "cash": {
+        "CASH_WALLET_CLOSED": "La tirelire Liquide n’est pas activée.",
+        "CASH_WALLET_OPEN": "La tirelire Liquide est déjà activée.",
+        "CASH_WALLET_NOT_EMPTY": "La tirelire contient des opérations : elle ne peut pas être supprimée.",
+        "CASH_ALREADY_PAID": "Les opérations liées ont déjà payé cette dépense.",
+        "CASH_WITHDRAWAL_LINKED": "Ce retrait est dans la tirelire : utilisez « Payé en liquide ».",
+        "CASH_WITHDRAWAL_SHARE": "Ce retrait est dans la tirelire : réglez la part sur les lignes de la tirelire.",
+        "CASH_NO_EXCHANGE_RATE": "Taux de change indisponible pour cette devise : réessayez plus tard."
+      }
     },
     "dateHint": "jj/mm/aaaa",
     "search": "Rechercher",

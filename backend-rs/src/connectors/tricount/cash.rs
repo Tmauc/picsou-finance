@@ -4,7 +4,7 @@
 //! [reconcile] derives everything from the current bank rows, hand-entered rows and Tricount
 //! links, so running it twice changes nothing. See `docs/features/cash-wallet.md`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use super::{
     Leg, link_rows, load_legs, load_member_entry, require_self_paid, set_links, set_personal_share,
-    share_of_legs, signed_eur, to_eur,
+    share_of_legs,
 };
 use crate::AppState;
 use crate::auth::Auth;
@@ -24,7 +24,7 @@ use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
 use crate::ledger::manual_transactions::{self, ManualEntryContext};
 use crate::ledger::model::{Account, AccountType, CategoryKind, NewTransaction, Transaction};
-use crate::ledger::prices::PriceNeeds;
+use crate::ledger::prices::{PriceNeeds, PriceRead};
 use crate::ledger::{access, accounts, categorize, members, transactions};
 
 /// The external id of a wallet: `picsou:cash:<first day covered>:<activation day>`.
@@ -189,21 +189,82 @@ fn allocate(lots: &[Flow], demands: &[Flow]) -> (HashMap<i64, Decimal>, HashMap<
     (left, need)
 }
 
-/// The raw category of a credit keeps what the withdrawal had before: `cash|category|share`.
-fn credit_meta(category_id: Option<i64>, share: Option<Decimal>) -> String {
-    let text = |v: Option<String>| v.unwrap_or_default();
-    format!(
-        "cash|{}|{}",
-        text(category_id.map(|c| c.to_string())),
-        text(share.map(|s| s.normalize().to_string()))
-    )
+/// What a withdrawal had before the wallet took it in, kept in the raw category of its credit:
+/// `cash|category|share|share typed`. Whether the category was chosen by hand is not kept: given
+/// back, such a flag would keep the withdrawal out of the wallet for good.
+#[derive(Debug, Clone, Copy, Default)]
+struct Before {
+    category: Option<i64>,
+    share: Option<Decimal>,
+    share_manual: bool,
 }
 
-fn read_credit_meta(raw: Option<&str>) -> (Option<i64>, Option<Decimal>) {
-    let mut parts = raw.unwrap_or_default().split('|').skip(1);
-    let category = parts.next().and_then(|p| p.parse().ok());
-    let share = parts.next().and_then(|p| p.parse().ok());
-    (category, share)
+impl Before {
+    fn write(self) -> String {
+        format!(
+            "cash|{}|{}|{}",
+            self.category.map(|c| c.to_string()).unwrap_or_default(),
+            self.share
+                .map(|s| s.normalize().to_string())
+                .unwrap_or_default(),
+            u8::from(self.share_manual),
+        )
+    }
+
+    fn read(raw: Option<&str>) -> Self {
+        let mut parts = raw.unwrap_or_default().split('|').skip(1);
+        let mut next = || parts.next().unwrap_or_default();
+        Self {
+            category: next().parse().ok(),
+            share: next().parse().ok(),
+            share_manual: next() == "1",
+        }
+    }
+}
+
+/// An amount in euros. Without a rate it is refused: it must not be booked as euros.
+async fn euros(prices: &dyn PriceRead, amount: Decimal, currency: &str) -> AppResult<Decimal> {
+    let currency = currency.trim().to_uppercase();
+    if currency.is_empty() || currency == "EUR" {
+        return Ok(amount);
+    }
+    match prices.fx_rate_eur(&currency).await {
+        Some(rate) if rate > Decimal::ZERO => Ok((amount * rate).round_dp(2)),
+        _ => Err(AppError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "CASH_NO_EXCHANGE_RATE",
+            format!("No exchange rate for {currency}: try again once it is available"),
+        )),
+    }
+}
+
+/// What these transactions paid, in euros.
+async fn paid_by(prices: &dyn PriceRead, legs: &[Leg]) -> AppResult<Decimal> {
+    let mut paid = Decimal::ZERO;
+    for leg in legs {
+        paid += euros(prices, leg.amount, &leg.native_currency).await?;
+    }
+    Ok(paid.abs())
+}
+
+/// Gives the linked transactions of an entry the share that follows from them, typed ones apart.
+async fn share_links<'e>(
+    tx: &mut DbTx<'e>,
+    prices: &dyn PriceRead,
+    today: NaiveDate,
+    entry: &CashEntry,
+    linked: &[i64],
+) -> AppResult<()> {
+    let legs = load_legs(&mut *tx, linked).await?;
+    if legs.is_empty() {
+        return Ok(());
+    }
+    let other_eur = euros(prices, entry.other_share, &entry.currency).await?;
+    let share = share_of_legs(prices, today, &legs, other_eur).await;
+    for leg in legs.iter().filter(|l| !l.personal_share_manual) {
+        set_personal_share(&mut *tx, leg.id, share).await?;
+    }
+    Ok(())
 }
 
 /// The raw category of an outflow: its own withdrawals, then what its amount was computed from.
@@ -247,12 +308,22 @@ fn computed(
 /// Brings the wallet of the member in line with their bank rows, Tricounts and hand-entered
 /// rows. Does nothing without a wallet.
 pub async fn reconcile(state: &AppState, member_id: i64) -> AppResult<()> {
+    reconcile_from(state, member_id, None).await
+}
+
+/// `previous` is the category a transaction had before the member just changed it, so a
+/// withdrawal given back to the wallet keeps its origin.
+async fn reconcile_from(
+    state: &AppState,
+    member_id: i64,
+    previous: Option<(i64, i64)>,
+) -> AppResult<()> {
     if find_wallet(&state.db, member_id).await?.is_none() {
         return Ok(());
     }
     prefetch(state, member_id).await?;
     let mut tx = state.db.begin().await?;
-    apply(state, &mut tx, member_id, false).await?;
+    apply(state, &mut tx, member_id, false, previous).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -260,6 +331,17 @@ pub async fn reconcile(state: &AppState, member_id: i64) -> AppResult<()> {
 /// The same after an import or an edit that already succeeded: a failure is only logged.
 pub async fn reconcile_logged(state: &AppState, member_id: i64) {
     if let Err(e) = reconcile(state, member_id).await {
+        tracing::error!("Cash wallet reconciliation failed for member {member_id}: {e}");
+    }
+}
+
+/// The same after the member changed the category of a transaction.
+pub async fn reconcile_recategorized(
+    state: &AppState,
+    member_id: i64,
+    previous: Option<(i64, i64)>,
+) {
+    if let Err(e) = reconcile_from(state, member_id, previous).await {
         tracing::error!("Cash wallet reconciliation failed for member {member_id}: {e}");
     }
 }
@@ -273,8 +355,19 @@ async fn prefetch(state: &AppState, member_id: i64) -> AppResult<()> {
     .bind(member_id)
     .fetch_all(&state.db)
     .await?;
+    let booked: Vec<String> = db::query_scalar(
+        "SELECT DISTINCT t.native_currency FROM \"transaction\" t \
+         JOIN account a ON a.id = t.account_id WHERE a.member_id = $1",
+    )
+    .bind(member_id)
+    .fetch_all(&state.db)
+    .await?;
     let mut needs = PriceNeeds::default();
-    for currency in currencies.iter().filter(|c| !c.eq_ignore_ascii_case("EUR")) {
+    for currency in currencies
+        .iter()
+        .chain(&booked)
+        .filter(|c| !c.eq_ignore_ascii_case("EUR"))
+    {
         needs.currency(currency);
     }
     state
@@ -292,6 +385,7 @@ async fn apply<'e>(
     tx: &mut DbTx<'e>,
     member_id: i64,
     activating: bool,
+    previous: Option<(i64, i64)>,
 ) -> AppResult<()> {
     let Some(wallet) = find_wallet(&mut *tx, member_id).await? else {
         return Ok(());
@@ -313,12 +407,16 @@ async fn apply<'e>(
         .filter(|c| c.kind == CategoryKind::Transfer)
         .ok_or_else(|| AppError::BadRequest("No internal transfer category".to_owned()))?
         .id;
-    let transfer_ids: HashSet<i64> = categorize::categories_of_member(&mut *tx, member_id, true)
-        .await?
-        .into_iter()
-        .filter(|c| c.kind == CategoryKind::Transfer)
-        .map(|c| c.id)
-        .collect();
+    let categories = categorize::categories_of_member(&mut *tx, member_id, true).await?;
+    let of_kind = |kind| -> HashSet<i64> {
+        categories
+            .iter()
+            .filter(|c| c.kind == kind)
+            .map(|c| c.id)
+            .collect()
+    };
+    let transfer_ids = of_kind(CategoryKind::Transfer);
+    let expense_ids = of_kind(CategoryKind::Expense);
     let is_transfer = |id: Option<i64>| id.is_some_and(|id| transfer_ids.contains(&id));
 
     let owned: Vec<Account> = access::readable_accounts(&mut tx.as_handle(), member_id)
@@ -331,10 +429,12 @@ async fn apply<'e>(
     let eligible: HashSet<i64> = owned
         .iter()
         .filter(|a| {
-            matches!(
-                a.account_type,
-                AccountType::Checking | AccountType::CreditCard
-            ) && !a.exclude_from_net_worth
+            a.is_displayed()
+                && matches!(
+                    a.account_type,
+                    AccountType::Checking | AccountType::CreditCard
+                )
+                && !a.exclude_from_net_worth
                 && shares.get(&a.id).is_none_or(|s| *s >= Decimal::ONE_HUNDRED)
         })
         .map(|a| a.id)
@@ -356,12 +456,43 @@ async fn apply<'e>(
         .copied()
         .collect();
 
+    // A share typed on a linked withdrawal, told apart from the one a link by hand computed.
+    let mut typed_linked: HashSet<i64> = HashSet::new();
+    for entry in entries.iter().filter(|e| e.is_self_paid()) {
+        let Some(linked) = links.get(&entry.id) else {
+            continue;
+        };
+        let legs = load_legs(&mut *tx, linked).await?;
+        if !legs.iter().any(|l| l.personal_share_manual) {
+            continue;
+        }
+        let link_share = if entry.match_status == "MATCHED_MANUAL" {
+            let other_eur = euros(prices, entry.other_share, &entry.currency).await?;
+            Some(share_of_legs(prices, today, &legs, other_eur).await)
+        } else {
+            None
+        };
+        typed_linked.extend(legs.iter().filter(|l| l.is_typed(link_share)).map(|l| l.id));
+    }
+    // What gets in, and stays in: cash taken out of an account the budget shows.
+    let enters = |source: &Transaction| {
+        // shortcut: euro accounts only; convert at the booked rate if a wallet ever needs others.
+        eligible.contains(&source.account_id)
+            && source.amount < Decimal::ZERO
+            && !source.budget_neutral
+            && source.native_currency.eq_ignore_ascii_case("EUR")
+            && is_withdrawal(&source.description)
+    };
+    let expense_by_hand = |source: &Transaction| {
+        source.category_manual && source.category_id.is_some() && !is_transfer(source.category_id)
+    };
+
     // 1. The credits follow their withdrawals.
     let rows = wallet_rows(tx, wallet.id).await?;
     let mut credited: HashMap<i64, Transaction> = HashMap::new();
-    for credit in rows.iter() {
-        if let Some(id) = external_number(credit, CREDIT) {
-            credited.insert(id, credit.clone());
+    for row in &rows {
+        if let Some(id) = external_number(row, CREDIT) {
+            credited.insert(id, row.clone());
         }
     }
     let ids: Vec<i64> = credited.keys().copied().collect();
@@ -372,16 +503,21 @@ async fn apply<'e>(
             .map(|t| (t.id, t))
             .collect();
     let mut rejected = HashSet::new();
+    // Rows still there that left the wallet: their links come back to them.
+    let mut released = HashSet::new();
     for (source_id, mut credit) in credited.clone() {
         let source = sources.get(&source_id);
-        // Gone with its account or its row, or given an expense category by hand.
-        let keep = source.filter(|s| {
-            s.amount < Decimal::ZERO && (!s.category_manual || is_transfer(s.category_id))
-        });
+        let before = Before::read(credit.category.as_deref());
+        let keep = source.filter(|s| enters(s) && !expense_by_hand(s));
         let Some(source) = keep else {
-            // Its account was deleted: the row, which a restore brings back, gets back what it had.
-            if source.is_none() {
-                release(tx, source_id, &credit, transfer).await?;
+            match source {
+                // Given an expense category by hand: it keeps that one, and gets its share back.
+                Some(s) if expense_by_hand(s) => restore_share(tx, source_id, before).await?,
+                // No longer eligible, or its account deleted (a restore brings the row back).
+                _ => release(tx, source_id, before, transfer).await?,
+            }
+            if source.is_some() {
+                released.insert(source_id);
             }
             transactions::delete(&mut *tx, credit.id).await?;
             credited.remove(&source_id);
@@ -398,33 +534,37 @@ async fn apply<'e>(
         }
     }
 
-    // 2. New withdrawals come in.
+    // 2. New withdrawals come in, an internal transfer included: it is where they belong.
     let account_ids: Vec<i64> = eligible.iter().copied().collect();
     let until = today.checked_add_days(Days::new(31)).unwrap_or(today);
     let found =
         transactions::find_by_accounts_between(&mut *tx, &account_ids, wallet.since, until).await?;
     for source in found {
-        let linked = paid_linked.contains(&source.id);
-        // shortcut: euro accounts only; convert at the booked rate if a wallet ever needs others.
-        if source.amount >= Decimal::ZERO
-            || source.budget_neutral
-            || !source.native_currency.eq_ignore_ascii_case("EUR")
-            || !is_withdrawal(&source.description)
+        if !enters(&source)
             || credited.contains_key(&source.id)
-            || (rejected.contains(&source.id) && !linked)
+            || rejected.contains(&source.id)
+            || (expense_by_hand(&source) && !activating)
         {
             continue;
         }
-        let by_hand = source.category_manual && source.category_id.is_some();
-        if !linked && (is_transfer(source.category_id) || (by_hand && !activating)) {
-            continue;
-        }
-        let share = source
-            .personal_share_percent
-            .filter(|_| !linked || source.personal_share_manual);
-        let category = source
-            .category_id
-            .filter(|_| !is_transfer(source.category_id));
+        let linked = paid_linked.contains(&source.id);
+        let share_manual = if linked {
+            typed_linked.contains(&source.id)
+        } else {
+            source.personal_share_manual
+        };
+        let previous_category = previous
+            .filter(|&(id, category)| id == source.id && !transfer_ids.contains(&category))
+            .filter(|_| is_transfer(source.category_id))
+            .map(|(_, category)| category);
+        let before = Before {
+            category: previous_category.or(source.category_id),
+            // The share a link computed is the link's: it goes with the outflow.
+            share: source
+                .personal_share_percent
+                .filter(|_| !linked || share_manual),
+            share_manual,
+        };
         let mut credit = computed(
             wallet.id,
             source.date,
@@ -433,7 +573,7 @@ async fn apply<'e>(
             format!("{CREDIT}{}", source.id),
         );
         credit.category_id = Some(transfer);
-        credit.category = Some(credit_meta(category, share));
+        credit.category = Some(before.write());
         let credit = transactions::insert(&mut *tx, &credit, now).await?;
         neutralize(tx, source.id, transfer).await?;
         credited.insert(source.id, credit);
@@ -451,7 +591,28 @@ async fn apply<'e>(
         })
         .collect();
     for entry in entries.iter_mut().filter(|e| e.is_self_paid()) {
-        let linked = links.get(&entry.id).cloned().unwrap_or_default();
+        let mut linked = links.get(&entry.id).cloned().unwrap_or_default();
+        let key = entry.key();
+        // A withdrawal that left the wallet is linked to its expense again.
+        if let Some(outflow) = outflows.get_mut(&key) {
+            let mut own = outflow_own(outflow.category.as_deref());
+            let back: Vec<i64> = own
+                .iter()
+                .copied()
+                .filter(|id| released.contains(id))
+                .collect();
+            if !back.is_empty() && linked.contains(&outflow.id) {
+                own.retain(|id| !back.contains(id));
+                outflow.category = Some(outflow_meta(
+                    &own,
+                    outflow_source(outflow.category.as_deref()),
+                ));
+                save(tx, outflow).await?;
+                linked.extend(back);
+                set_links(tx, entry.id, &linked, now).await?;
+                links.insert(entry.id, linked.clone());
+            }
+        }
         let withdrawals: Vec<i64> = linked
             .iter()
             .copied()
@@ -460,15 +621,25 @@ async fn apply<'e>(
         if withdrawals.is_empty() {
             continue;
         }
-        let key = entry.key();
+        let befores: Vec<Before> = withdrawals
+            .iter()
+            .filter_map(|id| credited.get(id))
+            .map(|c| Before::read(c.category.as_deref()))
+            .collect();
         let mut outflow = match outflows.get(&key) {
             Some(row) => row.clone(),
             None => {
-                let category = withdrawals
+                // An expense category if any of them had one; only transfers keep it one.
+                let category = befores
                     .iter()
-                    .filter_map(|id| credited.get(id))
-                    .find_map(|c| read_credit_meta(c.category.as_deref()).0);
-                stub_outflow(tx, &wallet, entry, category, &categorization, now).await?
+                    .filter_map(|b| b.category)
+                    .find(|c| !transfer_ids.contains(c))
+                    .or_else(|| befores.iter().find_map(|b| b.category));
+                let row = stub_outflow(tx, &wallet, entry, category, &categorization, now).await?;
+                if let Some(typed) = befores.iter().find(|b| b.share_manual) {
+                    restore_share(tx, row.id, *typed).await?;
+                }
+                row
             }
         };
         let mut own = outflow_own(outflow.category.as_deref());
@@ -514,11 +685,7 @@ async fn apply<'e>(
             .copied()
             .filter(|id| *id != outflow.id)
             .collect();
-        let mut paid = Decimal::ZERO;
-        for leg in load_legs(&mut *tx, &others).await? {
-            paid += signed_eur(prices, today, leg.amount, &leg.native_currency).await;
-        }
-        let paid = paid.abs();
+        let paid = paid_by(prices, &load_legs(&mut *tx, &others).await?).await?;
         let source = format!(
             "{}|{}|{}",
             entry.total_amount.normalize(),
@@ -527,11 +694,12 @@ async fn apply<'e>(
         );
         let mut amount = outflow.amount.abs();
         if outflow_source(outflow.category.as_deref()) != source {
-            let total = to_eur(prices, today, entry.total_amount, &entry.currency).await;
+            let total = euros(prices, entry.total_amount, &entry.currency).await?;
             amount = (total - paid).round_dp(2);
         }
         if amount <= Decimal::ZERO {
             set_links(tx, entry.id, &others, now).await?;
+            share_links(tx, prices, today, entry, &others).await?;
             attached.remove(&outflow.id);
             continue;
         }
@@ -545,12 +713,7 @@ async fn apply<'e>(
         outflow.category = Some(meta);
         save(tx, &outflow).await?;
 
-        let legs: Vec<Leg> = load_legs(&mut *tx, linked).await?;
-        let other_eur = to_eur(prices, today, entry.other_share, &entry.currency).await;
-        let share = share_of_legs(prices, today, &legs, other_eur).await;
-        for leg in legs.iter().filter(|l| !l.personal_share_manual) {
-            set_personal_share(&mut *tx, leg.id, share).await?;
-        }
+        share_links(tx, prices, today, entry, linked).await?;
     }
     // Unlinked, ignored or removed: the outflow goes. Without its Tricount connection it stays,
     // the money was spent all the same.
@@ -586,7 +749,7 @@ async fn apply<'e>(
         if row.date > wallet.activated || id.starts_with(COUNT) {
             continue;
         }
-        let eur = to_eur(prices, today, row.amount.abs(), &row.native_currency).await;
+        let eur = euros(prices, row.amount.abs(), &row.native_currency).await?;
         let mut flow = Flow {
             id: row.id,
             date: row.date,
@@ -595,7 +758,7 @@ async fn apply<'e>(
         };
         if row.amount > Decimal::ZERO {
             if id.starts_with(CREDIT) {
-                meta_of_lot.insert(row.id, read_credit_meta(row.category.as_deref()));
+                meta_of_lot.insert(row.id, Before::read(row.category.as_deref()));
             }
             lots.push(flow);
         } else {
@@ -610,12 +773,29 @@ async fn apply<'e>(
         }
     }
     let (left, short) = allocate(&lots, &demands);
+    // Money received in cash has no category of its own: what nothing explains of it is spent
+    // like the withdrawals most often are.
+    let mut counts: BTreeMap<i64, usize> = BTreeMap::new();
+    for credit in credited.values() {
+        if let Some(category) = Before::read(credit.category.as_deref())
+            .category
+            .filter(|c| expense_ids.contains(c))
+        {
+            *counts.entry(category).or_default() += 1;
+        }
+    }
+    let usual = counts
+        .iter()
+        .max_by_key(|&(&id, &n)| (n, std::cmp::Reverse(id)))
+        .map(|(&id, _)| id);
 
     let mut wanted = Vec::new();
     for lot in &lots {
         let amount = left.get(&lot.id).copied().unwrap_or_default();
         if amount > Decimal::ZERO {
-            let (category, share) = meta_of_lot.get(&lot.id).copied().unwrap_or_default();
+            let (category, share) = meta_of_lot
+                .get(&lot.id)
+                .map_or((usual, None), |b| (b.category, b.share));
             let row = computed(
                 wallet.id,
                 lot.date,
@@ -643,7 +823,15 @@ async fn apply<'e>(
         match existing.remove(row.external_id.as_deref().unwrap_or_default()) {
             // The category and share of a line already there may be the member's.
             Some(mut old) => {
-                if old.date != row.date || old.amount != row.amount {
+                // Only a sale's line starts without a category the member could have chosen.
+                let uncategorized = old.category_id.is_none()
+                    && category.is_some()
+                    && external_number(&old, REST)
+                        .is_some_and(|lot| !meta_of_lot.contains_key(&lot));
+                if uncategorized {
+                    old.category_id = category;
+                }
+                if uncategorized || old.date != row.date || old.amount != row.amount {
                     old.date = row.date;
                     old.amount = row.amount;
                     save(tx, &old).await?;
@@ -691,22 +879,37 @@ async fn neutralize<'e>(tx: &mut DbTx<'e>, id: i64, transfer: i64) -> sqlx::Resu
     Ok(())
 }
 
-/// Undoes [neutralize] from what the credit kept. A row that is gone for good changes nothing.
+/// Undoes [neutralize] from what the credit kept, unless the member changed the category since.
+/// A row that is gone for good changes nothing.
 async fn release<'e>(
     tx: &mut DbTx<'e>,
     id: i64,
-    credit: &Transaction,
+    before: Before,
     transfer: i64,
 ) -> sqlx::Result<()> {
-    let (category, share) = read_credit_meta(credit.category.as_deref());
     db::query(
         "UPDATE \"transaction\" SET category_id = $2, category_manual = false, \
-         personal_share_percent = $3 WHERE id = $1 AND category_id = $4",
+         personal_share_percent = $3, personal_share_manual = $4 \
+         WHERE id = $1 AND category_id = $5",
     )
     .bind(id)
-    .bind(category)
-    .bind(share)
+    .bind(before.category)
+    .bind(before.share)
+    .bind(before.share_manual)
     .bind(transfer)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+async fn restore_share<'e>(tx: &mut DbTx<'e>, id: i64, before: Before) -> sqlx::Result<()> {
+    db::query(
+        "UPDATE \"transaction\" SET personal_share_percent = $2, personal_share_manual = $3 \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(before.share)
+    .bind(before.share_manual)
     .execute(&mut *tx)
     .await?;
     Ok(())
@@ -761,8 +964,9 @@ pub(super) async fn activate(State(state): State<AppState>, auth: Auth) -> AppRe
     // Two activations take turns: the second one finds the wallet.
     members::lock(&mut tx, member_id).await?;
     if find_wallet(&mut tx, member_id).await?.is_some() {
-        return Err(AppError::status(
+        return Err(AppError::coded(
             StatusCode::CONFLICT,
+            "CASH_WALLET_OPEN",
             "The cash wallet is already open",
         ));
     }
@@ -800,7 +1004,7 @@ pub(super) async fn activate(State(state): State<AppState>, auth: Auth) -> AppRe
     account.external_account_id = Some(format!("{MARKER}{since}:{today}"));
     account.opened_at = Some(since);
     accounts::insert(&mut tx, &account, state.clock.now()).await?;
-    apply(&state, &mut tx, member_id, true).await?;
+    apply(&state, &mut tx, member_id, true, None).await?;
     tx.commit().await?;
     Ok(StatusCode::CREATED)
 }
@@ -838,6 +1042,16 @@ pub(super) async fn count(
     let wallet = find_wallet(&mut tx, member_id)
         .await?
         .ok_or_else(no_wallet)?;
+    // A second count the same day replaces the first: no line undoes another.
+    db::query(
+        "DELETE FROM \"transaction\" WHERE account_id = $1 AND date = $2 \
+         AND external_id LIKE 'count:%'",
+    )
+    .bind(wallet.id)
+    .bind(state.clock.today())
+    .execute(&mut tx)
+    .await?;
+    rebalance(&state, &mut tx, member_id, wallet.id).await?;
     let balance = access::require_owner(&mut tx.as_handle(), wallet.id, member_id)
         .await?
         .current_balance;
@@ -864,7 +1078,11 @@ pub(super) async fn count(
 }
 
 fn no_wallet() -> AppError {
-    AppError::status(StatusCode::CONFLICT, "The cash wallet is not open")
+    AppError::coded(
+        StatusCode::CONFLICT,
+        "CASH_WALLET_CLOSED",
+        "The cash wallet is not open",
+    )
 }
 
 /// `POST /api/tricount/entries/{entryId}/cash`: « Payé en liquide » and « Reçu en liquide ».
@@ -883,6 +1101,8 @@ pub(super) async fn pay_in_cash(
     prefetch(&state, member_id).await?;
 
     let mut tx = state.db.begin().await?;
+    // Read under the lock: a second click finds the outflow of the first.
+    members::lock(&mut tx, member_id).await?;
     let wallet = find_wallet(&mut tx, member_id)
         .await?
         .ok_or_else(no_wallet)?;
@@ -902,15 +1122,13 @@ pub(super) async fn pay_in_cash(
     if outflow.as_ref().is_some_and(|o| linked.contains(&o.id)) {
         return Ok(StatusCode::NO_CONTENT);
     }
-    let today = state.clock.today();
     let prices = &*state.ledger.prices;
-    let mut paid = Decimal::ZERO;
-    for leg in load_legs(&mut tx, &linked).await? {
-        paid += signed_eur(prices, today, leg.amount, &leg.native_currency).await;
-    }
-    if to_eur(prices, today, entry.total_amount, &entry.currency).await <= paid.abs() {
-        return Err(AppError::BadRequest(
-            "The linked transactions already paid this entry".to_owned(),
+    let paid = paid_by(prices, &load_legs(&mut tx, &linked).await?).await?;
+    if euros(prices, entry.total_amount, &entry.currency).await? <= paid {
+        return Err(AppError::coded(
+            StatusCode::BAD_REQUEST,
+            "CASH_ALREADY_PAID",
+            "The linked transactions already paid this entry",
         ));
     }
     let outflow = match outflow {
@@ -935,7 +1153,7 @@ pub(super) async fn pay_in_cash(
     .bind(now)
     .execute(&mut tx)
     .await?;
-    apply(&state, &mut tx, member_id, false).await?;
+    apply(&state, &mut tx, member_id, false, None).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

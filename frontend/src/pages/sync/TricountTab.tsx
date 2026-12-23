@@ -1048,7 +1048,14 @@ function EntriesInspector({
                 key={entry.id}
                 className="space-y-2.5 rounded-xl border border-border/60 bg-muted/20 p-3"
               >
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                {/* To review, the buttons take their own line: the name keeps the width. */}
+                <div
+                  className={
+                    isPending
+                      ? 'flex flex-col gap-2'
+                      : 'flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4'
+                  }
+                >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="text-sm font-medium break-words text-foreground">

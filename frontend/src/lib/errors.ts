@@ -270,6 +270,9 @@ export function formatApiError(err: unknown, t: TFunc, fallbackKey = 'common.err
   if (status === 429) return t('common.errors.tooManyRequests')
   if (status && status >= 500) return t('common.errors.serverError')
 
+  const problem = getErrorCode(err)
+  if (problem?.startsWith('CASH_')) return t(`common.errors.cash.${problem}`)
+
   const safe = safeBackendMessage(err)
   if (safe) return safe
 

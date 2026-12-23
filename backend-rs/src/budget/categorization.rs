@@ -262,6 +262,7 @@ pub async fn categorize(
         .await?
         .ok_or_else(transaction_not_found)?;
     let category = require(&mut conn, req.category_id.unwrap_or_default(), member_id).await?;
+    let previous = tx.category_id.map(|previous| (tx.id, previous));
     tx.category_id = Some(category.id);
     tx.category_manual = true;
     repo::save_categorization(&mut conn, &tx).await?;
@@ -301,8 +302,8 @@ pub async fn categorize(
         }
     }
     conn.commit().await?;
-    // A withdrawal given an expense category leaves the cash wallet.
-    crate::connectors::tricount::cash::reconcile_logged(&state, member_id).await;
+    // A withdrawal given an expense category leaves the cash wallet, and comes back as a transfer.
+    crate::connectors::tricount::cash::reconcile_recategorized(&state, member_id, previous).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -341,6 +342,17 @@ pub async fn patch_transaction(
     let mut tx = transactions::find_by_id_and_member(&mut conn, id, member_id)
         .await?
         .ok_or_else(transaction_not_found)?;
+    if req.personal_share_percent.is_some() {
+        let (_, withdrawn) =
+            crate::connectors::tricount::cash::converted(&mut conn.as_handle(), member_id).await?;
+        if withdrawn.contains(&tx.id) {
+            return Err(AppError::coded(
+                axum::http::StatusCode::BAD_REQUEST,
+                "CASH_WITHDRAWAL_SHARE",
+                "This withdrawal is in the cash wallet: set the share on the wallet's lines",
+            ));
+        }
+    }
     if let Some(share) = req.personal_share_percent {
         tx.personal_share_percent = share.map(|p| {
             crate::ledger::decimal::set_scale(p, 4, crate::ledger::decimal::HALF_UP).normalize()

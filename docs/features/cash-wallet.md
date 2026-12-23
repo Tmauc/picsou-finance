@@ -26,23 +26,33 @@ Tricount link change, and after an edit of the wallet.
 | `pocket:<demand>` | « Liquide déjà en poche »: covers a past expense no credit can |
 | `count:<time>` | the line « Il me reste X € » wrote |
 
-- **A withdrawal** is a debit of an account the member owns in full (checking or card, in the net
-  worth, in euros) whose label says `retrait`, `DAB` or starts with `ATM`, and no `vir`, `virement`,
-  `frais`, `commission` or `solde`.
+- **A withdrawal** is a debit of an account the member owns in full (checking or card, shown, in the
+  net worth, in euros), in the budget, whose label says `retrait`, `DAB` or starts with `ATM`, and no
+  `vir`, `virement`, `frais`, `commission` or `solde`. It enters whatever internal transfer category
+  it has, by hand or not. Every pass checks it again: one that no longer qualifies leaves with its
+  category, share and expense links back.
 - **The past** (up to the activation day) ends at zero. Each credit leaves again the same day in the
-  withdrawal's category, so no month changes. An old cash expense draws first from the withdrawals
-  it was linked to, then from the latest one before it, then older ones.
-- **Later** withdrawals only credit the wallet. « Il me reste » writes the difference.
+  withdrawal's category, so no month changes: a withdrawal that was already a transfer leaves as one.
+  An old cash expense draws first from the withdrawals it was linked to, then from the latest one
+  before it, then older ones. What nothing explains of money received in cash takes the most frequent
+  expense category of the withdrawals.
+- **Later** withdrawals only credit the wallet. « Il me reste » writes the difference; a second count
+  the same day replaces the first.
 - **An outflow belongs to its entry**: amount (the total less the other links), date and share follow
   it; unlinked, ignored, removed or paid by someone else, it goes. Removing the Tricount connection
   keeps it, and reconnecting gives it back to the entry.
+- A currency without an exchange rate is refused, never booked as euros.
 
 ## Gotchas / Pitfalls
 
 - A linked expense booked in another budget cycle than its withdrawal moves the member's share to
   the expense's cycle at activation. The total is unchanged.
-- After activation, giving a withdrawal an expense category by hand takes it out of the wallet.
-  Activation itself takes such withdrawals in, and keeps their category on the « non détaillé » line.
+- After activation, giving a withdrawal an expense category by hand takes it out of the wallet, and
+  back to a transfer puts it in again, with that category as its origin. Activation itself takes such
+  withdrawals in, and keeps their category on the « non détaillé » line.
+- The personal share of a withdrawal in the wallet cannot be edited: it is set on the wallet's lines.
+- One expense linked at activation to both a transfer withdrawal and an expense one gets one
+  category, the expense one: the budget of that case is not exactly kept.
 - The wallet counts in budget views even with `include_off_net_worth=false`, is never linked to a
   Tricount entry by a sync and never paired as an internal transfer.
 - The wallet cannot be deleted while it holds rows, and activation cannot be undone: restore a backup.

@@ -17,7 +17,16 @@
       "forbidden": "No tienes permiso para hacer eso.",
       "tooManyRequests": "Demasiados intentos. Espera un momento e inténtalo de nuevo.",
       "serverError": "Algo ha salido mal por nuestra parte. Inténtalo de nuevo.",
-      "network": "No se puede conectar con Picsou. Comprueba tu conexión e inténtalo de nuevo."
+      "network": "No se puede conectar con Picsou. Comprueba tu conexión e inténtalo de nuevo.",
+      "cash": {
+        "CASH_WALLET_CLOSED": "La hucha de efectivo no está activada.",
+        "CASH_WALLET_OPEN": "La hucha de efectivo ya está activada.",
+        "CASH_WALLET_NOT_EMPTY": "La hucha contiene operaciones: no se puede eliminar.",
+        "CASH_ALREADY_PAID": "Las operaciones vinculadas ya pagaron este gasto.",
+        "CASH_WITHDRAWAL_LINKED": "Esta retirada está en la hucha: use «Pagado en efectivo».",
+        "CASH_WITHDRAWAL_SHARE": "Esta retirada está en la hucha: ajuste la parte en las líneas de la hucha.",
+        "CASH_NO_EXCHANGE_RATE": "No hay tipo de cambio para esta moneda: vuelva a intentarlo más tarde."
+      }
     },
     "dateHint": "dd/mm/aaaa",
     "search": "Buscar",

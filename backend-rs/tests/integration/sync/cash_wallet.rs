@@ -482,10 +482,11 @@ async fn after_activation_the_wallet_keeps_its_cash_and_follows_the_tricount() {
     assert_eq!(count("50").await, 204);
     assert_eq!(home.amounts("count").await, amounts(&["-30"]));
     assert_eq!(home.balance().await, d("50"));
+    // Counted again the same day: the first line is replaced.
     assert_eq!(count("60").await, 204);
-    assert_eq!(home.amounts("count").await, amounts(&["-30", "10"]));
+    assert_eq!(home.amounts("count").await, amounts(&["-20"]));
     assert_eq!(count("60").await, 204);
-    assert_eq!(home.amounts("count").await.len(), 2);
+    assert_eq!(home.amounts("count").await, amounts(&["-20"]));
     assert_eq!(home.balance().await, d("60"));
     assert_eq!(count("-1").await, 422);
 
@@ -580,4 +581,228 @@ async fn a_withdrawal_in_the_wallet_leaves_the_transfers_of_the_same_amount_alon
     let transfer = home.category_of("virement-interne").await;
     assert_eq!(home.category(home.bank[1]).await, Some(transfer));
     assert_eq!(home.category(credit).await, Some(transfer));
+}
+
+/// The expense of each month, and its income: what the budget says.
+fn budget(months: Vec<Vec<Decimal>>) -> Vec<(Decimal, Decimal)> {
+    months.into_iter().map(|m| (m[0], m[1])).collect()
+}
+
+impl Home {
+    async fn sql(&self, query: &str, id: i64) {
+        db::query(query)
+            .bind(id)
+            .execute(&self.app.state.db)
+            .await
+            .unwrap();
+    }
+
+    async fn account_of(&self, tx: i64) -> i64 {
+        db::query_scalar("SELECT account_id FROM \"transaction\" WHERE id = $1")
+            .bind(tx)
+            .fetch_one(&self.app.state.db)
+            .await
+            .unwrap()
+    }
+
+    /// Another account of Alice with one withdrawal.
+    async fn other_withdrawal(&self, date: &str, amount: &str) -> (i64, i64) {
+        let other = NewAccount::new(self.alice_id, "Old bank", AccountType::Checking);
+        let other = accounts::insert(&self.app.state.db, &other, epoch())
+            .await
+            .unwrap()
+            .id;
+        let tx = NewTransaction::new(other, day(date), "RETRAIT DAB 0504", d(amount));
+        let tx = transactions::insert(&self.app.state.db, &tx, epoch())
+            .await
+            .unwrap()
+            .id;
+        (other, tx)
+    }
+
+    async fn rest_categories(&self) -> Vec<(Decimal, Option<i64>)> {
+        let mut out = Vec::new();
+        for (id, external, amount) in self.rows().await {
+            if external.starts_with("rest:") {
+                out.push((amount, self.category(id).await));
+            }
+        }
+        out.sort_unstable_by_key(|r| r.0);
+        out
+    }
+}
+
+/// Hidden account, a link by hand that flagged its computed share, withdrawals already a transfer.
+#[tokio::test]
+async fn activation_keeps_the_budget_with_hidden_accounts_flagged_shares_and_transfers() {
+    let home = Home::new(
+        entries(),
+        &[
+            WITHDRAWAL_1,
+            WITHDRAWAL_2,
+            ("2025-11-04", "RETRAIT DAB 0504 A", "-50.00"),
+            ("2025-11-05", "RETRAIT DAB 0504 B", "-30.00"),
+        ],
+    )
+    .await;
+    let (hidden, _) = home.other_withdrawal("2025-11-08", "-70.00").await;
+    home.sql("UPDATE account SET hidden = true WHERE id = $1", hidden)
+        .await;
+    let transfer = home.category_of("virement-interne").await;
+    // B2: hidden. B3: an old link by hand flagged the share it computed.
+    assert_eq!(home.link("climbing", home.bank[1]).await, 204);
+    home.sql(
+        "UPDATE \"transaction\" SET personal_share_manual = true WHERE id = $1",
+        home.bank[1],
+    )
+    .await;
+    // I4: a transfer before activation, one unlinked and one linked to an expense.
+    home.categorize(home.bank[2], transfer).await;
+    assert_eq!(home.link("first", home.bank[3]).await, 204);
+    home.categorize(home.bank[3], transfer).await;
+
+    let before = budget(home.months().await);
+    home.activate().await;
+    assert_eq!(budget(home.months().await), before);
+    assert_eq!(home.balance().await, Decimal::ZERO);
+    assert_eq!(
+        home.amounts("atm").await,
+        amounts(&["30", "50", "200", "300"])
+    );
+    let rest = home.rest_categories().await;
+    assert_eq!(rest.len(), 3, "{rest:?}");
+    assert!(rest.contains(&(d("-50"), Some(transfer))), "{rest:?}");
+    let entry = home.entry("climbing").await;
+    assert_eq!(
+        d(&num(
+            &entry["matchedTransactions"][0]["personalSharePercent"]
+        )),
+        d("50")
+    );
+    let typed: bool = db::query_scalar(
+        "SELECT personal_share_manual FROM \"transaction\" WHERE external_id LIKE 'tri:%climbing'",
+    )
+    .fetch_one(&home.app.state.db)
+    .await
+    .unwrap();
+    assert!(!typed);
+}
+
+/// B1, I1 and the refusal of a share typed on a converted withdrawal.
+#[tokio::test]
+async fn a_withdrawal_back_as_a_transfer_enters_again_with_its_origin() {
+    let home = Home::new(entries(), &[WITHDRAWAL_1]).await;
+    let transfer = home.category_of("virement-interne").await;
+    let restaurants = home.category_of("restaurants").await;
+    home.activate().await;
+    let before = budget(home.months().await);
+
+    let share = home
+        .alice
+        .patch(&format!("/api/transactions/{}", home.bank[0]))
+        .json(&json!({ "personalSharePercent": 50 }))
+        .send()
+        .await;
+    assert_eq!(share.status, 400, "{}", share.text());
+    assert_eq!(share.json()["code"], "CASH_WITHDRAWAL_SHARE");
+
+    home.categorize(home.bank[0], restaurants).await;
+    assert!(home.amounts("atm").await.is_empty());
+    home.categorize(home.bank[0], transfer).await;
+    assert_eq!(home.amounts("atm").await, amounts(&["300"]));
+    assert_eq!(
+        home.rest_categories().await,
+        [(d("-300"), Some(restaurants))]
+    );
+    assert_eq!(budget(home.months().await), before);
+
+    // A rule or the detector called it a transfer: no hand involved.
+    let automatic = home
+        .bank_row("2025-12-20", "Retrait carte : NOM", "-60.00")
+        .await;
+    db::query("UPDATE \"transaction\" SET category_id = $2 WHERE id = $1")
+        .bind(automatic)
+        .bind(transfer)
+        .execute(&home.app.state.db)
+        .await
+        .unwrap();
+    home.sync().await;
+    assert_eq!(home.amounts("atm").await, amounts(&["60", "300"]));
+}
+
+/// B2 and I2: what entered is checked again each time, and leaves as it came.
+#[tokio::test]
+async fn a_withdrawal_that_is_no_longer_eligible_leaves_the_wallet_as_it_came() {
+    let home = Home::new(entries(), &[WITHDRAWAL_1, WITHDRAWAL_2]).await;
+    let restaurants = home.category_of("restaurants").await;
+    home.categorize(home.bank[0], restaurants).await;
+    assert_eq!(home.link("climbing", home.bank[1]).await, 204);
+    home.activate().await;
+    let account = home.account_of(home.bank[0]).await;
+
+    home.sql("UPDATE account SET hidden = true WHERE id = $1", account)
+        .await;
+    home.sync().await;
+    assert!(home.amounts("atm").await.is_empty());
+    assert!(home.amounts("rest").await.is_empty());
+    assert!(home.amounts("tri").await.is_empty());
+    assert_eq!(home.category(home.bank[0]).await, Some(restaurants));
+    let entry = home.entry("climbing").await;
+    assert_eq!(
+        entry["matchedTransactions"][0]["id"].as_i64(),
+        Some(home.bank[1])
+    );
+    assert_eq!(shares(&home, home.bank[1]).await, Some(d("78.125")));
+
+    home.sql("UPDATE account SET hidden = false WHERE id = $1", account)
+        .await;
+    home.sync().await;
+    assert_eq!(home.amounts("atm").await, amounts(&["200", "300"]));
+    assert_eq!(home.amounts("tri").await, amounts(&["-87.50"]));
+
+    home.sql(
+        "UPDATE \"transaction\" SET budget_neutral = true WHERE id = $1",
+        home.bank[0],
+    )
+    .await;
+    home.sync().await;
+    assert_eq!(home.amounts("atm").await, amounts(&["200"]));
+}
+
+async fn shares(home: &Home, tx: i64) -> Option<Decimal> {
+    db::query_scalar("SELECT personal_share_percent FROM \"transaction\" WHERE id = $1")
+        .bind(tx)
+        .fetch_one(&home.app.state.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_second_count_of_the_day_replaces_the_first() {
+    let home = Home::new(entries(), &[WITHDRAWAL_1]).await;
+    home.activate().await;
+    let count =
+        |amount: &'static str| home.post("/api/cash-wallet/count", json!({ "amount": d(amount) }));
+    assert_eq!(count("50").await, 204);
+    assert_eq!(count("70").await, 204);
+    assert_eq!(home.amounts("count").await, amounts(&["70"]));
+    assert_eq!(home.balance().await, d("70"));
+    assert_eq!(count("0").await, 204);
+    assert!(home.amounts("count").await.is_empty());
+}
+
+#[tokio::test]
+async fn an_old_sale_is_spent_in_the_category_of_the_withdrawals() {
+    let home = Home::new(entries(), &[WITHDRAWAL_1]).await;
+    let restaurants = home.category_of("restaurants").await;
+    home.categorize(home.bank[0], restaurants).await;
+    home.activate().await;
+    assert_eq!(home.cash("sale").await, 204);
+    assert_eq!(
+        home.rest_categories().await,
+        [
+            (d("-300"), Some(restaurants)),
+            (d("-50"), Some(restaurants))
+        ]
+    );
 }

@@ -3253,8 +3253,10 @@ async fn relink(
             ));
         }
         if credited.contains(tx_id) || (Some(bank_tx.account_id) == wallet && !bank_tx.is_manual) {
-            return Err(AppError::BadRequest(
-                "This withdrawal is in the cash wallet: use « Paid in cash »".to_owned(),
+            return Err(AppError::coded(
+                StatusCode::BAD_REQUEST,
+                "CASH_WITHDRAWAL_LINKED",
+                "This withdrawal is in the cash wallet: use « Paid in cash »",
             ));
         }
         let pair = pairs.iter().find(|p| p.holds(*tx_id));

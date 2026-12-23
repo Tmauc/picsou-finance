@@ -172,7 +172,8 @@ impl TransactionResponse {
             description: tx.description.clone(),
             amount: tx.amount,
             kind: tx.kind.clone(),
-            category: tx.category.clone(),
+            // The cash wallet keeps its own notes in the raw category: they are no label.
+            category: tx.category.clone().filter(|c| !c.starts_with("cash|")),
             native_currency: tx.native_currency.clone(),
             created_at: tx.created_at,
             is_manual: tx.is_manual,

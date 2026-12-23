@@ -316,8 +316,9 @@ pub async fn delete_account_with_impact(
         .fetch_one(&mut tx)
         .await?
     {
-        return Err(AppError::status(
+        return Err(AppError::coded(
             StatusCode::CONFLICT,
+            "CASH_WALLET_NOT_EMPTY",
             "The cash wallet still holds transactions: it cannot be deleted",
         ));
     }
