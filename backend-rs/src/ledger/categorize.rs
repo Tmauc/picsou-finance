@@ -569,7 +569,7 @@ fn apply_builtin_fallback(tx: &mut impl Categorizable, ctx: &CategorizationConte
     false
 }
 
-fn is_card_topup(label_lower: &str, desc_lower: &str) -> bool {
+pub(crate) fn is_card_topup(label_lower: &str, desc_lower: &str) -> bool {
     const TOPUP_MARKERS: &[&str] = &[
         "top-up by ",
         "top up by ",

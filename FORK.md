@@ -47,8 +47,8 @@ to the fork goes in both places, and gets a line in the [tracking matrix](#8-ups
 - **Joint account open to both**: the co-owner reads its transactions, in their own categories
   (`ledger/category_bridge.rs`). Only the owner changes anything.
 - **Payments into the joint account are transfers**, not spending, even when both partners pay the same
-  sum the same day (`ledger/transfers.rs`). A card payment or a meal voucher purchase is never taken
-  for one, whatever credit of the same amount arrives.
+  sum the same day (`ledger/transfers.rs`). A meal voucher purchase is never taken for
+  one, and a card payment only when it faces the top-up it paid for.
 - **Joint envelopes shared** by both partners, one per category. Those of the `Me` scope stay private.
 - **Scope selector** `Me | Joint | Household` (`BudgetToolbar.tsx`, `budget/lens.rs`), kept from tab to tab
   and back on `Me` when the section is left, with a switch for the accounts excluded from net worth. Writes always answer with
@@ -117,8 +117,8 @@ Code: `backend-rs/src/connectors/swile/`, `frontend/src/pages/sync/SwileTab.tsx`
   today and the day it expires, in the Swile tab and on the account's page.
 - **Card part left out**: when the bank card completes a payment, only the voucher part goes on the
   account. The bank debit already exists elsewhere.
-- **Refused payments left out**: a declined, cancelled or released operation is not a purchase. One
-  imported before is removed at the next sync, and the Tricount expense it paid is freed.
+- **Refused payments left out**: a declined or cancelled operation is not a purchase. One imported
+  before is removed at the next sync, and the Tricount expense it paid is freed.
 
 ## 4. Budget, cashflow, recurring payments and forecast
 
@@ -365,7 +365,7 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F39 | A pay cycle is named after the month it ends in, with its dates, in the period selector and the cashflow series labels | Fork-only | Low: upstream may touch `PeriodNavigator.tsx` | none | Keep the fork's |
 | F40 | A refused Swile operation is not imported, and one already imported is removed | Fork-only | Low | none | Keep the fork's |
 | F41 | Stricter automatic Tricount linking: contradictions, exact cent without common word, stricter pairs | Fork-only | Low: `tricount/matching.rs` is the fork's | none | Keep the fork's |
-| F42 | A card payment or a meal voucher purchase is no leg of an internal transfer | Fork-only | Medium: upstream may change `ledger/transfers.rs` | none | Take upstream's version if it leaves purchases out, else keep the fork's |
+| F42 | A meal voucher purchase, or a card payment not facing a top-up, is no leg of an internal transfer | Fork-only | Medium: upstream may change `ledger/transfers.rs` | none | Take upstream's version if it leaves purchases out, else keep the fork's |
 
 Before each sync, read the state of the issues above and the release notes. Then:
 

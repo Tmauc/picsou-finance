@@ -4,7 +4,8 @@
 //! Two legs pair when they sit on two different owned accounts, carry the same currency and
 //! exactly opposite amounts, and are booked at most [MAX_DAY_GAP] days apart. A pair is taken
 //! only when each leg is the other's single candidate; a leg categorised by hand never takes part.
-//! A purchase, a card payment or what a meal voucher account spends, is no leg and no rival.
+//! What a meal voucher account spends is no leg and no rival. A card payment is one only in front
+//! of the top-up it pays for.
 //!
 //! The accounts a member shares take part too, or paying one's share into the joint account would
 //! read as spending. A leg always gets the transfer category of the member who owns its account.
@@ -98,7 +99,7 @@ async fn pair_between(
         transactions::find_by_accounts_between(&mut tx, &account_ids, from - gap, to + gap)
             .await?
             .into_iter()
-            .filter(|leg| is_candidate(leg) && !is_purchase(leg, &vouchers))
+            .filter(|leg| is_candidate(leg) && !is_voucher_spending(leg, &vouchers))
             .collect();
     let in_window = |leg: &Transaction| leg.date >= from && leg.date <= to;
     let mut paired: BTreeSet<usize> = unique_pairs(&legs)
@@ -183,6 +184,7 @@ fn unique_pairs(legs: &[Transaction]) -> Vec<(usize, usize)> {
             .copied()
             .filter(|&credit| {
                 (leg.date - legs[credit].date).num_days().unsigned_abs() <= MAX_DAY_GAP
+                    && may_fund(leg, &legs[credit])
             })
             .collect();
         for &credit in &candidates {
@@ -244,8 +246,9 @@ fn contributions(legs: &[Transaction], joint: &HashMap<i64, Joint>) -> Vec<usize
         for near in group.chunk_by(|&a, &b| {
             (legs[b].date - legs[a].date).num_days().unsigned_abs() <= MAX_DAY_GAP
         }) {
-            let (credits, debits): (Vec<usize>, Vec<usize>) =
+            let (credits, mut debits): (Vec<usize>, Vec<usize>) =
                 near.iter().partition(|&&i| legs[i].amount > Decimal::ZERO);
+            debits.retain(|&i| credits.iter().all(|&c| may_fund(&legs[i], &legs[c])));
             let Some(pot) = credits.first().map(|&i| legs[i].account_id) else {
                 continue;
             };
@@ -258,7 +261,13 @@ fn contributions(legs: &[Transaction], joint: &HashMap<i64, Joint>) -> Vec<usize
                     .iter()
                     .all(|&i| legs[i].account_id != pot && is_pairable(&legs[i]))
             {
-                out.extend(near.iter().copied().filter(|&i| is_pairable(&legs[i])));
+                out.extend(
+                    credits
+                        .iter()
+                        .chain(&debits)
+                        .copied()
+                        .filter(|&i| is_pairable(&legs[i])),
+                );
             }
         }
     }
@@ -284,7 +293,8 @@ fn naming_a_joint_iban<'a>(
                     .as_deref()
                     .is_some_and(|iban| label.contains(iban))
         });
-        (named && is_pairable(leg)).then_some(i)
+        let paid_by_card = leg.amount < Decimal::ZERO && anomalies::is_card_payment(leg);
+        (named && !paid_by_card && is_pairable(leg)).then_some(i)
     })
 }
 
@@ -305,10 +315,22 @@ fn is_candidate(tx: &Transaction) -> bool {
             .is_some_and(|c| java_equals_ignore_case(c, TRADING))
 }
 
-/// Money spent on something: it moves to no account of the member.
-fn is_purchase(tx: &Transaction, vouchers: &HashSet<i64>) -> bool {
-    tx.amount < Decimal::ZERO
-        && (vouchers.contains(&tx.account_id) || anomalies::is_card_payment(tx))
+/// Meal vouchers are spent, never moved to another account.
+fn is_voucher_spending(tx: &Transaction, vouchers: &HashSet<i64>) -> bool {
+    tx.amount < Decimal::ZERO && vouchers.contains(&tx.account_id)
+}
+
+/// Whether the money of this debit can be that of this credit: a card payment only tops up.
+fn may_fund(debit: &Transaction, credit: &Transaction) -> bool {
+    !anomalies::is_card_payment(debit)
+        || categorize::is_card_topup(
+            &credit
+                .merchant_label
+                .as_deref()
+                .unwrap_or_default()
+                .to_lowercase(),
+            &credit.description.to_lowercase(),
+        )
 }
 
 /// Uncategorised or auto-categorised cash legs. A hand-entered row saved with a category before

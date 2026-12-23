@@ -495,7 +495,7 @@ struct ExistingSwileTx {
 /// Inserts unseen Swile operations into `account_id` idempotently (deduplicated on `external_id`),
 /// self-corrects existing rows whose synced amount/description/kind drifted (e.g. centimes→EUR),
 /// applies Picsou's auto-categorization engine, updates the account balance, and removes the lines
-/// of operations Swile now says were refused.
+/// of operations Swile now shows as failed.
 async fn ingest_operations(
     state: &AppState,
     member_id: i64,
@@ -535,12 +535,12 @@ async fn ingest_operations(
             "Removed refused Swile operations"
         );
     }
-    if !result.unknown_statuses.is_empty() {
-        tracing::warn!(
-            statuses = ?result.unknown_statuses,
-            "Unknown Swile statuses; their operations are kept"
-        );
-    }
+    // Words and counts only: what the real answers carry is still to be seen.
+    tracing::info!(
+        operations = ?result.operation_statuses,
+        transactions = ?result.transaction_statuses,
+        "Swile statuses"
+    );
 
     let existing_by_ext: HashMap<String, ExistingSwileTx> = existing_rows
         .into_iter()

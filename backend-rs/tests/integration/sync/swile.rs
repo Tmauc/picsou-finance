@@ -914,6 +914,7 @@ async fn a_sync_drops_the_operations_swile_refused_on_any_page() {
         vec![
             operation("released", "AUTHORIZED"),
             operation("unknown", "CAPTURED"),
+            operation("failed", "CAPTURED"),
         ],
     )
     .await;
@@ -933,7 +934,7 @@ async fn a_sync_drops_the_operations_swile_refused_on_any_page() {
         .send()
         .await;
     assert_eq!(connected.status, 201, "{}", connected.text());
-    assert_eq!(connected.json()["imported"], 4);
+    assert_eq!(connected.json()["imported"], 5);
 
     serve(
         vec![
@@ -943,6 +944,7 @@ async fn a_sync_drops_the_operations_swile_refused_on_any_page() {
         vec![
             operation("released", "RELEASED"),
             operation("unknown", "SOMETHING_NEW"),
+            operation("failed", "FAILED"),
         ],
     )
     .await;
@@ -950,11 +952,12 @@ async fn a_sync_drops_the_operations_swile_refused_on_any_page() {
         let synced = alice.post("/api/swile/sync").send().await;
         assert_eq!(synced.status, 200, "{}", synced.text());
         assert_eq!(synced.json()["imported"], 0);
-        assert_eq!(synced.json()["status"]["transactionCount"], 1);
-        let left: Vec<String> = db::query_scalar("SELECT external_id FROM \"transaction\"")
-            .fetch_all(&app.state.db)
-            .await
-            .unwrap();
-        assert_eq!(left, ["swile:unknown"]);
+        assert_eq!(synced.json()["status"]["transactionCount"], 3);
+        let left: Vec<String> =
+            db::query_scalar("SELECT external_id FROM \"transaction\" ORDER BY external_id")
+                .fetch_all(&app.state.db)
+                .await
+                .unwrap();
+        assert_eq!(left, ["swile:failed", "swile:released", "swile:unknown"]);
     }
 }

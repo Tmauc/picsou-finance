@@ -159,6 +159,50 @@ async fn a_card_payment_is_neither_a_leg_nor_a_rival_of_a_transfer() {
 }
 
 #[tokio::test]
+async fn a_card_top_up_pairs_but_voucher_spending_never_does() {
+    let f = Fixture::new().await;
+    let checking = f.account(AccountType::Checking).await;
+    let wallet = f.account(AccountType::Checking).await;
+    let mut swile = accounts::NewAccount::new(f.member, "Swile", AccountType::Checking);
+    swile.provider = Some("swile".to_owned());
+    let swile = accounts::insert(f.db(), &swile, epoch()).await.unwrap().id;
+    let labelled = async |account: i64, label: &str, date: &str, amount: &str| {
+        let mut row = Fixture::row(account, date, amount);
+        row.description = label.to_owned();
+        f.insert(row).await
+    };
+    let sent = labelled(checking, "CB REVOLUT", "2026-11-02", "-50.00").await;
+    let top_up = labelled(wallet, "Top-up by *6960", "2026-11-02", "50.00").await;
+    let lunch = labelled(swile, "Bistro", "2026-10-20", "-20.00").await;
+    let other = labelled(wallet, "Top-up by *6960", "2026-10-20", "20.00").await;
+
+    assert_eq!(f.pair().await, 2);
+
+    assert_eq!(f.category_of(sent).await, Some(f.virement.id));
+    assert_eq!(f.category_of(top_up).await, Some(f.virement.id));
+    assert_eq!(f.category_of(lunch).await, None);
+    assert_eq!(f.category_of(other).await, None);
+}
+
+#[tokio::test]
+async fn a_deferred_card_settlement_or_a_payment_to_someone_still_pairs() {
+    let f = Fixture::new().await;
+    let checking = f.account(AccountType::Checking).await;
+    let livret = f.account(AccountType::LivretA).await;
+    for (label, date, amount) in [
+        ("CB DEBIT DIFFERE", "2026-11-02", "812.40"),
+        ("Paiement à Marie Dupont", "2026-10-20", "30.00"),
+    ] {
+        let mut row = Fixture::row(checking, date, &format!("-{amount}"));
+        row.description = label.to_owned();
+        f.insert(row).await;
+        f.tx(livret, date, amount).await;
+    }
+
+    assert_eq!(f.pair().await, 4);
+}
+
+#[tokio::test]
 async fn a_leg_already_in_a_transfer_category_keeps_it_and_its_partner_is_categorised() {
     let f = Fixture::new().await;
     let checking = f.account(AccountType::Checking).await;

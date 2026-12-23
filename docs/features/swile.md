@@ -62,20 +62,30 @@ own request, `GET employee-bff-api.swile.co/api/operations/list-user-operations`
 | `AUTHORIZED`, `PENDING` | the app shows it as pending |
 | `RELEASED` | the app counts its amount as given back |
 
-**Assumed, never observed:** that `neobank-api.swile.co/api/v3/user/operations`, which Picsou reads,
-uses the same words; the variants `canceled`, `refused`, `rejected`, `failed`, `expired`,
-`abandoned`, `aborted` as dead; `captured`, `settled`, `validating`, `validated`, `completed`,
-`success`, `succeeded`, `accepted`, `refunded` as live.
+**Observed on the API Picsou reads** (`neobank-api.swile.co/api/v3/user/operations`, an export by
+the account holder on 2026-12-23): the status is only on the transactions, never on the operation,
+and the words are `CAPTURED` (payments), `VALIDATED` (top-ups) and `DECLINED`. A declined payment
+has a single transaction with a null `payment_method` and the full amount of the operation: the case
+Picsou used to import.
+
+**Assumed, never observed:** `CANCELLED`, `AUTHORIZED`, `PENDING` and `RELEASED` (read in the web
+app only); that `canceled`, `refused`, `rejected`, `failed`, `expired`, `abandoned` and `aborted`
+mean a dead operation. Every other word keeps the line.
 
 - The status is read on the operation and on each of its transactions, letters only and any case.
 - An operation is left out when its own status is dead or all its transactions are. With a dead and
   a live transaction, only the live voucher part counts, with or without `payment_method`.
-- A status Picsou does not know keeps the line. Each sync or import logs those words once
-  (`Unknown Swile statuses`), never an amount, a label or an id.
-- A line already imported is removed when an answer names its operation as refused. A Tricount
-  entry it paid is freed as by a manual unlink: the share of the links left is computed again, and
-  an entry with none left goes back to review, where the next Tricount sync can match the card
-  payment. All of it is one database transaction, and the log gives the number removed.
+- A `RELEASED` operation is imported: the app counts its amount as given back, but nothing says the
+  purchase did not happen.
+- A gift voucher that expires stays an expense: the money is lost.
+- Each sync or import logs, at info level (`Swile statuses`), how many operations and transactions
+  carry each word, `absent` included, never an amount, a label or an id: a new word shows there.
+- A line already imported is removed only when an answer shows it failed: `DECLINED`, `CANCELLED`
+  or `CANCELED`. The assumed variants keep it.
+- A Tricount entry it paid is freed. Linked by hand, it keeps its other transactions and their share
+  is computed again. Linked automatically, all of them are freed (share, borrowed category) without
+  being refused. An entry with none left goes back to review, where the next Tricount sync can match
+  the card payment. All of it is one database transaction, and the log gives the number removed.
 - Only the Swile account's synced lines named in the answer are touched. An operation without an id
   of its own is left in place; a CSV file has no status.
 

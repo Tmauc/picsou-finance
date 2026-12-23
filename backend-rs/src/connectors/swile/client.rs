@@ -4,7 +4,7 @@
 //! never attempts to bypass anti-bot, CAPTCHA, Cloudflare, or Passkey challenges.
 //! Monetary values are parsed strictly into [`rust_decimal::Decimal`] (zero floats).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Duration;
 
 use chrono::NaiveDate;
@@ -14,34 +14,17 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const PAGE_SIZE: usize = 50;
-/// States in which no voucher money moved, letters only. Swile's web app reads `DECLINED` and
-/// `CANCELLED` as a failed operation and `RELEASED` as money given back; the others are assumed.
-const DEAD_STATUSES: &[&str] = &[
-    "declined",
-    "cancelled",
-    "released",
-    "canceled",
+/// States Swile's web app shows as failed, letters only: the only ones that remove a line already
+/// imported. `canceled` is the other spelling.
+const FAILED_STATUSES: &[&str] = &["declined", "cancelled", "canceled"];
+/// Assumed variants: not imported, but never a reason to remove anything.
+const ASSUMED_DEAD_STATUSES: &[&str] = &[
     "refused",
     "rejected",
     "failed",
     "expired",
     "abandoned",
     "aborted",
-];
-/// States that keep the operation and are not worth a log line. `AUTHORIZED` and `PENDING` are read
-/// in the web app; the others are assumed.
-const LIVE_STATUSES: &[&str] = &[
-    "authorized",
-    "pending",
-    "captured",
-    "settled",
-    "validating",
-    "validated",
-    "completed",
-    "succeeded",
-    "success",
-    "accepted",
-    "refunded",
 ];
 const MAX_PAGES: usize = 100;
 /// Public OAuth identifier of Swile's own web login, served in its JavaScript. Not a secret.
@@ -63,10 +46,11 @@ pub struct SwileOperation {
 #[derive(Debug, Clone, Default)]
 pub struct SwileFetchResult {
     pub operations: Vec<SwileOperation>,
-    /// External ids of the operations Swile says never took a voucher.
+    /// External ids of the operations Swile shows as failed: their imported lines are removed.
     pub refused: Vec<String>,
-    /// Status words Picsou does not know; their operations are kept.
-    pub unknown_statuses: BTreeSet<String>,
+    /// How many operations and transactions of the answer carry each status word, for the log.
+    pub operation_statuses: BTreeMap<String, usize>,
+    pub transaction_statuses: BTreeMap<String, usize>,
     pub balance_eur: Option<Decimal>,
     /// The wallets behind the balance; None when they could not be read.
     pub wallets: Option<Vec<SwileWalletSummary>>,
@@ -325,7 +309,8 @@ impl SwileClient {
     ) -> Result<SwileFetchResult, SwileClientError> {
         let mut all_ops = Vec::new();
         let mut refused = Vec::new();
-        let mut unknown_statuses = BTreeSet::new();
+        let mut operation_statuses = BTreeMap::new();
+        let mut transaction_statuses = BTreeMap::new();
         let mut seen_external_ids: HashSet<String> = HashSet::new();
         let mut seen_cursors: HashSet<String> = HashSet::new();
         let mut balance_eur: Option<Decimal> = None;
@@ -398,7 +383,8 @@ impl SwileClient {
             }
 
             refused.extend(page_res.refused);
-            unknown_statuses.extend(page_res.unknown_statuses);
+            add_counts(&mut operation_statuses, page_res.operation_statuses);
+            add_counts(&mut transaction_statuses, page_res.transaction_statuses);
 
             // A page of nothing but card payments or refusals is not the last one; a page of
             // operations already seen is.
@@ -437,7 +423,8 @@ impl SwileClient {
         Ok(SwileFetchResult {
             operations: all_ops,
             refused,
-            unknown_statuses,
+            operation_statuses,
+            transaction_statuses,
             balance_eur,
             wallets,
         })
@@ -767,13 +754,14 @@ fn parse_operations_value(value: &Value) -> Result<SwileFetchResult, SwileClient
     let mut operations = Vec::with_capacity(items.len());
     let mut dup_counter: HashMap<String, usize> = HashMap::new();
     let mut refused = Vec::new();
-    let mut unknown_statuses = BTreeSet::new();
+    let mut operation_statuses = BTreeMap::new();
+    let mut transaction_statuses = BTreeMap::new();
 
     for item in items {
         let Some(obj) = item.as_object() else {
             continue;
         };
-        let operation_dead = is_dead(obj, &mut unknown_statuses);
+        let operation_word = status_word(obj);
         let transactions: Vec<&serde_json::Map<String, Value>> = obj
             .get("transactions")
             .and_then(Value::as_array)
@@ -781,16 +769,26 @@ fn parse_operations_value(value: &Value) -> Result<SwileFetchResult, SwileClient
             .flatten()
             .filter_map(Value::as_object)
             .collect();
-        let live: Vec<_> = transactions
-            .iter()
-            .copied()
-            .filter(|t| !is_dead(t, &mut unknown_statuses))
-            .collect();
+        let mut live = Vec::with_capacity(transactions.len());
+        let mut some_failed = false;
+        for t in &transactions {
+            let word = status_word(t);
+            some_failed |= FAILED_STATUSES.contains(&word.as_str());
+            if !is_dead(&word) {
+                live.push(*t);
+            }
+            *transaction_statuses.entry(word).or_default() += 1;
+        }
         let some_dead = live.len() < transactions.len();
+        let operation_dead = is_dead(&operation_word);
+        let operation_failed = FAILED_STATUSES.contains(&operation_word.as_str());
+        *operation_statuses.entry(operation_word).or_default() += 1;
         // shortcut: a refused operation without an id of its own is not removed, since its
         // derived id could be that of a real line; live Swile operations carry an id.
         if operation_dead || (some_dead && live.is_empty()) {
-            refused.extend(own_external_id(obj));
+            if operation_failed || some_failed {
+                refused.extend(own_external_id(obj));
+            }
             continue;
         }
 
@@ -812,7 +810,7 @@ fn parse_operations_value(value: &Value) -> Result<SwileFetchResult, SwileClient
             Some(ExtractedOperationAmount::Amount(amt)) => amt,
             Some(ExtractedOperationAmount::SkipPersonalCardOnly) => {
                 // The voucher part was refused and the card paid: nothing left the voucher.
-                if some_dead {
+                if some_failed {
                     refused.extend(own_external_id(obj));
                 }
                 continue;
@@ -905,7 +903,8 @@ fn parse_operations_value(value: &Value) -> Result<SwileFetchResult, SwileClient
     Ok(SwileFetchResult {
         operations,
         refused,
-        unknown_statuses,
+        operation_statuses,
+        transaction_statuses,
         balance_eur,
         wallets: None,
     })
@@ -1111,30 +1110,37 @@ fn own_external_id(obj: &serde_json::Map<String, Value>) -> Option<String> {
     })
 }
 
-/// Whether the status of an operation or of one of its transactions says no money moved. A word
-/// Picsou does not know keeps the line and is noted, as a word only.
-fn is_dead(obj: &serde_json::Map<String, Value>, unknown: &mut BTreeSet<String>) -> bool {
-    let Some(status) = obj.get("status").and_then(Value::as_str) else {
-        return false;
-    };
+/// The status of an operation or of one of its transactions as a word fit for the log: lower-case
+/// letters, `absent` without one, `unreadable` for what could be an identifier or a label.
+fn status_word(obj: &serde_json::Map<String, Value>) -> String {
+    let status = obj
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if status.len() > 40 || status.bytes().any(|b| b.is_ascii_digit()) {
+        return "unreadable".to_owned();
+    }
     let word: String = status
         .chars()
         .filter(char::is_ascii_alphabetic)
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    if DEAD_STATUSES.contains(&word.as_str()) {
-        return true;
+    if word.is_empty() {
+        "absent".to_owned()
+    } else {
+        word
     }
-    if !word.is_empty() && !LIVE_STATUSES.contains(&word.as_str()) {
-        // Anything with a digit or too long could be an identifier or a label.
-        let is_word = status.len() <= 40 && !status.bytes().any(|b| b.is_ascii_digit());
-        unknown.insert(if is_word {
-            word
-        } else {
-            "unreadable".to_owned()
-        });
+}
+
+/// Whether no voucher money moved. A word Picsou does not know keeps the line.
+fn is_dead(word: &str) -> bool {
+    FAILED_STATUSES.contains(&word) || ASSUMED_DEAD_STATUSES.contains(&word)
+}
+
+fn add_counts(total: &mut BTreeMap<String, usize>, page: BTreeMap<String, usize>) {
+    for (word, count) in page {
+        *total.entry(word).or_default() += count;
     }
-    false
 }
 
 fn is_personal_card_payment_method(method: &str) -> bool {
@@ -2016,19 +2022,17 @@ mod tests {
     }
 
     #[test]
-    fn a_dead_status_leaves_the_operation_out_whatever_its_case() {
-        for status in [
-            "DECLINED",
-            "Cancelled",
-            "canceled",
-            "RELEASED",
+    fn a_dead_status_leaves_the_operation_out_and_only_a_failed_one_removes_it() {
+        let failed: &[&str] = &["DECLINED", "Cancelled", "canceled"];
+        let assumed = [
             " refused ",
             "Rejected",
             "FAILED",
             "expired",
             "ABANDONED",
             "aborted",
-        ] {
+        ];
+        for status in failed.iter().copied().chain(assumed) {
             for row in [
                 json!({ "id": "a", "status": status }),
                 operation(
@@ -2042,25 +2046,41 @@ mod tests {
             ] {
                 let result = parse(json!([row]));
                 assert!(result.operations.is_empty(), "{status}");
-                assert_eq!(result.refused, ["swile:a"], "{status}");
-                assert!(result.unknown_statuses.is_empty(), "{status}");
+                let removed: &[&str] = if failed.contains(&status) {
+                    &["swile:a"]
+                } else {
+                    &[]
+                };
+                assert_eq!(result.refused, removed, "{status}");
             }
         }
     }
 
     #[test]
-    fn an_unknown_status_keeps_the_purchase_and_is_reported_as_a_word() {
+    fn a_released_or_unknown_status_keeps_the_purchase_and_every_word_is_counted() {
         let result = parse(json!([
-            operation("a", &json!([{ "status": "ON_HOLD" }])),
+            operation("a", &json!([{ "status": "RELEASED" }])),
             operation("b", &json!([{ "status": "ON_HOLD" }])),
             operation("c", &json!([{ "status": "ref 4521 Bistro" }])),
-            operation("d", &json!([{ "status": "CAPTURED" }])),
+            operation("d", &json!([{ "status": "CAPTURED" }, {}])),
         ]));
         assert_eq!(result.operations.len(), 4);
         assert!(result.refused.is_empty());
+        let count = |m: &BTreeMap<String, usize>| {
+            m.iter()
+                .map(|(w, n)| format!("{w}={n}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(count(&result.operation_statuses), ["absent=4"]);
         assert_eq!(
-            Vec::from_iter(result.unknown_statuses),
-            ["onhold", "unreadable"]
+            count(&result.transaction_statuses),
+            [
+                "absent=1",
+                "captured=1",
+                "onhold=1",
+                "released=1",
+                "unreadable=1"
+            ]
         );
     }
 

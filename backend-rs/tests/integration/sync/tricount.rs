@@ -3084,8 +3084,12 @@ async fn a_swile_refusal_removes_the_line_and_frees_the_entry_it_paid() {
         &[
             ("solo", "2026-01-10", "Sushi", "38.96", "19.48"),
             ("two", "2026-01-06", "Auchan", "50.00", "25.00"),
+            ("pair", "2026-01-20", "Auchan", "40.00", "20.00"),
         ],
-        &[("2026-01-07", "CB", "-30.00")],
+        &[
+            ("2026-01-07", "CB", "-30.00"),
+            ("2026-01-20", "PAIEMENT CB AUCHAN", "-15.00"),
+        ],
     )
     .await;
     let line = |id: &str, date: &str, cents: i64, status: &str| {
@@ -3108,6 +3112,7 @@ async fn a_swile_refusal_removes_the_line_and_frees_the_entry_it_paid() {
         line("part", "2026-01-06", -2000, "CAPTURED"),
         line("free", "2026-01-02", -9900, "CAPTURED"),
         line("absent", "2026-01-02", -700, "CAPTURED"),
+        line("auchan", "2026-01-20", -2500, "CAPTURED"),
     ])
     .await;
     let ids_of = async |account: i64| -> Vec<(i64, String)> {
@@ -3120,7 +3125,7 @@ async fn a_swile_refusal_removes_the_line_and_frees_the_entry_it_paid() {
         .await
         .unwrap()
     };
-    let part = ids_of(account_id).await[2].0;
+    let part = ids_of(account_id).await[3].0;
     // A line typed by hand is never removed, whatever its id.
     let mut manual = NewTransaction::new(account_id, day("2026-01-02"), "Typed", d("-1.00"));
     manual.external_id = Some("swile:typed".to_owned());
@@ -3133,10 +3138,11 @@ async fn a_swile_refusal_removes_the_line_and_frees_the_entry_it_paid() {
     assert_eq!(t.entry("solo").await["matchStatus"], "MATCHED_EXACT");
     let both = json!({ "transactionIds": [part, t.ids[0]] });
     assert_eq!(t.post(&t.entry("two").await, "match", both).await, 204);
-    assert_eq!(t.shares().await, [share("50")]);
+    assert_eq!(t.shares().await, [share("50"), share("50")]);
+    assert_eq!(t.entry("pair").await["matchStatus"], "MATCHED_FUZZY");
 
     let refusals = || {
-        ["solo", "part", "free", "typed"]
+        ["solo", "part", "free", "typed", "auchan"]
             .map(|id| line(id, "2026-01-10", -3896, "DECLINED"))
             .to_vec()
     };
@@ -3150,7 +3156,18 @@ async fn a_swile_refusal_removes_the_line_and_frees_the_entry_it_paid() {
         let two = t.entry("two").await;
         assert_eq!(two["matchStatus"], "MATCHED_MANUAL", "{two}");
         assert_eq!(linked_ids(&two), [t.ids[0]]);
-        assert_eq!(t.shares().await, [share("16.6667")]);
+        assert_eq!(t.shares().await, [share("16.6667"), None]);
+        let pair = t.entry("pair").await;
+        assert_eq!(pair["matchStatus"], "NEEDS_REVIEW", "{pair}");
+        assert!(linked_ids(&pair).is_empty(), "{pair}");
+        let refused: i64 = db::query_scalar(
+            "SELECT COUNT(*) FROM tricount_entry_rejection WHERE transaction_id = $1",
+        )
+        .bind(t.ids[1])
+        .fetch_one(&t.app.state.db)
+        .await
+        .unwrap();
+        assert_eq!(refused, 0);
     }
 }
 

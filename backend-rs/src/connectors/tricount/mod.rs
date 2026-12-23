@@ -1593,8 +1593,9 @@ async fn release_transactions<'e>(
     release_legs(tx, legs.iter(), link_share).await
 }
 
-/// Deletes transactions of the member that turned out never to have happened, and frees the entries
-/// they paid as [`relink`] does. All or nothing.
+/// Deletes transactions of the member that turned out never to have happened and frees the entries
+/// they paid. A link made by hand keeps its other transactions, as [`relink`] does; an automatic one
+/// no longer holds, so all of them are freed, none refused. All or nothing.
 pub async fn delete_void_transactions(
     state: &AppState,
     member_id: i64,
@@ -1612,7 +1613,7 @@ pub async fn delete_void_transactions(
             continue;
         }
         let entry = load_member_entry(&mut conn, entry_id, member_id).await?;
-        let left: Vec<i64> = old
+        let mut left: Vec<i64> = old
             .iter()
             .copied()
             .filter(|id| !void.contains(id))
@@ -1626,15 +1627,26 @@ pub async fn delete_void_transactions(
         };
         let legs = load_legs(&mut conn, &left).await?;
         let share = share_of_legs(prices, today, &legs, other_eur).await;
-        freed.push((entry, old, left, legs, old_share, share));
+        let automatic = matches!(
+            entry.match_status.as_str(),
+            "MATCHED_EXACT" | "MATCHED_FUZZY"
+        );
+        if automatic {
+            left.clear();
+        }
+        freed.push((entry, old, left, legs, automatic, old_share, share));
     }
 
     let mut tx = state.db.begin().await?;
-    for (entry, old, left, legs, old_share, share) in freed {
+    for (entry, old, left, legs, automatic, old_share, share) in freed {
         swile::give_category_back(&mut tx, &old).await?;
         if Role::of_status(&entry.match_status) == Role::SelfPaid {
-            for leg in legs.iter().filter(|leg| !leg.is_typed(old_share)) {
-                set_link_share(&mut tx, leg.id, share).await?;
+            if automatic {
+                release_legs(&mut tx, legs.iter(), None).await?;
+            } else {
+                for leg in legs.iter().filter(|leg| !leg.is_typed(old_share)) {
+                    set_link_share(&mut tx, leg.id, share).await?;
+                }
             }
             let (status, score) = if left.is_empty() {
                 ("NEEDS_REVIEW", None)
