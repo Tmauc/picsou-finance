@@ -137,8 +137,7 @@ pub async fn pairs_of_accounts(
         "SELECT t.id, t.account_id, t.date, t.description, t.amount, l.entry_id \
          FROM \"transaction\" t \
          LEFT JOIN tricount_entry_transaction l ON l.transaction_id = t.id \
-         WHERE t.account_id = ANY($1) AND t.is_manual = false \
-         AND LOWER(t.description) LIKE '%swile%'",
+         WHERE t.account_id = ANY($1) AND LOWER(t.description) LIKE '%swile%'",
     )
     .bind(account_ids)
     .fetch_all(db)

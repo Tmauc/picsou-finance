@@ -2770,6 +2770,16 @@ async fn spent_in_january(client: &Client) -> Decimal {
 
 #[tokio::test]
 async fn tricount_counts_a_swile_charge_and_its_cancellation_as_their_net() {
+    swile_complement_flow(false).await;
+}
+
+/// Rows read from a bank statement import are all flagged manual.
+#[tokio::test]
+async fn tricount_counts_an_imported_swile_charge_and_its_cancellation_as_their_net() {
+    swile_complement_flow(true).await;
+}
+
+async fn swile_complement_flow(imported: bool) {
     const CHARGE: &str = "Transaction carte : Swile";
     let server = MockServer::start().await;
     mount_tricount_mocks(
@@ -2808,6 +2818,13 @@ async fn tricount_counts_a_swile_charge_and_its_cancellation_as_their_net() {
     )
     .await;
     let (charge, refund) = (bank[2], bank[3]);
+    let flag = "UPDATE \"transaction\" SET is_manual = $2 WHERE id = ANY($1)";
+    db::query(flag)
+        .bind(&bank)
+        .bind(imported)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
     db::query(
         "UPDATE \"transaction\" SET personal_share_percent = 10, personal_share_manual = true \
          WHERE id = $1",
@@ -2959,6 +2976,12 @@ async fn tricount_counts_a_swile_charge_and_its_cancellation_as_their_net() {
         .await
         .unwrap()
         .id;
+    db::query(flag)
+        .bind(vec![later])
+        .bind(imported)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
     set_category(&app, later, transfer).await;
     assert_eq!(spent_in_january(&alice).await, d("16"));
     let saved = alice
