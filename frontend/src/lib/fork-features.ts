@@ -178,7 +178,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
   },
   {
     id: 'budget',
-    upstream: [null, null, null, null, null, 1284, null, null, null, null, null, null, null, null, null, null, 1284],
+    upstream: [null, null, null, null, null, 1284, null, null, null, null, null, null, null, null, null, null, 1284, null],
     title: {
       fr: 'Budget, récurrents et prévisionnel',
       en: 'Budget, recurring payments and forecast',
@@ -204,6 +204,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Règles intelligentes (Budget > Gérer) : compteur d’opérations impactées sur chaque règle (style atténué à 0 tx pour repérer les règles inutiles), tri par priorité ou par usage, et section pliable mémorisée dans le navigateur.',
         'Bouton flottant « Retour en haut » sur toutes les pages dès 400 px de défilement, avec remontée douce respectant la réduction des animations et marge adaptée à la barre mobile iOS et aux notifications.',
         'Affichage systématique du badge de part (ex. 50 %), de la part personnelle en montant principal et du montant total d’origine en dessous sur chaque ligne partagée (compte joint, part manuelle et dépenses co-payeur Tricount, sans jamais re-diviser) en vue Moi dans Budget, et affichage sans badge en vue Joint ou Foyer.',
+        'Un cycle de paie porte le nom du mois où il se termine, avec ses dates (du 26 novembre au 25 décembre, c’est décembre).',
       ],
       en: [
         'Type to search every category list, accents ignored.',
@@ -223,6 +224,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Smart categorization rules (Budget > Manage): matched transaction count badge on each rule (muted at 0 tx to spot unused rules), sort by priority, most used or least used, and collapsible section remembered in the browser.',
         'Global floating "Back to top" button across all pages after scrolling past 400 px, smoothly scrolling back while respecting reduced motion and staying clear of the iOS bottom bar and toasts.',
         'Systematic share percentage badge (e.g. 50%), personal share as primary amount and original total underneath on every shared transaction row (joint accounts, per-transaction shares and Tricount co-payer entries, never double-divided) in Budget Me scope, with no share badges in Joint and Household scopes.',
+        'A pay cycle is named after the month it ends in, with its dates (26 November to 25 December is December).',
       ],
       de: [
         'Suche per Tastatur in allen Kategorielisten, Akzente werden ignoriert.',
@@ -242,6 +244,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Intelligente Kategorisierungsregeln (Budget > Verwalten): Zähler passender Buchungen je Regel (bei 0 tx dezent dargestellt, um ungenutzte Regeln sofort zu erkennen), Sortierung nach Priorität oder Nutzung und einklappbarer Bereich mit Speicherung im Browser.',
         'Globaler „Nach oben“-Button auf allen Seiten ab 400 px Scrolltiefe, sanftes Zurückscrollen mit Rücksicht auf reduzierte Bewegung und sauberem Abstand zur iOS-Navigationsleiste und zu Benachrichtigungen.',
         'Systematische Anzeige des Anteil-Badges (z. B. 50 %), des persönlichen Anteils als Hauptbetrag und des ursprünglichen Gesamtbetrags darunter bei jeder geteilten Buchung (Gemeinschaftskonto, manueller Anteil und Tricount-Mitbezahler-Ausgaben, ohne doppelte Teilung) im Budget-Umfang Ich, und ohne Badges in den Umfängen Gemeinsam und Haushalt.',
+        'Ein Gehaltszyklus trägt den Namen des Monats, in dem er endet, mit seinen Daten (26. November bis 25. Dezember ist Dezember).',
       ],
       es: [
         'Búsqueda con el teclado en todas las listas de categorías, sin tener en cuenta los acentos.',
@@ -261,6 +264,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Reglas inteligentes (Presupuesto > Gestionar): contador de transacciones coincidentes en cada regla (estilo atenuado en 0 tx para detectar reglas sin uso), ordenación por prioridad o uso, y sección plegable recordada en el navegador.',
         'Botón flotante «Volver arriba» en todas las páginas al desplazarse más de 400 px, con desplazamiento suave que respeta la reducción de movimiento y evita la barra móvil de iOS y los avisos.',
         'Visualización sistemática de la insignia de porcentaje (p. ej. 50 %), la parte personal como importe principal y el importe total original debajo en cada movimiento compartido (cuenta conjunta, parte manual y gastos de copagador de Tricount, sin volver a dividir) en la vista Yo de Presupuesto, y sin insignias en las vistas Conjunto y Hogar.',
+        'Un ciclo de nómina lleva el nombre del mes en que termina, con sus fechas (del 26 de noviembre al 25 de diciembre es diciembre).',
       ],
     },
   },

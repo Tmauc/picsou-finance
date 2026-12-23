@@ -8,9 +8,9 @@ import {
   DropdownMenuItem,
 } from '@/components/ui/dropdown-menu'
 import { useBudgetSettings } from '@/features/budget/hooks'
-import { capitalizeFirst, getLocale } from '@/lib/utils'
+import { getLocale } from '@/lib/utils'
 import type { CashflowPeriod } from '@/types/api'
-import { pad2, addDays, yearOf, yearAnchor, cycleAnchor } from './period-navigator-helpers'
+import { pad2, addDays, yearOf, yearAnchor, cycleAnchor, cycleOf, cycleName, cycleLabel } from './period-navigator-helpers'
 
 /** Today as YYYY-MM-DD in local time. */
 function getTodayIso(): string {
@@ -45,21 +45,11 @@ export function PeriodNavigator({
   const effective = from ?? todayIso
 
   // ─── Label ─────────────────────────────────────────────────────────────────
-  const labelWith = (month: 'long' | 'short'): string => {
-    if (period === 'CYCLE') {
-      const [ey, em, ed] = effective.split('-').map(Number)
-      return capitalizeFirst(
-        new Intl.DateTimeFormat(locale, {
-          month,
-          year: 'numeric',
-          timeZone: 'UTC',
-        }).format(new Date(Date.UTC(ey, em - 1, ed))),
-        locale,
-      )
-    }
-    return effective.slice(0, 4)
-  }
-  const label = labelWith('long')
+  // `from`/`to` are unset until the period resolves.
+  const cycle = from && to ? { from, to } : cycleOf(effective, cycleStartDay)
+  const isCycle = period === 'CYCLE'
+  const label = isCycle ? cycleLabel(cycle, cycleStartDay, locale) : effective.slice(0, 4)
+  const shortLabel = isCycle ? cycleName(cycle.to, locale, 'short') : label
 
   // ─── Next disabled: at or beyond the current period (or not yet resolved) ──
   const nextDisabled = !to || to >= todayIso
@@ -92,15 +82,9 @@ export function PeriodNavigator({
           const totalMonths = todayYear * 12 + (todayMonth - 1) - i
           const y = Math.floor(totalMonths / 12)
           const m = (totalMonths % 12) + 1
-          const itemLabel = capitalizeFirst(
-            new Intl.DateTimeFormat(locale, {
-              month: 'long',
-              year: 'numeric',
-              timeZone: 'UTC',
-            }).format(new Date(Date.UTC(y, m - 1, 1))),
-            locale,
-          )
-          return { key: `${y}-${pad2(m)}`, label: itemLabel, anchor: cycleAnchor(y, m, cycleStartDay) }
+          const anchor = cycleAnchor(y, m, cycleStartDay)
+          const itemLabel = cycleLabel(cycleOf(anchor, cycleStartDay), cycleStartDay, locale)
+          return { key: `${y}-${pad2(m)}`, label: itemLabel, anchor }
         })
         .filter(({ anchor }) => anchor <= todayIso)
       : Array.from({ length: 6 }, (_, i) => {
@@ -128,7 +112,7 @@ export function PeriodNavigator({
             aria-label={label}
             className="h-8 gap-1 px-1 text-xs font-medium xl:px-2 xl:text-sm"
           >
-            <span className="xl:hidden">{labelWith('short')}</span>
+            <span className="xl:hidden">{shortLabel}</span>
             <span className="max-xl:hidden">{label}</span>
             <CaretDown className="size-3.5 max-xl:hidden" />
           </Button>

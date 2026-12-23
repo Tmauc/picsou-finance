@@ -544,7 +544,8 @@ Spending breakdown, and the per-category drill — follow one **`PeriodNavigator
 next to the Cycle / Year toggle and lets the user step through past periods without leaving the page.
 
 Both are part of `BudgetToolbar`, the one toolbar `BudgetLayout` puts above the figures: scope and
-off-net-worth switch on the left, period on the right. It takes one row from 1024px and two below.
+off-net-worth switch on the left, period on the right. It takes one row from 1024px and two below; with a payday cycle, the dated label wraps the period
+part to a second row on desktops around 1280px.
 `budget-nav.ts` says which tabs show it (`scoped`) and which show its period part (`periodic`), so
 a page only reads `useBudgetPeriod()`. The period's bounds come from the overview's own cashflow
 query. The tabs marked `secondary` collapse in the "More" menu of the tab bar, which scrolls on one
@@ -564,7 +565,8 @@ Every period endpoint accepts `?anchor=YYYY-MM-DD` (default: today):
 | `GET /api/spending/category/{id}` | `cycleFor(anchor)` | Jan 1 → anchor |
 
 The computed `from`/`to` dates are echoed in every response; `PeriodNavigator` derives the display
-label and step size from them rather than recomputing on the client.
+label and step size from them. It only recomputes cycle bounds (`cycleOf`) to name the items of its
+dropdown, and the running cycle until the first response lands.
 
 **Year semantics**
 
@@ -573,7 +575,11 @@ label and step size from them rather than recomputing on the client.
 
 **Frontend: `PeriodNavigator`**
 
-- **Label** — rendered from response `from`/`to` ("May 2026", "2024").
+- **Label** — rendered from response `from`/`to` ("May 2026", "2024"). A pay cycle is named after
+  the month it **ends** in, followed by its dates when `cycleStartDay` is not 1
+  ("December 2026 · Nov 26 → Dec 25"); the narrow trigger keeps the short month only
+  ("Dec 2026"). `cycleLabel` in `period-navigator-helpers.ts` is the one place that names a cycle,
+  and `series[].label` of `GET /api/cashflow` carries the same end month (`YYYY-MM`).
 - **Prev / Next arrows** — step to the immediately preceding or following cycle (month) or year.
 - **Jump dropdown** — lists a fixed set of recent months (cycle mode) or years (year mode) for
   direct navigation without repeated clicking.

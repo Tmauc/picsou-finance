@@ -125,6 +125,8 @@ Note: [docs/features/budget.md](docs/features/budget.md).
   counts the monthly limit once per month.
 - **All-time and custom periods**, kept while browsing and in a category's detail.
 - **Personal share per transaction** (`V9172`), set from its detail, with a badge in the list.
+- **Cycles named after the month they end in**, with their dates when the cycle does not start on
+  the 1st: 26 November to 25 December is "December" (`PeriodNavigator.tsx`, `budget/cashflow.rs`).
 - **Search in the category pickers** (`CategorySelect.tsx`): several letters or words, accents
   ignored, parent name included, keyboard navigation. Used wherever a category is picked.
 - **Ignored recurring payments** folded under the active ones.
@@ -347,6 +349,7 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F33 | Collapsible parent categories on Budget Spending with Collapse/Expand all and `localStorage` persistence | Fork-only | Low | none | Keep the fork's |
 | F34 | Smart categorization rules matched transaction counter (`matchedCount`), sorting (priority / most used / least used) and collapsible section persisted in `localStorage` | Fork-only | Low | none | Keep the fork's |
 | F35 | Global floating back-to-top button across all pages (400 px threshold, `prefers-reduced-motion`, iOS safe-area and toast-safe offset) | Fork-only | Low | none | Keep the fork's |
+| F36 | A pay cycle is named after the month it ends in, with its dates, in the period selector and the cashflow series labels | Fork-only | Low: upstream may touch `PeriodNavigator.tsx` | none | Keep the fork's |
 | F36 | Systematic effective personal share (`effectiveSharePercent`) and Tricount co-payer shared origin (`sharedTotalAmount` / `sharedSharePercent`), percentage badge and raw-amount caption on Budget transaction rows in `Me` scope (100% in `Joint`/`Household`, never double-dividing) | [`#1284`](https://github.com/Cloeille/picsou-finance/issues/1284) | Medium: upstream may add shared-expense row badges | none | Take upstream's version if it covers account ownership, per-tx override and co-payer entries without double division, else keep the fork's |
 
 Before each sync, read the state of the issues above and the release notes. Then:

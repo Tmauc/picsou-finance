@@ -297,6 +297,40 @@ describe('PeriodNavigator', () => {
     })
   })
 
+  describe('CYCLE named after the month it ends in', () => {
+    afterEach(() => {
+      mockSettings.cycleStartDay = 1
+    })
+
+    it.each([
+      ['2026-12-23T10:00:00', '2026-11-26', '2026-12-25', 'December 2026 · Nov 26 → Dec 25', 'Dec 2026'],
+      ['2026-12-26T10:00:00', '2026-12-26', '2027-01-25', 'January 2027 · Dec 26 → Jan 25', 'Jan 2027'],
+    ])('on %s the running cycle is the trigger and the first item', (now, from, to, label, short) => {
+      vi.setSystemTime(new Date(now))
+      mockSettings.cycleStartDay = 26
+      const spy = vi.fn()
+      render(<PeriodNavigator period="CYCLE" from={from} to={to} onAnchorChange={cb(spy)} />)
+      expect(screen.getByRole('button', { name: label })).toHaveTextContent(short)
+      const first = screen.getAllByRole('menuitem')[0]
+      expect(first).toHaveTextContent(label)
+      fireEvent.click(first)
+      expect(spy).toHaveBeenCalledWith(from)
+    })
+
+    it('names the running cycle before the period resolves', () => {
+      vi.setSystemTime(new Date('2026-12-26T10:00:00'))
+      mockSettings.cycleStartDay = 26
+      render(<PeriodNavigator period="CYCLE" onAnchorChange={vi.fn()} />)
+      expect(screen.getByText('Jan 2027')).toBeInTheDocument()
+    })
+
+    it('keeps the bare calendar month on day 1', () => {
+      render(<PeriodNavigator period="CYCLE" from="2026-12-01" to="2026-12-31" onAnchorChange={vi.fn()} />)
+      expect(screen.getAllByText('December 2026')).toHaveLength(1)
+      expect(screen.queryByText(/→/)).not.toBeInTheDocument()
+    })
+  })
+
   describe('ALL and CUSTOM periods', () => {
     it('renders nothing for ALL and CUSTOM periods', () => {
       const { container: allContainer } = render(

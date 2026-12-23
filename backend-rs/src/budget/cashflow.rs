@@ -125,7 +125,7 @@ pub async fn compute_request(
             CashflowBucket {
                 start: b.cycle.start,
                 end: b.cycle.end,
-                label: b.cycle.start.format("%Y-%m").to_string(),
+                label: b.cycle.end.format("%Y-%m").to_string(),
                 income,
                 expense,
                 net: income - expense,

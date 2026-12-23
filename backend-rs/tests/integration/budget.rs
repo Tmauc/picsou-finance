@@ -508,6 +508,23 @@ fn node<'a>(flow: &'a Value, key: &str) -> Option<(&'a Value, Decimal)> {
 }
 
 #[tokio::test]
+async fn cashflow_buckets_are_named_after_the_month_the_cycle_ends_in() {
+    let c = ctx().await;
+    let r = c
+        .client
+        .put("/api/budget/settings")
+        .json(&json!({"cycleStartDay": 26, "aiMode": "SUGGEST", "aiConfidenceThreshold": 75}))
+        .send()
+        .await;
+    assert_eq!(r.json()["currentCycleStart"], "2025-12-26");
+
+    // 2026-01-15 is in the cycle of 2025-12-26 to 2026-01-25.
+    let cf = c.get("/api/cashflow").await;
+    assert_eq!(cf["from"], "2025-12-26");
+    assert_eq!(cf["series"][0]["label"], "2026-01");
+}
+
+#[tokio::test]
 async fn a_refund_in_an_expense_category_lowers_the_spending_and_is_no_income() {
     let c = ctx().await;
     let checking = c.account("Courant", AccountType::Checking).await;
