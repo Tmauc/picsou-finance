@@ -1,0 +1,1 @@
+- Searching transactions and Tricount expenses also finds an amount (« 28,97 », « 28 »).

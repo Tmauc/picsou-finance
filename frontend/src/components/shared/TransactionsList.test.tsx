@@ -65,14 +65,14 @@ describe('TransactionsList', () => {
     rerender(<TransactionsList transactions={[]} actions={<button>Add</button>} />)
     expect(screen.getByRole('button', { name: 'Add' })).toBeInTheDocument()
     expect(screen.getByText('accounts.transactions')).toBeInTheDocument()
-    expect(screen.queryByPlaceholderText('common.search')).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('accounts.searchTransactions')).not.toBeInTheDocument()
     expect(screen.getByText('accounts.noTransactions')).toBeInTheDocument()
   })
 
   it('says so when the search matches nothing', () => {
     render(<TransactionsList transactions={[transaction({ description: 'Boulangerie' })]} />)
 
-    fireEvent.change(screen.getByPlaceholderText('common.search'), { target: { value: 'zzz' } })
+    fireEvent.change(screen.getByPlaceholderText('accounts.searchTransactions'), { target: { value: 'zzz' } })
 
     expect(screen.queryByText('Boulangerie')).not.toBeInTheDocument()
     expect(screen.getByText('common.noResults')).toBeInTheDocument()
@@ -145,7 +145,7 @@ describe('TransactionsList', () => {
     const payment = transaction({ type: 'scheduledPayment', description: 'Scheduled payment' })
     const { unmount } = render(<TransactionsList transactions={[payment]} accountProvider="CORUM" />)
     expect(screen.getByText('accounts.corumLifeOperation.scheduledPayment')).toBeInTheDocument()
-    fireEvent.change(screen.getByPlaceholderText('common.search'), {
+    fireEvent.change(screen.getByPlaceholderText('accounts.searchTransactions'), {
       target: { value: 'corumLifeOperation' },
     })
     expect(screen.getByText('accounts.corumLifeOperation.scheduledPayment')).toBeInTheDocument()
@@ -188,10 +188,26 @@ describe('TransactionsList', () => {
       />,
     )
 
-    fireEvent.change(screen.getByPlaceholderText('common.search'), {
+    fireEvent.change(screen.getByPlaceholderText('accounts.searchTransactions'), {
       target: { value: 'Dividende' },
     })
 
     expect(screen.getByText('Dividende AAPL')).toBeInTheDocument()
+  })
+
+  it('finds a row by its amount', () => {
+    render(<TransactionsList transactions={[transaction({ amount: -28.97, description: 'Parcel' })]} />)
+    const search = screen.getByRole('textbox')
+    fireEvent.change(search, { target: { value: '28,97 €' } })
+    expect(screen.getByText('Parcel')).toBeInTheDocument()
+    fireEvent.change(search, { target: { value: '29' } })
+    expect(screen.queryByText('Parcel')).not.toBeInTheDocument()
+  })
+
+  it('finds a row by the part it shows as the member\'s', () => {
+    const row = transaction({ amount: -28.97, description: 'Parcel', personalSharePercent: 50 })
+    render(<TransactionsList transactions={[row]} scope="me" />)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '14,49' } })
+    expect(screen.getByText('Parcel')).toBeInTheDocument()
   })
 })

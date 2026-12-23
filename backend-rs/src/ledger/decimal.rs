@@ -155,6 +155,27 @@ pub fn jmul(a: Decimal, b: Decimal) -> Decimal {
     }
 }
 
+/// Whether a search box names this amount: « 28,97 », « -1 234,56 € », or « 28 » for any cents of
+/// 28. The sign is ignored, and cents typed so far count as a prefix.
+pub fn amount_matches(query: &str, amount: Decimal) -> bool {
+    let typed: String = query
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '€')
+        .collect();
+    let typed = typed.strip_prefix(['-', '+', '−']).unwrap_or(&typed);
+    let (units, cents) = typed.split_once([',', '.']).unwrap_or((typed, ""));
+    let (Ok(units), true) = (
+        units.parse::<u64>(),
+        cents.len() <= 2 && (units.bytes().chain(cents.bytes())).all(|b| b.is_ascii_digit()),
+    ) else {
+        return false;
+    };
+    let shown = format!("{:.2}", set_scale(amount.abs(), 2, HALF_UP));
+    shown
+        .split_once('.')
+        .is_some_and(|(whole, rest)| whole.parse() == Ok(units) && rest.starts_with(cents))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +229,22 @@ mod tests {
             (d("7.888609052210118"), -31)
         );
         assert_eq!(tiny.to_decimal(), Some(Decimal::ZERO));
+    }
+
+    #[test]
+    fn a_search_names_an_amount_whatever_its_writing() {
+        let amount = |s: &str| s.parse::<Decimal>().unwrap();
+        for query in ["28,97", "28.97", "-28,97 €", "€28.97", "28", "28,9", "28,"] {
+            assert!(amount_matches(query, amount("-28.97000000")), "{query}");
+        }
+        assert!(amount_matches("1 234,56", amount("1234.56")));
+        assert!(amount_matches("1\u{202f}234,56 €", amount("-1234.56")));
+        assert!(amount_matches("28", amount("28")));
+        for query in [
+            "28", "28,98", "amazon", "cb 28", "28,970", "", "€", ",97", "-+28",
+        ] {
+            let other = if query == "28" { "128.00" } else { "28.97" };
+            assert!(!amount_matches(query, amount(other)), "{query}");
+        }
     }
 }

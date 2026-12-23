@@ -440,7 +440,8 @@
       "description": "Indiquez l’argent liquide que vous avez sur vous. Une ligne du jour ajuste le solde.",
       "amount": "Montant restant (€)",
       "done": "Solde ajusté"
-    }
+    },
+    "searchTransactions": "Libellé ou montant..."
   },
   "analysis": {
     "title": "Analyse",
@@ -1528,7 +1529,7 @@
       "aiSettings": "Paramétrer l'intelligence artificielle",
       "enableAdvancedMode": "Activer le mode avancé",
       "enableAdvancedModeHint": "Nécessaire pour configurer la catégorisation par intelligence artificielle",
-      "searchPlaceholder": "Rechercher une opération...",
+      "searchPlaceholder": "Rechercher un libellé ou un montant...",
       "incoming": "Entrée",
       "outgoing": "Sortie",
       "incomeGroup": "Revenus",
@@ -2272,7 +2273,7 @@
         "tabSettlement": "Remboursements ({{count}})",
         "tabIgnored": "Ignorés ({{count}})",
         "searchLabel": "Filtrer les entrées Tricount",
-        "searchPlaceholder": "Libellé Tricount ou bancaire",
+        "searchPlaceholder": "Libellé Tricount ou bancaire, ou montant",
         "empty": "Aucune entrée ne correspond à ce filtre.",
         "tricountSide": "Entrée Tricount",
         "bankSide": "Transaction bancaire liée",
@@ -2285,7 +2286,7 @@
         "restored": "Entrée restaurée dans À rapprocher.",
         "remapTitle": "Transactions bancaires de la dépense",
         "remapSearchLabel": "Rechercher une opération",
-        "remapSearchPlaceholder": "Marchand, libellé ou nom du compte...",
+        "remapSearchPlaceholder": "Marchand, libellé, compte ou montant...",
         "remapEmpty": "Aucune opération bancaire éligible trouvée.",
         "matchType": {
           "exact": "Exact",

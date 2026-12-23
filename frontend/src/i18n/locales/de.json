@@ -413,7 +413,8 @@
       "description": "Geben Sie das Bargeld an, das Sie bei sich haben. Eine Zeile von heute passt den Saldo an.",
       "amount": "Restbetrag (€)",
       "done": "Saldo angepasst"
-    }
+    },
+    "searchTransactions": "Text oder Betrag..."
   },
   "analysis": {
     "title": "Analyse",
@@ -1689,7 +1690,7 @@
         "tabSettlement": "Ausgleiche ({{count}})",
         "tabIgnored": "Ignoriert ({{count}})",
         "searchLabel": "Tricount-Einträge filtern",
-        "searchPlaceholder": "Tricount- oder Banktext",
+        "searchPlaceholder": "Tricount-, Banktext oder Betrag",
         "empty": "Keine Einträge für diesen Filter.",
         "tricountSide": "Tricount-Eintrag",
         "bankSide": "Verknüpfte Bankbuchung",
@@ -1702,7 +1703,7 @@
         "restored": "Eintrag in Zu prüfen wiederhergestellt.",
         "remapTitle": "Bankbuchungen der Ausgabe",
         "remapSearchLabel": "Bankbuchungen durchsuchen",
-        "remapSearchPlaceholder": "Händler, Beschreibung oder Kontoname...",
+        "remapSearchPlaceholder": "Händler, Text, Konto oder Betrag...",
         "remapEmpty": "Keine passende Bankbuchung gefunden.",
         "matchType": {
           "exact": "Exakt",
@@ -4484,7 +4485,7 @@
       "aiSettings": "KI-Einstellungen",
       "enableAdvancedMode": "Erweiterten Modus aktivieren",
       "enableAdvancedModeHint": "Erforderlich, um die KI-Kategorisierung einzurichten",
-      "searchPlaceholder": "Transaktionen suchen...",
+      "searchPlaceholder": "Text oder Betrag suchen...",
       "incoming": "Eingang",
       "outgoing": "Ausgang",
       "incomeGroup": "Einnahmen",

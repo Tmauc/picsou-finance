@@ -21,7 +21,7 @@ use crate::auth::Auth;
 use crate::db::{self, AsDbHandle, DbExec, DbFromRow, DbHandle};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Path, Validate};
-use crate::ledger::decimal::{HALF_UP, set_scale};
+use crate::ledger::decimal::{HALF_UP, amount_matches, set_scale};
 use crate::ledger::model::{AccountType, Category, CategoryKind, NewTransaction, Transaction};
 use crate::ledger::prices::{PriceNeeds, PriceRead};
 use crate::ledger::sidecar::{SourceSyncResult, SyncStatus};
@@ -403,6 +403,12 @@ impl From<swile::Complement> for ComplementDto {
             refund_amount: pair.refund.normalize(),
         }
     }
+}
+
+/// The amounts a linked line shows: its own, and the two rows of a complement.
+fn shown_amounts(tx: &MatchedTransactionDto) -> impl Iterator<Item = Decimal> {
+    let complement = tx.complement.map(|p| [p.charge_amount, p.refund_amount]);
+    std::iter::once(tx.amount).chain(complement.into_iter().flatten())
 }
 
 /// Shows a linked charge and its cancellation as one line, at what they cost.
@@ -2625,10 +2631,8 @@ async fn list_entries(
         .map(|s| s.trim().to_ascii_uppercase())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "ALL".to_owned());
-    let search_q = params
-        .string("q")
-        .map(|s| matching::normalize_text(&s))
-        .filter(|s| !s.is_empty());
+    let typed = params.string("q").unwrap_or_default();
+    let search_q = Some(matching::normalize_text(&typed)).filter(|s| !s.is_empty());
 
     let conn_row = load_connection(&state.db, id, auth.member_id).await?;
     let today = state.clock.today();
@@ -2808,7 +2812,11 @@ async fn list_entries(
                     haystack.push_str(m);
                 }
             }
-            if !matching::normalize_text(&haystack).contains(q) {
+            let by_amount = [entry.total_amount, entry.self_share]
+                .into_iter()
+                .chain(linked.iter().flat_map(shown_amounts))
+                .any(|amount| amount_matches(&typed, amount));
+            if !by_amount && !matching::normalize_text(&haystack).contains(q) {
                 continue;
             }
         }
@@ -3172,10 +3180,8 @@ async fn entry_candidates(
     RawQuery(query): RawQuery,
 ) -> AppResult<axum::Json<Vec<ReviewCandidateDto>>> {
     let params = Params::parse(query.as_deref());
-    let search_q = params
-        .string("q")
-        .map(|s| matching::normalize_text(&s))
-        .filter(|s| !s.is_empty());
+    let typed = params.string("q").unwrap_or_default();
+    let search_q = Some(matching::normalize_text(&typed)).filter(|s| !s.is_empty());
 
     let covered: Option<Decimal> = params
         .string("covered")
@@ -3257,24 +3263,37 @@ async fn entry_candidates(
     };
 
     let mut out: Vec<ReviewCandidateDto> = if let Some(q) = search_q.as_deref() {
-        let mut matched: Vec<(&BankCandidate, i64)> = candidates
+        let mut matched: Vec<(&BankCandidate, i64, bool)> = candidates
             .iter()
-            .filter(|c| {
+            .filter_map(|c| {
                 let text = format!(
                     "{} {} {}",
                     c.description,
                     c.merchant_label.as_deref().unwrap_or_default(),
                     c.account_name
                 );
-                matching::normalize_text(&text).contains(q)
+                let by_text = matching::normalize_text(&text).contains(q);
+                let complement = c.complement.iter().flat_map(|p| [p.charge, p.refund]);
+                let by_amount = std::iter::once(c.raw_amount)
+                    .chain(complement)
+                    .any(|amount| amount_matches(&typed, amount));
+                (by_text || by_amount).then(|| {
+                    let day_diff = matching::effective_day_diff(c, entry.entry_date);
+                    (c, day_diff, by_text)
+                })
             })
-            .map(|c| (c, matching::effective_day_diff(c, entry.entry_date)))
             .collect();
         matched.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.date.cmp(&a.0.date)));
-        matched.truncate(15);
+        // Each kind has its own room: an amount never pushes a label out.
+        let (mut texts, mut amounts) = (0, 0);
+        matched.retain(|(_, _, by_text)| {
+            let seen = if *by_text { &mut texts } else { &mut amounts };
+            *seen += 1;
+            *seen <= 15
+        });
         matched
             .into_iter()
-            .map(|(c, day_diff)| {
+            .map(|(c, day_diff, _)| {
                 let score = (100 - (day_diff.min(20) as i32) * 3).max(10);
                 review_candidate(c, score, other_eur, covered_eur)
             })

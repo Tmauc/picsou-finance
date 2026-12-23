@@ -252,4 +252,5 @@ either, and a new budget account no longer keeps it in `external_account_id`.
 - `backend-rs/src/connectors/tricount/swile.rs`: how charges and cancellations are paired.
 - `backend-rs/tests/integration/sync/tricount.rs`: the sync through the API, on a synthetic registry.
 - `backend-rs/tests/integration/sync/tricount_shared.rs`: one payment for several entries.
+- A search here, as in the transaction lists, also finds an amount (`ledger::decimal::amount_matches`, `lib/amount-search.ts`).
 - `frontend/src/pages/sync/TricountTab.test.tsx`: the tab.

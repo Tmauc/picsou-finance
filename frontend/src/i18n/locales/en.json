@@ -440,7 +440,8 @@
       "description": "Enter the cash you have on you. One line dated today adjusts the balance.",
       "amount": "Amount left (€)",
       "done": "Balance adjusted"
-    }
+    },
+    "searchTransactions": "Label or amount..."
   },
   "analysis": {
     "title": "Analysis",
@@ -1528,7 +1529,7 @@
       "aiSettings": "AI settings",
       "enableAdvancedMode": "Enable advanced mode",
       "enableAdvancedModeHint": "Required to set up AI categorization",
-      "searchPlaceholder": "Search transactions...",
+      "searchPlaceholder": "Search by label or amount...",
       "incoming": "Incoming",
       "outgoing": "Outgoing",
       "incomeGroup": "Income",
@@ -2272,7 +2273,7 @@
         "tabSettlement": "Settlements ({{count}})",
         "tabIgnored": "Ignored ({{count}})",
         "searchLabel": "Filter Tricount entries",
-        "searchPlaceholder": "Tricount or bank label",
+        "searchPlaceholder": "Tricount or bank label, or amount",
         "empty": "No entries match this filter.",
         "tricountSide": "Tricount entry",
         "bankSide": "Linked bank transaction",
@@ -2285,7 +2286,7 @@
         "restored": "Entry restored to To review.",
         "remapTitle": "Bank transactions of the expense",
         "remapSearchLabel": "Search bank transactions",
-        "remapSearchPlaceholder": "Merchant, description, or account name...",
+        "remapSearchPlaceholder": "Merchant, description, account or amount...",
         "remapEmpty": "No eligible bank transaction found.",
         "matchType": {
           "exact": "Exact",

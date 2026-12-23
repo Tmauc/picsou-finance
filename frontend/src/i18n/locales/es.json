@@ -413,7 +413,8 @@
       "description": "Indique el efectivo que lleva encima. Una línea de hoy ajusta el saldo.",
       "amount": "Importe restante (€)",
       "done": "Saldo ajustado"
-    }
+    },
+    "searchTransactions": "Texto o importe..."
   },
   "analysis": {
     "title": "Análisis",
@@ -1689,7 +1690,7 @@
         "tabSettlement": "Reembolsos ({{count}})",
         "tabIgnored": "Ignorados ({{count}})",
         "searchLabel": "Filtrar entradas de Tricount",
-        "searchPlaceholder": "Texto de Tricount o del banco",
+        "searchPlaceholder": "Texto de Tricount, del banco o importe",
         "empty": "Ninguna entrada coincide con este filtro.",
         "tricountSide": "Entrada Tricount",
         "bankSide": "Transacción bancaria vinculada",
@@ -1702,7 +1703,7 @@
         "restored": "Entrada restaurada en Por revisar.",
         "remapTitle": "Transacciones bancarias del gasto",
         "remapSearchLabel": "Buscar transacciones bancarias",
-        "remapSearchPlaceholder": "Comercio, descripción o nombre de cuenta...",
+        "remapSearchPlaceholder": "Comercio, descripción, cuenta o importe...",
         "remapEmpty": "No se encontraron transacciones elegibles.",
         "matchType": {
           "exact": "Exacto",
@@ -4484,7 +4485,7 @@
       "aiSettings": "Ajustes de IA",
       "enableAdvancedMode": "Activar el modo avanzado",
       "enableAdvancedModeHint": "Necesario para configurar la categorización con IA",
-      "searchPlaceholder": "Buscar operaciones...",
+      "searchPlaceholder": "Buscar por texto o importe...",
       "incoming": "Entrada",
       "outgoing": "Salida",
       "incomeGroup": "Ingresos",

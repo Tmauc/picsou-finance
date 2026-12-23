@@ -251,6 +251,34 @@ async fn one_payment_pays_two_expenses() {
 }
 
 #[tokio::test]
+async fn a_search_finds_a_payment_and_an_expense_by_their_amount() {
+    let t = Home::new(order(), &[ORDER, ("2025-12-11", "CB REF 2897", "-128.00")]).await;
+    let found = async |q: &str| -> Vec<String> {
+        let offered = t.candidates("b", &format!("?q={q}")).await;
+        offered.iter().map(|c| num(&c["description"])).collect()
+    };
+    for q in ["28%2C97", "28.97", "-28%2C97%20%E2%82%AC", "28"] {
+        assert!(found(q).await.contains(&"CB AMAZON".to_owned()), "{q}");
+    }
+    // The label still matches, and 28 is not 128.
+    assert_eq!(found("2897").await, ["CB REF 2897"]);
+    assert!(!found("28%2C00").await.contains(&"CB REF 2897".to_owned()));
+
+    assert_eq!(t.link("a", &t.bank[..1]).await, 204);
+    let listed = async |q: &str| -> usize {
+        let path = format!("ALL&q={q}");
+        t.list(t.connection, &path).await["entries"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    // The linked payment, then the total of an expense.
+    assert_eq!(listed("28%2C97").await, 1);
+    assert_eq!(listed("12").await, 1);
+    assert_eq!(listed("99").await, 0);
+}
+
+#[tokio::test]
 async fn joining_a_payment_linked_before_computes_its_old_flag_again() {
     let t = Home::new(order(), &[ORDER]).await;
     assert_eq!(t.link("a", &t.bank).await, 204);

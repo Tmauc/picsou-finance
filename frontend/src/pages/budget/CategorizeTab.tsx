@@ -55,6 +55,7 @@ import {
 } from '@/features/budget/hooks'
 import { useAuthStore } from '@/stores/auth-store'
 import { selectIsAdvancedMode, useAppStore } from '@/stores/app-store'
+import { matchesAmount } from '@/lib/amount-search'
 import { buildBackState } from '@/lib/back-navigation'
 import { signedAmountClass } from '@/lib/money'
 import { cn, formatDate, localeFromLanguage } from '@/lib/utils'
@@ -376,7 +377,11 @@ export function CategorizeTab() {
     return txs.filter((tx) => {
       const raw = tx.merchantLabel || tx.counterparty || tx.description
       const { title } = formatTransactionDisplay(raw, lang)
-      return raw.toLowerCase().includes(q) || title.toLowerCase().includes(q)
+      return (
+        raw.toLowerCase().includes(q) ||
+        title.toLowerCase().includes(q) ||
+        matchesAmount(q, tx.amount)
+      )
     })
   }, [txs, deferredQuery, lang])
 

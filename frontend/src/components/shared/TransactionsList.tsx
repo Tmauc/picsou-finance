@@ -9,7 +9,14 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { getCachedDateTimeFormat, localeFromLanguage } from '@/lib/utils'
-import { transactionDescription } from '@/lib/transactions'
+import { matchesAmount } from '@/lib/amount-search'
+import { resolveTransactionRowDisplay, transactionDescription } from '@/lib/transactions'
+
+/** The amounts a row shows: the bank's, the member's part and the total it is taken from. */
+function amountsOf(tx: Transaction, scope?: BudgetScope) {
+  const { displayAmount, rawAmount } = resolveTransactionRowDisplay(tx, scope)
+  return [tx.amount, displayAmount, ...(rawAmount == null ? [] : [rawAmount])]
+}
 
 interface TransactionsListProps {
   transactions: Transaction[]
@@ -72,7 +79,8 @@ export function TransactionsList({
           const label = transactionDescription(tr, t, accountProvider)
           return label.toLocaleLowerCase(locale).includes(normalizedSearch) ||
             (label !== tr.description && tr.description.toLocaleLowerCase(locale).includes(normalizedSearch)) ||
-            tr.merchantLabel?.toLocaleLowerCase(locale).includes(normalizedSearch)
+            tr.merchantLabel?.toLocaleLowerCase(locale).includes(normalizedSearch) ||
+            amountsOf(tr, scope).some((amount) => matchesAmount(normalizedSearch, amount))
         })
       : transactions
 
@@ -94,7 +102,7 @@ export function TransactionsList({
       grouped: nextGrouped,
       sortedDates: Object.keys(nextGrouped).sort((a, b) => b.localeCompare(a)),
     }
-  }, [transactions, deferredSearch, locale, t, accountProvider])
+  }, [transactions, deferredSearch, locale, t, accountProvider, scope])
 
   // Keep the mounted rows for the urgent input update and sheet changes. The
   // deferred search still renders every match for keyboard and browser search.
@@ -134,7 +142,7 @@ export function TransactionsList({
         </CardHeader>
         <CardContent className="space-y-0">
           {transactions.length > 0 && <Input
-            placeholder={t('common.search')}
+            placeholder={t('accounts.searchTransactions')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="mb-4"
