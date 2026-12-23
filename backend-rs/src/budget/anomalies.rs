@@ -367,6 +367,16 @@ fn ascii_tokens(input: &str) -> Vec<String> {
     out
 }
 
+/// Whether the label is that of a card payment. The Swile complement, `Transaction carte : Swile`
+/// at Sumeria, moves money to the voucher side and is left out.
+pub(crate) fn is_card_payment(tx: &Transaction) -> bool {
+    let tokens = ascii_tokens(&tx.description);
+    if tokens.starts_with(&["transaction".to_owned(), "carte".to_owned()]) {
+        return !tokens.iter().any(|t| t == "swile");
+    }
+    classify_operation_kind(tx) == OperationKind::Card
+}
+
 fn classify_operation_kind(tx: &Transaction) -> OperationKind {
     let mut tokens = ascii_tokens(&tx.description);
     if tokens.is_empty()

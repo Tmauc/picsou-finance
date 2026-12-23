@@ -4,6 +4,7 @@
 //! Two legs pair when they sit on two different owned accounts, carry the same currency and
 //! exactly opposite amounts, and are booked at most [MAX_DAY_GAP] days apart. A pair is taken
 //! only when each leg is the other's single candidate; a leg categorised by hand never takes part.
+//! A purchase, a card payment or what a meal voucher account spends, is no leg and no rival.
 //!
 //! The accounts a member shares take part too, or paying one's share into the joint account would
 //! read as spending. A leg always gets the transfer category of the member who owns its account.
@@ -18,6 +19,8 @@ use super::access;
 use super::categorize::{self, TRANSFER_SLUG};
 use super::model::{Account, AccountType, CategoryKind, Transaction, TransactionType};
 use super::transactions;
+use crate::budget::anomalies;
+use crate::connectors::swile;
 use crate::db::{AsDbHandle, Db, DbExec};
 use crate::error::AppResult;
 
@@ -70,9 +73,14 @@ async fn pair_between(
         .into_iter()
         .map(|(account, holders)| (account.id, Joint::new(&account, holders)))
         .collect();
+    let readable = access::readable_accounts(&mut tx.as_handle(), member_id).await?;
+    let vouchers: HashSet<i64> = readable
+        .iter()
+        .filter(|a| a.provider.as_deref() == Some(swile::SOURCE))
+        .map(|a| a.id)
+        .collect();
     // A loan repayment is budgeted as an expense, and peer loans book their own transfer.
-    let owners: HashMap<i64, i64> = access::readable_accounts(&mut tx.as_handle(), member_id)
-        .await?
+    let owners: HashMap<i64, i64> = readable
         .into_iter()
         .filter(|a| {
             a.is_displayed()
@@ -90,7 +98,7 @@ async fn pair_between(
         transactions::find_by_accounts_between(&mut tx, &account_ids, from - gap, to + gap)
             .await?
             .into_iter()
-            .filter(is_candidate)
+            .filter(|leg| is_candidate(leg) && !is_purchase(leg, &vouchers))
             .collect();
     let in_window = |leg: &Transaction| leg.date >= from && leg.date <= to;
     let mut paired: BTreeSet<usize> = unique_pairs(&legs)
@@ -295,6 +303,12 @@ fn is_candidate(tx: &Transaction) -> bool {
             .category
             .as_deref()
             .is_some_and(|c| java_equals_ignore_case(c, TRADING))
+}
+
+/// Money spent on something: it moves to no account of the member.
+fn is_purchase(tx: &Transaction, vouchers: &HashSet<i64>) -> bool {
+    tx.amount < Decimal::ZERO
+        && (vouchers.contains(&tx.account_id) || anomalies::is_card_payment(tx))
 }
 
 /// Uncategorised or auto-categorised cash legs. A hand-entered row saved with a category before

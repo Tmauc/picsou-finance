@@ -112,6 +112,53 @@ async fn an_uncategorised_debit_and_credit_on_two_owned_accounts_become_an_inter
 
 /// The case in the issue: one leg already a transfer, the Livret credit uncategorised.
 #[tokio::test]
+async fn a_meal_voucher_purchase_is_no_leg_of_a_transfer() {
+    let f = Fixture::new().await;
+    let checking = f.account(AccountType::Checking).await;
+    let mut swile = accounts::NewAccount::new(f.member, "Swile", AccountType::Checking);
+    swile.provider = Some("swile".to_owned());
+    let swile = accounts::insert(f.db(), &swile, epoch()).await.unwrap().id;
+    let lunch = f.tx(swile, "2026-11-03", "-25.00").await;
+    let from_a_friend = f.tx(checking, "2026-11-02", "25.00").await;
+
+    assert_eq!(f.pair().await, 0);
+
+    assert_eq!(f.category_of(lunch).await, None);
+    assert_eq!(f.category_of(from_a_friend).await, None);
+}
+
+#[tokio::test]
+async fn a_card_payment_is_neither_a_leg_nor_a_rival_of_a_transfer() {
+    let f = Fixture::new().await;
+    let checking = f.account(AccountType::Checking).await;
+    let livret = f.account(AccountType::LivretA).await;
+    let pot = f.account(AccountType::Checking).await;
+    let labelled = async |label: &str, date: &str| {
+        let mut row = Fixture::row(checking, date, "-13.00");
+        row.description = label.to_owned();
+        f.insert(row).await
+    };
+    let meal = labelled("PAIEMENT PSC 0211 RESTAURANT", "2026-11-02").await;
+    let received = f.tx(pot, "2026-11-02", "13.00").await;
+
+    assert_eq!(f.pair().await, 0);
+
+    let others = [
+        labelled("PAIEMENT CB 0211 CINEMA", "2026-11-02").await,
+        labelled("Transaction carte : Bistro", "2026-11-02").await,
+    ];
+    let sent = f.tx(livret, "2026-11-02", "-13.00").await;
+
+    assert_eq!(f.pair().await, 2);
+
+    assert_eq!(f.category_of(sent).await, Some(f.virement.id));
+    assert_eq!(f.category_of(received).await, Some(f.virement.id));
+    for id in [meal, others[0], others[1]] {
+        assert_eq!(f.category_of(id).await, None);
+    }
+}
+
+#[tokio::test]
 async fn a_leg_already_in_a_transfer_category_keeps_it_and_its_partner_is_categorised() {
     let f = Fixture::new().await;
     let checking = f.account(AccountType::Checking).await;
