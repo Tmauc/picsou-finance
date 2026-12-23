@@ -47,6 +47,38 @@ only card payments or refused operations does not end the history: those lines a
 older vouchers can follow. When a card paid part of a purchase, only the voucher part is kept. An
 import skips a line whose date it cannot read.
 
+### Refused operations
+
+Swile answers a payment it refused (limit exceeded, for example) as an operation with its full
+amount. Importing it counts the purchase twice, once on Swile and once on the card that then paid.
+
+The web app's public JavaScript (`team.swile.co/assets/`, read on 2026-12-23, no login) shows its
+own request, `GET employee-bff-api.swile.co/api/operations/list-user-operations`:
+
+| Proven in that code | Meaning |
+|---|---|
+| An operation holds `transactions[]`, each with a `status` | the state is on the transaction |
+| `DECLINED`, `CANCELLED` | the app shows the operation as failed (struck through) |
+| `AUTHORIZED`, `PENDING` | the app shows it as pending |
+| `RELEASED` | the app counts its amount as given back |
+
+**Assumed, never observed:** that `neobank-api.swile.co/api/v3/user/operations`, which Picsou reads,
+uses the same words; the variants `canceled`, `refused`, `rejected`, `failed`, `expired`,
+`abandoned`, `aborted` as dead; `captured`, `settled`, `validating`, `validated`, `completed`,
+`success`, `succeeded`, `accepted`, `refunded` as live.
+
+- The status is read on the operation and on each of its transactions, letters only and any case.
+- An operation is left out when its own status is dead or all its transactions are. With a dead and
+  a live transaction, only the live voucher part counts, with or without `payment_method`.
+- A status Picsou does not know keeps the line. Each sync or import logs those words once
+  (`Unknown Swile statuses`), never an amount, a label or an id.
+- A line already imported is removed when an answer names its operation as refused. A Tricount
+  entry it paid is freed as by a manual unlink: the share of the links left is computed again, and
+  an entry with none left goes back to review, where the next Tricount sync can match the card
+  payment. All of it is one database transaction, and the log gives the number removed.
+- Only the Swile account's synced lines named in the answer are touched. An operation without an id
+  of its own is left in place; a CSV file has no status.
+
 ### Balance
 
 The balance is the sum of the meal voucher and gift wallets (the Christmas allowance is one), in euros and
@@ -92,5 +124,6 @@ pairs them, see [tricount.md](tricount.md#the-swile-complement).
 
 ## Tests
 
-`backend-rs/tests/integration/sync/swile.rs` (both steps, expiry, another member, renewal),
+`backend-rs/tests/integration/sync/swile.rs` (both steps, expiry, another member, renewal, refused
+operations), `tricount.rs` (a refused line frees its entry), the unit tests of `client.rs`,
 `frontend/src/pages/sync/SwileTab.test.tsx`.

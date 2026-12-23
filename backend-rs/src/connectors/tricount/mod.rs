@@ -1593,6 +1593,74 @@ async fn release_transactions<'e>(
     release_legs(tx, legs.iter(), link_share).await
 }
 
+/// Deletes transactions of the member that turned out never to have happened, and frees the entries
+/// they paid as [`relink`] does. All or nothing.
+pub async fn delete_void_transactions(
+    state: &AppState,
+    member_id: i64,
+    void: &[i64],
+) -> AppResult<()> {
+    let today = state.clock.today();
+    let now = state.clock.now();
+    let prices = &*state.ledger.prices;
+
+    // Read and converted before the write transaction (SQLite one-writer rule).
+    let mut conn = state.db.pool_handle();
+    let mut freed = Vec::new();
+    for (entry_id, old) in links_of_member(&mut conn, member_id).await? {
+        if !old.iter().any(|id| void.contains(id)) {
+            continue;
+        }
+        let entry = load_member_entry(&mut conn, entry_id, member_id).await?;
+        let left: Vec<i64> = old
+            .iter()
+            .copied()
+            .filter(|id| !void.contains(id))
+            .collect();
+        let other_eur = to_eur(prices, today, entry.other_share, &entry.currency).await;
+        let old_share = if entry.match_status == "MATCHED_MANUAL" {
+            let legs = load_legs(&mut conn, &old).await?;
+            Some(share_of_legs(prices, today, &legs, other_eur).await)
+        } else {
+            None
+        };
+        let legs = load_legs(&mut conn, &left).await?;
+        let share = share_of_legs(prices, today, &legs, other_eur).await;
+        freed.push((entry, old, left, legs, old_share, share));
+    }
+
+    let mut tx = state.db.begin().await?;
+    for (entry, old, left, legs, old_share, share) in freed {
+        swile::give_category_back(&mut tx, &old).await?;
+        if Role::of_status(&entry.match_status) == Role::SelfPaid {
+            for leg in legs.iter().filter(|leg| !leg.is_typed(old_share)) {
+                set_link_share(&mut tx, leg.id, share).await?;
+            }
+            let (status, score) = if left.is_empty() {
+                ("NEEDS_REVIEW", None)
+            } else {
+                ("MATCHED_MANUAL", Some(100))
+            };
+            db::query(
+                "UPDATE tricount_entry SET match_status = $2, match_score = $3, updated_at = $4 \
+                 WHERE id = $1",
+            )
+            .bind(entry.id)
+            .bind(status)
+            .bind(score)
+            .bind(now)
+            .execute(&mut tx)
+            .await?;
+        }
+        set_links(&mut tx, entry.id, &left, now).await?;
+    }
+    for id in void {
+        transactions::delete(&mut tx, *id).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn apply_registry_sync(
     state: &AppState,
     conn_row: &ConnectionRow,

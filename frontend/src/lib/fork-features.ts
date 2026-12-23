@@ -138,7 +138,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
   },
   {
     id: 'swile',
-    upstream: [null, null, null, null, null, null],
+    upstream: [null, null, null, null, null, null, null],
     title: {
       fr: 'Swile (titres-restaurant)',
       en: 'Swile (meal vouchers)',
@@ -153,6 +153,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Solde réel : titres-restaurant et cagnottes cadeaux additionnés à chaque synchronisation.',
         'Compte réservé au budget, jamais compté dans votre patrimoine.',
         'Détail par portefeuille : solde, montant utilisable aujourd’hui et date d’expiration, signalée à moins de 60 jours.',
+        'Un paiement refusé ou annulé par Swile n’est pas compté comme un achat, et celui déjà importé est retiré à la synchronisation.',
       ],
       en: [
         'Log in with e-mail, password and the code sent by e-mail, or with a session token.',
@@ -161,6 +162,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'The real balance: meal vouchers and gift allowances added up at each sync.',
         'A budget-only account, never counted in your net worth.',
         'Each wallet on its own: balance, what can be spent today and expiry date, flagged under 60 days.',
+        'A payment Swile refused or cancelled is not counted as a purchase, and one already imported is removed at the next sync.',
       ],
       de: [
         'Anmeldung mit E-Mail, Passwort und dem per E-Mail erhaltenen Code oder mit einem Sitzungstoken.',
@@ -169,6 +171,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Der tatsächliche Saldo: Essensgutscheine und Geschenkguthaben, bei jeder Synchronisierung addiert.',
         'Ein reines Budgetkonto, das nie zum Vermögen zählt.',
         'Jedes Guthaben einzeln: Saldo, heute verfügbarer Betrag und Ablaufdatum, hervorgehoben unter 60 Tagen.',
+        'Eine von Swile abgelehnte oder stornierte Zahlung zählt nicht als Einkauf, und eine bereits importierte wird bei der Synchronisierung entfernt.',
       ],
       es: [
         'Acceso con correo, contraseña y el código recibido por correo, o con un token de sesión.',
@@ -177,6 +180,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'El saldo real: vales de comida y saldos de regalo sumados en cada sincronización.',
         'Una cuenta solo para el presupuesto, que nunca cuenta en su patrimonio.',
         'Cada monedero por separado: saldo, importe disponible hoy y fecha de caducidad, señalada a menos de 60 días.',
+        'Un pago rechazado o anulado por Swile no cuenta como compra, y el ya importado se elimina al sincronizar.',
       ],
     },
   },

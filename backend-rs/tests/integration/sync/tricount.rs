@@ -3077,3 +3077,79 @@ async fn tricount_complement_leaves_a_voucher_line_to_the_entry_it_pays_exactly(
         assert_eq!(linked, expected, "{entry}");
     }
 }
+
+#[tokio::test]
+async fn a_swile_refusal_removes_the_line_and_frees_the_entry_it_paid() {
+    let t = Linked::new(
+        &[
+            ("solo", "2026-01-10", "Sushi", "38.96", "19.48"),
+            ("two", "2026-01-06", "Auchan", "50.00", "25.00"),
+        ],
+        &[("2026-01-07", "CB", "-30.00")],
+    )
+    .await;
+    let line = |id: &str, date: &str, cents: i64, status: &str| {
+        json!({ "id": id, "date": date, "name": id, "amount": { "value": cents },
+                "transactions": [{ "status": status, "amount": { "value": cents } }] })
+    };
+    let import = async |operations: Vec<Value>| {
+        let content = Value::Array(operations).to_string();
+        let answer = t
+            .alice
+            .post("/api/swile/import")
+            .json(&json!({ "content": content }))
+            .send()
+            .await;
+        assert!(answer.status.is_success(), "{}", answer.text());
+        answer.json()["status"]["accountId"].as_i64().unwrap()
+    };
+    let account_id = import(vec![
+        line("solo", "2026-01-10", -3896, "CAPTURED"),
+        line("part", "2026-01-06", -2000, "CAPTURED"),
+        line("free", "2026-01-02", -9900, "CAPTURED"),
+        line("absent", "2026-01-02", -700, "CAPTURED"),
+    ])
+    .await;
+    let ids_of = async |account: i64| -> Vec<(i64, String)> {
+        db::query_as(
+            "SELECT id, external_id FROM \"transaction\" WHERE account_id = $1 \
+             ORDER BY external_id",
+        )
+        .bind(account)
+        .fetch_all(&t.app.state.db)
+        .await
+        .unwrap()
+    };
+    let part = ids_of(account_id).await[2].0;
+    // A line typed by hand is never removed, whatever its id.
+    let mut manual = NewTransaction::new(account_id, day("2026-01-02"), "Typed", d("-1.00"));
+    manual.external_id = Some("swile:typed".to_owned());
+    manual.is_manual = true;
+    transactions::insert(&t.app.state.db, &manual, epoch())
+        .await
+        .unwrap();
+
+    t.sync().await;
+    assert_eq!(t.entry("solo").await["matchStatus"], "MATCHED_EXACT");
+    let both = json!({ "transactionIds": [part, t.ids[0]] });
+    assert_eq!(t.post(&t.entry("two").await, "match", both).await, 204);
+    assert_eq!(t.shares().await, [share("50")]);
+
+    let refusals = || {
+        ["solo", "part", "free", "typed"]
+            .map(|id| line(id, "2026-01-10", -3896, "DECLINED"))
+            .to_vec()
+    };
+    for _ in 0..2 {
+        import(refusals()).await;
+        let left: Vec<String> = ids_of(account_id).await.into_iter().map(|r| r.1).collect();
+        assert_eq!(left, ["swile:absent", "swile:typed"]);
+        let solo = t.entry("solo").await;
+        assert_eq!(solo["matchStatus"], "NEEDS_REVIEW", "{solo}");
+        assert!(linked_ids(&solo).is_empty(), "{solo}");
+        let two = t.entry("two").await;
+        assert_eq!(two["matchStatus"], "MATCHED_MANUAL", "{two}");
+        assert_eq!(linked_ids(&two), [t.ids[0]]);
+        assert_eq!(t.shares().await, [share("16.6667")]);
+    }
+}

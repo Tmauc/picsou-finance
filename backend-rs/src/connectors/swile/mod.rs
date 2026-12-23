@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 use crate::auth::Auth;
+use crate::connectors::tricount;
 use crate::db::{self, DbFromRow};
 use crate::error::{AppError, AppResult};
 use crate::http::json::{Errors, Json, Validate};
@@ -488,11 +489,13 @@ struct ExistingSwileTx {
     amount: Decimal,
     description: String,
     kind: Option<String>,
+    is_manual: bool,
 }
 
 /// Inserts unseen Swile operations into `account_id` idempotently (deduplicated on `external_id`),
 /// self-corrects existing rows whose synced amount/description/kind drifted (e.g. centimes→EUR),
-/// applies Picsou's auto-categorization engine, and updates the account balance.
+/// applies Picsou's auto-categorization engine, updates the account balance, and removes the lines
+/// of operations Swile now says were refused.
 async fn ingest_operations(
     state: &AppState,
     member_id: i64,
@@ -502,12 +505,43 @@ async fn ingest_operations(
     now: DateTime<Utc>,
 ) -> AppResult<(i64, i64, Option<Decimal>)> {
     let existing_rows: Vec<ExistingSwileTx> = db::query_as(
-        "SELECT id, external_id, amount, description, type AS kind \
+        "SELECT id, external_id, amount, description, type AS kind, is_manual \
          FROM \"transaction\" WHERE account_id = $1 AND external_id IS NOT NULL",
     )
     .bind(account_id)
     .fetch_all(&state.db)
     .await?;
+    let accepted: HashSet<&str> = result
+        .operations
+        .iter()
+        .map(|op| op.external_id.as_str())
+        .collect();
+    let refused: HashSet<&str> = result
+        .refused
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !accepted.contains(id))
+        .collect();
+    let void: Vec<i64> = existing_rows
+        .iter()
+        .filter(|row| !row.is_manual && refused.contains(row.external_id.as_str()))
+        .map(|row| row.id)
+        .collect();
+    if !void.is_empty() {
+        tricount::delete_void_transactions(state, member_id, &void).await?;
+        tracing::info!(
+            account_id,
+            removed = void.len(),
+            "Removed refused Swile operations"
+        );
+    }
+    if !result.unknown_statuses.is_empty() {
+        tracing::warn!(
+            statuses = ?result.unknown_statuses,
+            "Unknown Swile statuses; their operations are kept"
+        );
+    }
+
     let existing_by_ext: HashMap<String, ExistingSwileTx> = existing_rows
         .into_iter()
         .map(|row| (row.external_id.clone(), row))

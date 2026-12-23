@@ -14,6 +14,35 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const PAGE_SIZE: usize = 50;
+/// States in which no voucher money moved, letters only. Swile's web app reads `DECLINED` and
+/// `CANCELLED` as a failed operation and `RELEASED` as money given back; the others are assumed.
+const DEAD_STATUSES: &[&str] = &[
+    "declined",
+    "cancelled",
+    "released",
+    "canceled",
+    "refused",
+    "rejected",
+    "failed",
+    "expired",
+    "abandoned",
+    "aborted",
+];
+/// States that keep the operation and are not worth a log line. `AUTHORIZED` and `PENDING` are read
+/// in the web app; the others are assumed.
+const LIVE_STATUSES: &[&str] = &[
+    "authorized",
+    "pending",
+    "captured",
+    "settled",
+    "validating",
+    "validated",
+    "completed",
+    "succeeded",
+    "success",
+    "accepted",
+    "refunded",
+];
 const MAX_PAGES: usize = 100;
 /// Public OAuth identifier of Swile's own web login, served in its JavaScript. Not a secret.
 const WEB_CLIENT_ID: &str = "533bf5c8dbd05ef18fd01e2bbbab3d7f69e3511dd08402862b5de63b9a238923";
@@ -34,6 +63,10 @@ pub struct SwileOperation {
 #[derive(Debug, Clone, Default)]
 pub struct SwileFetchResult {
     pub operations: Vec<SwileOperation>,
+    /// External ids of the operations Swile says never took a voucher.
+    pub refused: Vec<String>,
+    /// Status words Picsou does not know; their operations are kept.
+    pub unknown_statuses: BTreeSet<String>,
     pub balance_eur: Option<Decimal>,
     /// The wallets behind the balance; None when they could not be read.
     pub wallets: Option<Vec<SwileWalletSummary>>,
@@ -291,6 +324,8 @@ impl SwileClient {
         session: &SwileStoredSession,
     ) -> Result<SwileFetchResult, SwileClientError> {
         let mut all_ops = Vec::new();
+        let mut refused = Vec::new();
+        let mut unknown_statuses = BTreeSet::new();
         let mut seen_external_ids: HashSet<String> = HashSet::new();
         let mut seen_cursors: HashSet<String> = HashSet::new();
         let mut balance_eur: Option<Decimal> = None;
@@ -362,6 +397,9 @@ impl SwileClient {
                 balance_eur = page_res.balance_eur;
             }
 
+            refused.extend(page_res.refused);
+            unknown_statuses.extend(page_res.unknown_statuses);
+
             // A page of nothing but card payments or refusals is not the last one; a page of
             // operations already seen is.
             let mut repeats_itself = !page_res.operations.is_empty();
@@ -398,6 +436,8 @@ impl SwileClient {
 
         Ok(SwileFetchResult {
             operations: all_ops,
+            refused,
+            unknown_statuses,
             balance_eur,
             wallets,
         })
@@ -726,13 +766,31 @@ fn parse_operations_value(value: &Value) -> Result<SwileFetchResult, SwileClient
     let balance_eur = extract_balance_from_operations_response(value);
     let mut operations = Vec::with_capacity(items.len());
     let mut dup_counter: HashMap<String, usize> = HashMap::new();
+    let mut refused = Vec::new();
+    let mut unknown_statuses = BTreeSet::new();
 
     for item in items {
         let Some(obj) = item.as_object() else {
             continue;
         };
-        // Skip declined / cancelled operations when status is explicitly failed.
-        if is_skipped_status(obj) {
+        let operation_dead = is_dead(obj, &mut unknown_statuses);
+        let transactions: Vec<&serde_json::Map<String, Value>> = obj
+            .get("transactions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+            .collect();
+        let live: Vec<_> = transactions
+            .iter()
+            .copied()
+            .filter(|t| !is_dead(t, &mut unknown_statuses))
+            .collect();
+        let some_dead = live.len() < transactions.len();
+        // shortcut: a refused operation without an id of its own is not removed, since its
+        // derived id could be that of a real line; live Swile operations carry an id.
+        if operation_dead || (some_dead && live.is_empty()) {
+            refused.extend(own_external_id(obj));
             continue;
         }
 
@@ -750,9 +808,15 @@ fn parse_operations_value(value: &Value) -> Result<SwileFetchResult, SwileClient
             SwileClientError::BadInput(format!("Invalid Swile operation date: {date_str}"))
         })?;
 
-        let raw_amount = match extract_operation_amount_with_split(obj) {
+        let raw_amount = match extract_operation_amount_with_split(obj, &live, some_dead) {
             Some(ExtractedOperationAmount::Amount(amt)) => amt,
-            Some(ExtractedOperationAmount::SkipPersonalCardOnly) => continue,
+            Some(ExtractedOperationAmount::SkipPersonalCardOnly) => {
+                // The voucher part was refused and the card paid: nothing left the voucher.
+                if some_dead {
+                    refused.extend(own_external_id(obj));
+                }
+                continue;
+            }
             None => {
                 return Err(SwileClientError::BadInput(
                     "Swile operation is missing a valid amount".to_owned(),
@@ -823,22 +887,9 @@ fn parse_operations_value(value: &Value) -> Result<SwileFetchResult, SwileClient
             .filter(|c| c.len() == 3)
             .unwrap_or_else(|| "EUR".to_owned());
 
-        let raw_id = obj
-            .get("id")
-            .or_else(|| obj.get("operation_id"))
-            .or_else(|| obj.get("uuid"))
-            .or_else(|| obj.get("external_id"))
-            .and_then(|v| match v {
-                Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
-                Value::Number(n) => Some(n.to_string()),
-                _ => None,
-            });
-
-        let external_id = match raw_id {
-            Some(id) if id.starts_with("swile:") => id,
-            Some(id) => format!("swile:{id}"),
-            None => deterministic_external_id("json", date, amount, &description, &mut dup_counter),
-        };
+        let external_id = own_external_id(obj).unwrap_or_else(|| {
+            deterministic_external_id("json", date, amount, &description, &mut dup_counter)
+        });
 
         operations.push(SwileOperation {
             external_id,
@@ -853,6 +904,8 @@ fn parse_operations_value(value: &Value) -> Result<SwileFetchResult, SwileClient
 
     Ok(SwileFetchResult {
         operations,
+        refused,
+        unknown_statuses,
         balance_eur,
         wallets: None,
     })
@@ -1015,7 +1068,7 @@ pub fn parse_operations_csv(raw: &str) -> Result<SwileFetchResult, SwileClientEr
     Ok(SwileFetchResult {
         operations,
         balance_eur: None,
-        wallets: None,
+        ..SwileFetchResult::default()
     })
 }
 
@@ -1043,14 +1096,45 @@ fn deterministic_external_id(
     format!("swile:{prefix}:{hex}")
 }
 
-fn is_skipped_status(obj: &serde_json::Map<String, Value>) -> bool {
-    let Some(st) = obj.get("status").and_then(Value::as_str) else {
+/// The id the operation itself carries, as stored in `transaction.external_id`.
+fn own_external_id(obj: &serde_json::Map<String, Value>) -> Option<String> {
+    let id = obj
+        .get("id")
+        .or_else(|| obj.get("operation_id"))
+        .or_else(|| obj.get("uuid"))
+        .or_else(|| obj.get("external_id"))
+        .and_then(value_as_nonempty_string)?;
+    Some(if id.starts_with("swile:") {
+        id
+    } else {
+        format!("swile:{id}")
+    })
+}
+
+/// Whether the status of an operation or of one of its transactions says no money moved. A word
+/// Picsou does not know keeps the line and is noted, as a word only.
+fn is_dead(obj: &serde_json::Map<String, Value>, unknown: &mut BTreeSet<String>) -> bool {
+    let Some(status) = obj.get("status").and_then(Value::as_str) else {
         return false;
     };
-    matches!(
-        st.trim().to_ascii_lowercase().as_str(),
-        "declined" | "rejected" | "failed" | "canceled" | "cancelled"
-    )
+    let word: String = status
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if DEAD_STATUSES.contains(&word.as_str()) {
+        return true;
+    }
+    if !word.is_empty() && !LIVE_STATUSES.contains(&word.as_str()) {
+        // Anything with a digit or too long could be an identifier or a label.
+        let is_word = status.len() <= 40 && !status.bytes().any(|b| b.is_ascii_digit());
+        unknown.insert(if is_word {
+            word
+        } else {
+            "unreadable".to_owned()
+        });
+    }
+    false
 }
 
 fn is_personal_card_payment_method(method: &str) -> bool {
@@ -1235,40 +1319,40 @@ enum ExtractedOperationAmount {
     SkipPersonalCardOnly,
 }
 
+/// `live` is the transactions of the operation whose status does not rule them out.
 fn extract_operation_amount_with_split(
     obj: &serde_json::Map<String, Value>,
+    live: &[&serde_json::Map<String, Value>],
+    some_dead: bool,
 ) -> Option<ExtractedOperationAmount> {
-    if let Some(txs) = obj.get("transactions").and_then(Value::as_array) {
-        let has_payment_method = txs.iter().any(|t| {
-            t.get("payment_method")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.trim().is_empty())
-        });
-        if !txs.is_empty() && has_payment_method {
-            let mut wallet_total = Decimal::ZERO;
-            let mut wallet_count = 0usize;
-            let mut card_count = 0usize;
-            for tx in txs {
-                let Some(tx_obj) = tx.as_object() else {
-                    continue;
-                };
-                if is_skipped_status(tx_obj) {
-                    continue;
-                }
-                if let Some(pm) = tx_obj.get("payment_method").and_then(Value::as_str)
-                    && is_personal_card_payment_method(pm)
-                {
-                    card_count += 1;
-                    continue;
-                }
-                if let Some(amt) = extract_operation_amount(tx_obj) {
-                    wallet_total += amt;
-                    wallet_count += 1;
-                }
+    let has_payment_method = live.iter().any(|t| {
+        t.get("payment_method")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    });
+    // A dead transaction makes the total of the operation wrong: count what is left.
+    if has_payment_method || some_dead {
+        let mut wallet_total = Decimal::ZERO;
+        let mut wallet_count = 0usize;
+        let mut card_count = 0usize;
+        for tx in live {
+            if let Some(pm) = tx.get("payment_method").and_then(Value::as_str)
+                && is_personal_card_payment_method(pm)
+            {
+                card_count += 1;
+                continue;
             }
-            if wallet_count == 0 || (wallet_total == Decimal::ZERO && card_count > 0) {
-                return Some(ExtractedOperationAmount::SkipPersonalCardOnly);
+            if let Some(amt) = extract_operation_amount(tx) {
+                wallet_total += amt;
+                wallet_count += 1;
             }
+        }
+        if (wallet_count == 0 && (has_payment_method || card_count > 0))
+            || (wallet_total == Decimal::ZERO && card_count > 0)
+        {
+            return Some(ExtractedOperationAmount::SkipPersonalCardOnly);
+        }
+        if wallet_count > 0 {
             if wallet_total > Decimal::ZERO
                 && extract_operation_amount(obj).is_some_and(|parent| parent < Decimal::ZERO)
             {
@@ -1484,6 +1568,7 @@ fn find_header(headers: &[String], candidates: &[&str]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_token_response_is_a_session_a_code_request_or_a_refusal() {
@@ -1911,5 +1996,109 @@ mod tests {
             extract_next_page(api_base, &with_has_more, &raw_items),
             Some(NextPage::Before("2026-12-01T12:00:00Z".to_owned()))
         );
+    }
+
+    fn parse(operations: Value) -> SwileFetchResult {
+        parse_operations_value(&operations).unwrap()
+    }
+
+    fn kept(result: &SwileFetchResult) -> Vec<(&str, String)> {
+        result
+            .operations
+            .iter()
+            .map(|o| (o.external_id.as_str(), o.amount.to_string()))
+            .collect()
+    }
+
+    fn operation(id: &str, transactions: &Value) -> Value {
+        json!({ "id": id, "date": "2025-03-10", "amount": { "value": -4200 },
+                "transactions": transactions })
+    }
+
+    #[test]
+    fn a_dead_status_leaves_the_operation_out_whatever_its_case() {
+        for status in [
+            "DECLINED",
+            "Cancelled",
+            "canceled",
+            "RELEASED",
+            " refused ",
+            "Rejected",
+            "FAILED",
+            "expired",
+            "ABANDONED",
+            "aborted",
+        ] {
+            for row in [
+                json!({ "id": "a", "status": status }),
+                operation(
+                    "a",
+                    &json!([{ "status": status, "amount": { "value": -4200 } }]),
+                ),
+                operation(
+                    "a",
+                    &json!([{ "status": status, "payment_method": "Wallets::MealVoucherWallet" }]),
+                ),
+            ] {
+                let result = parse(json!([row]));
+                assert!(result.operations.is_empty(), "{status}");
+                assert_eq!(result.refused, ["swile:a"], "{status}");
+                assert!(result.unknown_statuses.is_empty(), "{status}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_status_keeps_the_purchase_and_is_reported_as_a_word() {
+        let result = parse(json!([
+            operation("a", &json!([{ "status": "ON_HOLD" }])),
+            operation("b", &json!([{ "status": "ON_HOLD" }])),
+            operation("c", &json!([{ "status": "ref 4521 Bistro" }])),
+            operation("d", &json!([{ "status": "CAPTURED" }])),
+        ]));
+        assert_eq!(result.operations.len(), 4);
+        assert!(result.refused.is_empty());
+        assert_eq!(
+            Vec::from_iter(result.unknown_statuses),
+            ["onhold", "unreadable"]
+        );
+    }
+
+    #[test]
+    fn a_mixed_operation_keeps_its_accepted_part() {
+        let part = |status: &str, method: Option<&str>, cents: i64| json!({ "status": status, "payment_method": method, "amount": { "value": cents } });
+        let voucher = Some("Wallets::MealVoucherWallet");
+        let card = Some("CreditCard");
+        let result = parse(json!([
+            operation(
+                "a",
+                &json!([
+                    part("DECLINED", voucher, -4200),
+                    part("CAPTURED", voucher, -900)
+                ])
+            ),
+            operation(
+                "b",
+                &json!([part("DECLINED", None, -4200), part("CAPTURED", None, -900)])
+            ),
+            // The voucher was refused and the card paid it all.
+            operation(
+                "c",
+                &json!([
+                    part("DECLINED", voucher, -4200),
+                    part("CAPTURED", card, -4200)
+                ])
+            ),
+            // A card payment with no refusal is left out, and nothing is removed for it.
+            operation("d", &json!([part("CAPTURED", card, -4200)])),
+        ]));
+        assert_eq!(
+            kept(&result),
+            [
+                ("swile:a", "-9.00".to_owned()),
+                ("swile:b", "-9.00".to_owned())
+            ]
+        );
+        assert_eq!(result.refused, ["swile:c"]);
     }
 }

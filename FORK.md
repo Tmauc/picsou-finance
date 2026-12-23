@@ -113,6 +113,8 @@ Code: `backend-rs/src/connectors/swile/`, `frontend/src/pages/sync/SwileTab.tsx`
   today and the day it expires, in the Swile tab and on the account's page.
 - **Card part left out**: when the bank card completes a payment, only the voucher part goes on the
   account. The bank debit already exists elsewhere.
+- **Refused payments left out**: a declined, cancelled or released operation is not a purchase. One
+  imported before is removed at the next sync, and the Tricount expense it paid is freed.
 
 ## 4. Budget, cashflow, recurring payments and forecast
 
@@ -353,10 +355,11 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F33 | Collapsible parent categories on Budget Spending with Collapse/Expand all and `localStorage` persistence | Fork-only | Low | none | Keep the fork's |
 | F34 | Smart categorization rules matched transaction counter (`matchedCount`), sorting (priority / most used / least used) and collapsible section persisted in `localStorage` | Fork-only | Low | none | Keep the fork's |
 | F35 | Global floating back-to-top button across all pages (400 px threshold, `prefers-reduced-motion`, iOS safe-area and toast-safe offset) | Fork-only | Low | none | Keep the fork's |
-| F36 | A pay cycle is named after the month it ends in, with its dates, in the period selector and the cashflow series labels | Fork-only | Low: upstream may touch `PeriodNavigator.tsx` | none | Keep the fork's |
 | F36 | Systematic effective personal share (`effectiveSharePercent`) and Tricount co-payer shared origin (`sharedTotalAmount` / `sharedSharePercent`), percentage badge and raw-amount caption on Budget transaction rows in `Me` scope (100% in `Joint`/`Household`, never double-dividing) | [`#1284`](https://github.com/Cloeille/picsou-finance/issues/1284) | Medium: upstream may add shared-expense row badges | none | Take upstream's version if it covers account ownership, per-tx override and co-payer entries without double division, else keep the fork's |
 | F37 | Swile complement on a bank card: charge and cancellation read as one net line, counted once | Fork-only | Low | `V9182` `tricount_entry_transaction.category_taken`, `category_before` | Keep the fork's |
 | F38 | A renamed Fortuneo operation is updated in place | Fork-only | Medium: upstream may fix `fortuneo/sync.rs` | none | Take upstream's version if it keeps the row id, else keep the fork's |
+| F39 | A pay cycle is named after the month it ends in, with its dates, in the period selector and the cashflow series labels | Fork-only | Low: upstream may touch `PeriodNavigator.tsx` | none | Keep the fork's |
+| F40 | A refused Swile operation is not imported, and one already imported is removed | Fork-only | Low | none | Keep the fork's |
 
 Before each sync, read the state of the issues above and the release notes. Then:
 

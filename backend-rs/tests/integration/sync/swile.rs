@@ -878,3 +878,83 @@ async fn a_refused_swile_code_keeps_the_challenge_and_no_answer_quotes_a_secret(
     let connected = verify(&second, "123456").await;
     assert_eq!(connected.status, 201, "{}", connected.text());
 }
+
+#[tokio::test]
+async fn a_sync_drops_the_operations_swile_refused_on_any_page() {
+    let mock = MockServer::start().await;
+    let operation = |id: &str, status: &str| {
+        json!({ "id": id, "date": "2025-12-10T12:00:00Z", "name": id,
+                "amount": { "value": -4200 },
+                "transactions": [{ "status": status, "amount": { "value": -4200 } }] })
+    };
+    let serve = async |first: Vec<Value>, older: Vec<Value>| {
+        mock.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/user/operations"))
+            .and(query_param_is_missing("before"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    json!({ "pagination": { "before": "older" }, "operations": first }),
+                ),
+            )
+            .mount(&mock)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/user/operations"))
+            .and(query_param("before", "older"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "operations": older })))
+            .mount(&mock)
+            .await;
+    };
+    serve(
+        vec![
+            operation("declined", "CAPTURED"),
+            operation("cancelled", "PENDING"),
+        ],
+        vec![
+            operation("released", "AUTHORIZED"),
+            operation("unknown", "CAPTURED"),
+        ],
+    )
+    .await;
+    let app = TestApp::builder()
+        .env("SWILE_API_URL", mock.uri())
+        .env("SWILE_AUTH_URL", mock.uri())
+        .env("SWILE_WALLETS_URL", mock.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    app.clock.set(epoch());
+    app.create_member("alice", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+    let connected = alice
+        .post("/api/swile/connect")
+        .json(&json!({ "token": SYNTHETIC_TOKEN }))
+        .send()
+        .await;
+    assert_eq!(connected.status, 201, "{}", connected.text());
+    assert_eq!(connected.json()["imported"], 4);
+
+    serve(
+        vec![
+            operation("declined", "DECLINED"),
+            operation("cancelled", "CANCELLED"),
+        ],
+        vec![
+            operation("released", "RELEASED"),
+            operation("unknown", "SOMETHING_NEW"),
+        ],
+    )
+    .await;
+    for _ in 0..2 {
+        let synced = alice.post("/api/swile/sync").send().await;
+        assert_eq!(synced.status, 200, "{}", synced.text());
+        assert_eq!(synced.json()["imported"], 0);
+        assert_eq!(synced.json()["status"]["transactionCount"], 1);
+        let left: Vec<String> = db::query_scalar("SELECT external_id FROM \"transaction\"")
+            .fetch_all(&app.state.db)
+            .await
+            .unwrap();
+        assert_eq!(left, ["swile:unknown"]);
+    }
+}
