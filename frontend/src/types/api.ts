@@ -3115,6 +3115,12 @@ export interface TricountSyncSummary {
   settlementsNeutralized: number
 }
 
+/** A Swile card charge shown with its cancellation: the amount beside it is the net of the two. */
+export interface TricountComplement {
+  chargeAmount: number
+  refundAmount: number
+}
+
 export interface TricountReviewCandidate {
   transactionId: number
   accountId: number
@@ -3125,6 +3131,7 @@ export interface TricountReviewCandidate {
   amount: number
   currency: string
   score: number
+  complement?: TricountComplement | null
   resultingPersonalSharePercent: number
   resultingPersonalAmount: number
 }
@@ -3157,6 +3164,7 @@ export interface TricountMatchedTransaction {
   amount: number
   currency: string
   personalSharePercent?: number | null
+  complement?: TricountComplement | null
 }
 
 export interface TricountEntryCounts {

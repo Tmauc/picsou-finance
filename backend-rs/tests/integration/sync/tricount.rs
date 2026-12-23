@@ -2741,3 +2741,293 @@ async fn a_partner_joins_the_household_tricount_without_ever_seeing_its_key() {
         .unwrap();
     assert!(stored.iter().flatten().all(|id| !id.contains(PUBLIC_KEY)));
 }
+
+async fn category_of(app: &TestApp, id: i64) -> Option<i64> {
+    db::query_scalar("SELECT category_id FROM \"transaction\" WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap()
+}
+
+async fn set_category(app: &TestApp, id: i64, category: i64) {
+    db::query("UPDATE \"transaction\" SET category_id = $2 WHERE id = $1")
+        .bind(id)
+        .bind(category)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+}
+
+async fn spent_in_january(client: &Client) -> Decimal {
+    let body = client
+        .get("/api/spending/by-category?period=CUSTOM&from=2026-01-01&to=2026-01-31")
+        .send()
+        .await
+        .json();
+    d(&num(&body["totalExpense"])).normalize()
+}
+
+#[tokio::test]
+async fn tricount_counts_a_swile_charge_and_its_cancellation_as_their_net() {
+    const CHARGE: &str = "Transaction carte : Swile";
+    let server = MockServer::start().await;
+    mount_tricount_mocks(
+        &server,
+        half_shared_registry(&[("dinner", "2026-01-10", "Chez Test", "32.00", "16.00")]),
+    )
+    .await;
+    let app = TestApp::builder()
+        .env("TRICOUNT_API_URL", server.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    app.clock.set(epoch());
+    let (_, alice_id) = app.create_member("alice", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+
+    // The first pair costs nothing. The second charge is booked the day the first comes back.
+    let bank = insert_bank_account(
+        &app,
+        alice_id,
+        &[
+            ("2026-01-08", CHARGE, "-50.00"),
+            (
+                "2026-01-10",
+                "Annulation de la transaction carte du 08/01/2026 : Swile",
+                "50.00",
+            ),
+            ("2026-01-10", CHARGE, "-50.00"),
+            (
+                "2026-01-12",
+                "Annulation de la transaction carte du 10/01/2026 : Swile",
+                "43.00",
+            ),
+        ],
+    )
+    .await;
+    let (charge, refund) = (bank[2], bank[3]);
+    db::query(
+        "UPDATE \"transaction\" SET personal_share_percent = 10, personal_share_manual = true \
+         WHERE id = $1",
+    )
+    .bind(refund)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let mut swile = NewAccount::new(alice_id, "Swile", AccountType::Checking);
+    swile.exclude_from_net_worth = true;
+    let swile = accounts::insert(&app.state.db, &swile, epoch())
+        .await
+        .unwrap()
+        .id;
+    let tx = NewTransaction::new(swile, day("2026-01-10"), "Chez Test", d("-25.00"));
+    let voucher = transactions::insert(&app.state.db, &tx, epoch())
+        .await
+        .unwrap()
+        .id;
+
+    let created = alice
+        .post("/api/tricount/connections")
+        .json(&json!({ "urlOrKey": PUBLIC_KEY, "selfAlias": "Alice" }))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let connection = num(&created.json()["connection"]["id"]);
+
+    // Suggested by the sync: the voucher part and the complement.
+    let listing = format!("/api/tricount/connections/{connection}/entries");
+    let entry = alice.get(&listing).send().await.json()["entries"][0].clone();
+    assert_eq!(entry["matchStatus"], "MATCHED_FUZZY", "{entry}");
+    let linked = entry["matchedTransactions"].as_array().unwrap();
+    assert_eq!(linked.len(), 2, "{entry}");
+    assert_eq!(num(&linked[1]["id"]), charge.to_string());
+    assert_eq!(d(&num(&linked[1]["amount"])), d("-7"));
+    assert_eq!(d(&num(&linked[1]["complement"]["chargeAmount"])), d("50"));
+    assert_eq!(d(&num(&linked[1]["complement"]["refundAmount"])), d("43"));
+    assert!(entry.get("gap").is_none_or(Value::is_null), "{entry}");
+    let id = num(&entry["id"]);
+    // 32.00 paid, 16.00 of it the partner's. The share the member typed stays.
+    let half = Some("50".to_owned());
+    assert_eq!(
+        shares(&app, &[voucher, charge, refund]).await,
+        [half.clone(), half, Some("10".to_owned())]
+    );
+    db::query("UPDATE \"transaction\" SET personal_share_manual = false WHERE id = $1")
+        .bind(refund)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+
+    let candidates = format!("/api/tricount/entries/{id}/candidates");
+    let offered = alice
+        .get(&format!("{candidates}?covered=25"))
+        .send()
+        .await
+        .json();
+    let offered = offered.as_array().unwrap().clone();
+    let ids: Vec<String> = offered.iter().map(|c| num(&c["transactionId"])).collect();
+    // With `covered`, the linked voucher is listed too. One line for the pair, none for the one at zero.
+    assert_eq!(ids, [charge.to_string(), voucher.to_string()]);
+    assert_eq!(d(&num(&offered[0]["amount"])), d("-7"));
+
+    // Unlinked, both rows are free, and the budget shows what the bank shows.
+    let removed = alice
+        .delete(&format!("/api/tricount/entries/{id}/transactions/{charge}"))
+        .send()
+        .await;
+    assert_eq!(removed.status, 204, "{}", removed.text());
+    let entry = alice.get(&listing).send().await.json()["entries"][0].clone();
+    assert_eq!(entry["matchedTransactions"].as_array().unwrap().len(), 1);
+    assert_eq!(shares(&app, &[charge, refund]).await, [None, None]);
+
+    let groceries: i64 = db::query_scalar(
+        "SELECT id FROM category WHERE member_id = $1 AND kind = 'EXPENSE'::category_kind \
+         ORDER BY id LIMIT 1",
+    )
+    .bind(alice_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let transfer: i64 = db::query_scalar(
+        "SELECT id FROM category WHERE member_id = $1 AND slug = 'virement-interne'",
+    )
+    .bind(alice_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    set_category(&app, voucher, groceries).await;
+    for row in &bank {
+        set_category(&app, *row, transfer).await;
+    }
+    // The voucher part alone: 25.00 less the partner's 16.00. The bank rows are transfers.
+    assert_eq!(spent_in_january(&alice).await, d("9"));
+
+    // Linking the charge alone brings its cancellation.
+    let linked = alice
+        .post(&format!("/api/tricount/entries/{id}/match"))
+        .json(&json!({ "transactionIds": [voucher, charge] }))
+        .send()
+        .await;
+    assert_eq!(linked.status, 204, "{}", linked.text());
+    assert_eq!(
+        shares(&app, &[voucher, charge, refund]).await,
+        vec![Some("50".to_owned()); 3]
+    );
+    assert_eq!(category_of(&app, charge).await, Some(groceries));
+    assert_eq!(category_of(&app, refund).await, Some(transfer));
+    // Half of 25.00 + 7.00, the complement once. The pair at zero stays neutral.
+    assert_eq!(spent_in_january(&alice).await, d("16"));
+    let original: (String, Decimal) =
+        db::query_as("SELECT description, amount FROM \"transaction\" WHERE id = $1")
+            .bind(charge)
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!((original.0.as_str(), original.1), (CHARGE, d("-50.00")));
+
+    let refused = alice
+        .post(&format!("/api/tricount/entries/{id}/transactions"))
+        .json(&json!({ "transactionId": bank[0] }))
+        .send()
+        .await;
+    assert_eq!(refused.status, 400, "a pair at zero paid nothing");
+
+    // A charge linked alone before the pairs were read is completed by the next edit.
+    db::query("DELETE FROM tricount_entry_transaction WHERE transaction_id = $1")
+        .bind(refund)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let saved = alice
+        .post(&format!("/api/tricount/entries/{id}/match"))
+        .json(&json!({ "transactionIds": [voucher, charge] }))
+        .send()
+        .await;
+    assert_eq!(saved.status, 204, "{}", saved.text());
+    assert_eq!(spent_in_january(&alice).await, d("16"));
+
+    // A second sync keeps the link; the unlink gives the transfer back.
+    let synced = alice
+        .post(&format!("/api/tricount/connections/{connection}/sync"))
+        .send()
+        .await;
+    assert_eq!(synced.status, 200, "{}", synced.text());
+    assert_eq!(spent_in_january(&alice).await, d("16"));
+    // The purchase recategorized since: the charge still gets back what it had.
+    set_category(&app, voucher, transfer).await;
+    let unlinked = alice
+        .post(&format!("/api/tricount/entries/{id}/unlink"))
+        .send()
+        .await;
+    assert_eq!(unlinked.status, 204, "{}", unlinked.text());
+    set_category(&app, voucher, groceries).await;
+    assert_eq!(category_of(&app, charge).await, Some(transfer));
+    assert_eq!(spent_in_january(&alice).await, d("25"));
+}
+
+#[tokio::test]
+async fn tricount_complement_leaves_a_voucher_line_to_the_entry_it_pays_exactly() {
+    let server = MockServer::start().await;
+    mount_tricount_mocks(
+        &server,
+        half_shared_registry(&[
+            ("larger", "2026-01-10", "Dinner", "32.00", "16.00"),
+            ("exact", "2026-01-10", "Lunch", "25.00", "12.50"),
+        ]),
+    )
+    .await;
+    let app = TestApp::builder()
+        .env("TRICOUNT_API_URL", server.uri())
+        .with_admin()
+        .spawn()
+        .await;
+    app.clock.set(epoch());
+    let (_, alice_id) = app.create_member("alice", "password-1234").await;
+    let alice = app.login("alice", "password-1234").await;
+    insert_bank_account(
+        &app,
+        alice_id,
+        &[
+            ("2026-01-10", "Transaction carte : Swile", "-50.00"),
+            (
+                "2026-01-12",
+                "Annulation de la transaction carte du 10/01/2026 : Swile",
+                "43.00",
+            ),
+        ],
+    )
+    .await;
+    let mut swile = NewAccount::new(alice_id, "Swile", AccountType::Checking);
+    swile.exclude_from_net_worth = true;
+    let swile = accounts::insert(&app.state.db, &swile, epoch())
+        .await
+        .unwrap()
+        .id;
+    let tx = NewTransaction::new(swile, day("2026-01-10"), "Chez Test", d("-25.00"));
+    transactions::insert(&app.state.db, &tx, epoch())
+        .await
+        .unwrap();
+
+    let created = alice
+        .post("/api/tricount/connections")
+        .json(&json!({ "urlOrKey": PUBLIC_KEY, "selfAlias": "Alice" }))
+        .send()
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let connection = num(&created.json()["connection"]["id"]);
+    let listed = alice
+        .get(&format!("/api/tricount/connections/{connection}/entries"))
+        .send()
+        .await
+        .json();
+    for entry in listed["entries"].as_array().unwrap() {
+        let linked = entry["matchedTransactions"].as_array().unwrap().len();
+        let expected = if entry["description"] == "Lunch" {
+            1
+        } else {
+            0
+        };
+        assert_eq!(linked, expected, "{entry}");
+    }
+}

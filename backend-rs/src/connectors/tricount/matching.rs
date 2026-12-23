@@ -23,6 +23,8 @@ use std::sync::LazyLock;
 use chrono::{Datelike, NaiveDate};
 use regex::Regex;
 use rust_decimal::Decimal;
+
+use super::swile::Complement;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::ledger::decimal::{HALF_UP, set_scale};
@@ -55,6 +57,8 @@ pub struct BankCandidate {
     pub is_transfer: bool,
     /// None when the transaction can be no part of a split payment (savings account, transfer).
     pub split_leg: Option<SplitLeg>,
+    /// A Swile charge with its cancellation: the amounts above are their net.
+    pub complement: Option<Complement>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -855,6 +859,38 @@ pub fn match_split_payment(
     stands_out.then(|| best.clone())
 }
 
+/// A Swile card purchase the voucher account only paid in part: the voucher line within 2 days and
+/// a complement within 4 that add up to the entry to the cent. None unless exactly one pair does.
+pub fn match_swile_complement(
+    entry_date: NaiveDate,
+    total_eur: Decimal,
+    candidates: &[BankCandidate],
+) -> Option<SplitMatch> {
+    let within = |c: &BankCandidate, days: i64| effective_day_diff(c, entry_date) <= days;
+    let cent = Decimal::new(1, 2);
+    let mut found = None;
+    for voucher in candidates
+        .iter()
+        .filter(|c| c.split_leg == Some(SplitLeg::Voucher) && within(c, 2))
+    {
+        for complement in candidates
+            .iter()
+            .filter(|c| c.complement.is_some() && within(c, 4))
+        {
+            if (voucher.abs_amount_eur + complement.abs_amount_eur - total_eur).abs() < cent {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(SplitMatch {
+                    tx_ids: [voucher.tx_id, complement.tx_id],
+                    score: 80,
+                });
+            }
+        }
+    }
+    found
+}
+
 /// Scores and returns up to `limit` nearby bank candidates (±5 days) for the 1-click review panel.
 pub fn rank_review_candidates(
     entry_date: NaiveDate,
@@ -1054,6 +1090,7 @@ mod tests {
             personal_share_manual: false,
             is_transfer: false,
             split_leg: None,
+            complement: None,
         }
     }
 

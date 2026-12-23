@@ -3,6 +3,7 @@
 
 pub mod client;
 pub mod matching;
+pub mod swile;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -31,7 +32,7 @@ use self::client::{
 use self::matching::{
     BankCandidate, MatchOutcome, SettlementCandidate, SettlementDirection, SplitLeg,
     compute_personal_share_percent, is_purchase, match_entry, match_settlement,
-    match_split_payment, rank_review_candidates,
+    match_split_payment, match_swile_complement, rank_review_candidates,
 };
 
 pub const SOURCE: &str = "tricount";
@@ -373,6 +374,53 @@ struct MatchedTransactionDto {
     currency: String,
     #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
     personal_share_percent: Option<Decimal>,
+    /// Set on a Swile charge shown with its cancellation: `amount` is then the net of the two.
+    complement: Option<ComplementDto>,
+}
+
+/// The two bank rows behind a Swile complement, both positive.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ComplementDto {
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    charge_amount: Decimal,
+    #[serde(with = "rust_decimal::serde::arbitrary_precision")]
+    refund_amount: Decimal,
+}
+
+impl From<swile::Complement> for ComplementDto {
+    fn from(pair: swile::Complement) -> Self {
+        Self {
+            charge_amount: pair.charge.normalize(),
+            refund_amount: pair.refund.normalize(),
+        }
+    }
+}
+
+/// Shows a linked charge and its cancellation as one line, at what they cost.
+fn merge_complements(rows: Vec<&LinkedTxRow>) -> Vec<MatchedTransactionDto> {
+    let movements: Vec<swile::Movement> = rows
+        .iter()
+        .map(|t| swile::Movement {
+            id: t.id,
+            account_id: t.account_id,
+            date: t.date,
+            description: t.description.clone(),
+            amount: t.amount,
+        })
+        .collect();
+    let pairs = swile::pair(&movements);
+    rows.into_iter()
+        .filter(|t| !pairs.iter().any(|p| p.refund_id == t.id))
+        .map(|t| {
+            let mut dto = to_matched_tx_dto(t);
+            if let Some(pair) = pairs.iter().find(|p| p.charge_id == t.id) {
+                dto.amount = (-pair.net()).normalize();
+                dto.complement = Some((*pair).into());
+            }
+            dto
+        })
+        .collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -541,6 +589,7 @@ struct ReviewCandidateDto {
     amount: Decimal,
     currency: String,
     score: i32,
+    complement: Option<ComplementDto>,
     #[serde(with = "rust_decimal::serde::arbitrary_precision")]
     resulting_personal_share_percent: Decimal,
     #[serde(with = "rust_decimal::serde::arbitrary_precision")]
@@ -748,10 +797,13 @@ struct LinkRow {
 /// Every link of the member's Tricounts, those of an entry in order.
 async fn link_rows(db: impl DbExec<'_>, member_id: i64) -> sqlx::Result<Vec<LinkRow>> {
     db::query_as(
-        "SELECT l.entry_id, l.transaction_id, t.category_id FROM tricount_entry_transaction l \
+        "SELECT l.entry_id, l.transaction_id, \
+         CASE WHEN cat.kind = 'TRANSFER'::category_kind THEN NULL ELSE t.category_id END AS category_id \
+         FROM tricount_entry_transaction l \
          JOIN tricount_entry e ON e.id = l.entry_id \
          JOIN tricount_connection c ON c.id = e.connection_id \
          JOIN \"transaction\" t ON t.id = l.transaction_id \
+         LEFT JOIN category cat ON cat.id = t.category_id \
          WHERE c.member_id = $1 \
          ORDER BY l.entry_id, CASE WHEN l.transaction_id = e.matched_transaction_id THEN 0 \
          WHEN l.transaction_id = e.split_transaction_id THEN 1 ELSE 2 END, \
@@ -828,6 +880,7 @@ async fn set_links<'e>(
     .bind(tx_ids.get(1).copied())
     .execute(&mut *tx)
     .await?;
+    swile::take_purchase_category(tx, tx_ids).await?;
     Ok(())
 }
 
@@ -841,6 +894,18 @@ async fn load_legs(db: impl DbExec<'_>, tx_ids: &[i64]) -> sqlx::Result<Vec<Leg>
     .await
 }
 
+/// A debit counted against the credits: the legs of an entry go one way, except the cancellation
+/// of a Swile charge.
+async fn signed_eur(
+    prices: &dyn PriceRead,
+    today: NaiveDate,
+    amount: Decimal,
+    currency: &str,
+) -> Decimal {
+    let eur = to_eur(prices, today, amount.abs(), currency).await;
+    if amount.is_sign_negative() { -eur } else { eur }
+}
+
 /// The member's part of each transaction of an entry: the same one for all, over their sum.
 async fn share_of_legs(
     prices: &dyn PriceRead,
@@ -848,11 +913,11 @@ async fn share_of_legs(
     legs: &[Leg],
     other_share_eur: Decimal,
 ) -> Decimal {
-    let mut paid_eur = Decimal::ZERO;
+    let mut net = Decimal::ZERO;
     for leg in legs {
-        paid_eur += to_eur(prices, today, leg.amount.abs(), &leg.native_currency).await;
+        net += signed_eur(prices, today, leg.amount, &leg.native_currency).await;
     }
-    compute_personal_share_percent(paid_eur, other_share_eur)
+    compute_personal_share_percent(net.abs(), other_share_eur)
 }
 
 impl Leg {
@@ -1220,6 +1285,19 @@ async fn load_eligible_candidates(
             .map(|c| (c.id, c))
             .collect();
 
+    let movements: Vec<swile::Movement> = txs
+        .iter()
+        .filter(|tx| !tx.is_manual)
+        .map(|tx| swile::Movement {
+            id: tx.id,
+            account_id: tx.account_id,
+            date: tx.date,
+            description: tx.description.clone(),
+            amount: tx.amount,
+        })
+        .collect();
+    let pairs = swile::pair(&movements);
+
     let mut out = Vec::new();
     for tx in txs {
         if tx.amount.is_zero() {
@@ -1228,7 +1306,17 @@ async fn load_eligible_candidates(
         if already_linked_tx_ids.contains(&tx.id) {
             continue;
         }
-        let eur = to_eur(prices, today, tx.amount.abs(), &tx.native_currency).await;
+        // A pair is one candidate, under its charge, for what it really cost.
+        let complement = pairs.iter().find(|p| p.holds(tx.id)).copied();
+        if complement.is_some_and(|p| {
+            p.refund_id == tx.id
+                || p.net().is_zero()
+                || already_linked_tx_ids.contains(&p.refund_id)
+        }) {
+            continue;
+        }
+        let raw_amount = complement.map_or(tx.amount, |p| -p.net());
+        let eur = to_eur(prices, today, raw_amount.abs(), &tx.native_currency).await;
         let account_name = account_names
             .get(&tx.account_id)
             .cloned()
@@ -1237,6 +1325,7 @@ async fn load_eligible_candidates(
         let split_leg = split_legs
             .get(&tx.account_id)
             .copied()
+            .filter(|_| complement.is_none())
             .filter(|_| category.is_none_or(|c| c.kind != CategoryKind::Transfer));
         out.push(BankCandidate {
             tx_id: tx.id,
@@ -1244,7 +1333,8 @@ async fn load_eligible_candidates(
             account_name,
             date: tx.date,
             abs_amount_eur: eur,
-            raw_amount: tx.amount,
+            raw_amount,
+            complement,
             native_currency: tx.native_currency,
             description: tx.description,
             merchant_label: tx.merchant_label,
@@ -1457,7 +1547,7 @@ fn automatic_candidates(
         .filter(|c| moves_like(&entry.entry_type, c.raw_amount))
         .filter(|c| !claimed.contains(&c.tx_id))
         .filter(|c| entry_id.is_none_or(|id| !rejected.contains(&(id, c.tx_id))))
-        .filter(|c| is_income || is_purchase(c))
+        .filter(|c| is_income || is_purchase(c) || c.complement.is_some())
         .cloned()
         .collect()
 }
@@ -1481,6 +1571,7 @@ fn review_candidate(
         amount: c.raw_amount,
         currency: c.native_currency.clone(),
         score,
+        complement: c.complement.map(ComplementDto::from),
         resulting_personal_share_percent: pct,
         resulting_personal_amount: if c.raw_amount.is_sign_negative() {
             -personal
@@ -1505,6 +1596,7 @@ async fn release_transactions<'e>(
         }
         return Ok(());
     }
+    swile::give_category_back(tx, linked).await?;
     let legs = load_legs(&mut *tx, linked).await?;
     let link_share = if entry.match_status == "MATCHED_MANUAL" {
         let other_eur = to_eur(prices, today, entry.other_share, &entry.currency).await;
@@ -1928,12 +2020,30 @@ async fn apply_registry_sync(
         let entry_id = existing.map(|e| e.id);
         let available =
             automatic_candidates(entry, entry_id, &candidates, &claimed_tx_ids, &rejected);
-        let outcome = match_entry(
+        // A complement never pays an entry alone: it completes the voucher part.
+        let singles: Vec<BankCandidate> = available
+            .iter()
+            .filter(|c| c.complement.is_none())
+            .cloned()
+            .collect();
+        let mut outcome = match_entry(
             entry.entry_date,
             &entry.description,
             entry.total_eur,
-            &available,
+            &singles,
         );
+        // An exact voucher part and complement beats a close single amount, but waits for pass 4:
+        // the voucher line may be the exact payment of another entry.
+        // The close amount is kept in case pass 4 finds the voucher line taken.
+        let mut close = None;
+        if !matches!(outcome, MatchOutcome::MatchedExact { .. })
+            && match_swile_complement(entry.entry_date, entry.total_eur, &available).is_some()
+        {
+            if let MatchOutcome::MatchedFuzzy { tx_id, score } = outcome {
+                close = Some((tx_id, score));
+            }
+            outcome = MatchOutcome::NeedsReview;
+        }
 
         let (status, tx_id, score) = match outcome {
             MatchOutcome::MatchedExact { tx_id, score } => {
@@ -1946,7 +2056,7 @@ async fn apply_registry_sync(
             }
             MatchOutcome::NeedsReview => {
                 upsert_entry(&mut tx, conn_row.id, entry, "NEEDS_REVIEW", &[], None, now).await?;
-                unmatched.push((entry, entry_id));
+                unmatched.push((entry, entry_id, close));
                 continue;
             }
         };
@@ -1971,16 +2081,41 @@ async fn apply_registry_sync(
 
     // Pass 4, once every entry had its chance at a single transaction: the pairs.
     let mut needs_review = 0usize;
-    for (entry, entry_id) in unmatched {
+    for (entry, entry_id, close) in unmatched {
         let available =
             automatic_candidates(entry, entry_id, &candidates, &claimed_tx_ids, &rejected);
-        let Some(pair) = match_split_payment(
-            entry.entry_date,
-            &entry.description,
-            entry.total_eur,
-            &available,
-        ) else {
-            needs_review += 1;
+        let complement = match_swile_complement(entry.entry_date, entry.total_eur, &available);
+        let Some(pair) = complement.or_else(|| {
+            match_split_payment(
+                entry.entry_date,
+                &entry.description,
+                entry.total_eur,
+                &available,
+            )
+        }) else {
+            if let Some((tx_id, score)) = close
+                && let Some(cand) = available.iter().find(|c| c.tx_id == tx_id)
+            {
+                if !cand.personal_share_manual {
+                    let pct =
+                        compute_personal_share_percent(cand.abs_amount_eur, entry.other_share_eur);
+                    set_personal_share(&mut tx, tx_id, pct).await?;
+                }
+                claimed_tx_ids.insert(tx_id);
+                upsert_entry(
+                    &mut tx,
+                    conn_row.id,
+                    entry,
+                    "MATCHED_FUZZY",
+                    &[tx_id],
+                    Some(score),
+                    now,
+                )
+                .await?;
+                matched_fuzzy += 1;
+            } else {
+                needs_review += 1;
+            }
             continue;
         };
         let legs: Vec<&BankCandidate> = available
@@ -1992,13 +2127,31 @@ async fn apply_registry_sync(
         for leg in legs.iter().filter(|c| !c.personal_share_manual) {
             set_personal_share(&mut tx, leg.tx_id, pct).await?;
         }
-        claimed_tx_ids.extend(pair.tx_ids);
+        // A complement is linked with its cancellation.
+        let mut tx_ids = pair.tx_ids.to_vec();
+        for refund_id in legs
+            .iter()
+            .filter_map(|c| c.complement)
+            .map(|p| p.refund_id)
+        {
+            tx_ids.push(refund_id);
+            // A share the member typed on the cancellation is kept too.
+            db::query(
+                "UPDATE \"transaction\" SET personal_share_percent = $2 \
+                 WHERE id = $1 AND personal_share_manual = false",
+            )
+            .bind(refund_id)
+            .bind(pct)
+            .execute(&mut tx)
+            .await?;
+        }
+        claimed_tx_ids.extend(tx_ids.iter().copied());
         upsert_entry(
             &mut tx,
             conn_row.id,
             entry,
             "MATCHED_FUZZY",
-            &pair.tx_ids,
+            &tx_ids,
             Some(pair.score),
             now,
         )
@@ -2325,8 +2478,9 @@ async fn list_entries(
         }
         let mut bank_eur = Decimal::ZERO;
         for leg in linked_of(r.id) {
-            bank_eur += to_eur(prices, today, leg.amount.abs(), &leg.native_currency).await;
+            bank_eur += signed_eur(prices, today, leg.amount, &leg.native_currency).await;
         }
+        let bank_eur = bank_eur.abs();
         let total_eur = to_eur(prices, today, r.total_amount, &r.currency).await;
         let other_eur = to_eur(prices, today, r.other_share, &r.currency).await;
         if let Some(gap) = amount_gap(&r.entry_type, total_eur, other_eur, bank_eur) {
@@ -2374,8 +2528,7 @@ async fn list_entries(
 
     let mut entries = Vec::with_capacity(status_rows.len());
     for entry in status_rows {
-        let linked: Vec<MatchedTransactionDto> =
-            linked_of(entry.id).map(to_matched_tx_dto).collect();
+        let linked = merge_complements(linked_of(entry.id).collect());
 
         if let Some(q) = search_q.as_deref() {
             let mut haystack = format!("{} {}", entry.description, entry.payer_name);
@@ -2529,6 +2682,7 @@ fn to_matched_tx_dto(t: &LinkedTxRow) -> MatchedTransactionDto {
         amount: t.amount.normalize(),
         currency: t.native_currency.clone(),
         personal_share_percent: t.personal_share_percent.map(|d| d.normalize()),
+        complement: None,
     }
 }
 
@@ -2913,6 +3067,10 @@ async fn relink(
     let taken: HashSet<i64> = links.into_values().flatten().collect();
 
     let is_ignored = matches!(change, LinkChange::Ignore);
+    let removed_id = match change {
+        LinkChange::Remove(id) => Some(id),
+        _ => None,
+    };
     let mut wanted = match change {
         LinkChange::Replace(ids) => ids,
         LinkChange::Add(ids) => old.iter().copied().chain(ids).collect(),
@@ -2926,6 +3084,28 @@ async fn relink(
         }
         LinkChange::Ignore => Vec::new(),
     };
+    // A Swile charge and its cancellation are linked, and freed, together.
+    let accounts = accounts::find_visible_by_member(&mut conn, member_id).await?;
+    let account_ids: Vec<i64> = accounts.iter().map(|a| a.id).collect();
+    let pairs = swile::pairs_of_accounts(&mut conn, &account_ids).await?;
+    let is_expense = !entry.entry_type.eq_ignore_ascii_case("INCOME");
+    for pair in &pairs {
+        if removed_id.is_some_and(|id| pair.holds(id)) {
+            wanted.retain(|id| !pair.holds(*id));
+            continue;
+        }
+        if !is_expense || !wanted.iter().any(|id| pair.holds(*id)) {
+            continue;
+        }
+        // A row linked alone before is completed when that is possible, and left as it is when not.
+        let is_new = wanted.iter().any(|id| pair.holds(*id) && !old.contains(id));
+        let completes = !pair.net().is_zero()
+            && !taken.contains(&pair.charge_id)
+            && !taken.contains(&pair.refund_id);
+        if is_new || completes {
+            wanted.extend([pair.charge_id, pair.refund_id]);
+        }
+    }
     let mut seen = HashSet::new();
     wanted.retain(|id| seen.insert(*id));
     if wanted.len() > MAX_LINKS {
@@ -2944,7 +3124,18 @@ async fn relink(
                     .to_owned(),
             ));
         }
-        if bank_tx.amount.is_zero() || !moves_like(&entry.entry_type, bank_tx.amount) {
+        let pair = pairs.iter().find(|p| p.holds(*tx_id));
+        if pair.is_some_and(|p| p.net().is_zero()) {
+            return Err(AppError::BadRequest(
+                "Swile cancelled this charge in full: it paid nothing".to_owned(),
+            ));
+        }
+        // The cancellation of a charge comes with it, against its direction.
+        let cancels = pair.is_some_and(|p| {
+            p.refund_id == *tx_id && moves_like(&entry.entry_type, -bank_tx.amount)
+        });
+        if bank_tx.amount.is_zero() || (!cancels && !moves_like(&entry.entry_type, bank_tx.amount))
+        {
             return Err(AppError::BadRequest(
                 "An expense is linked to a debit, an income to a credit".to_owned(),
             ));
@@ -2967,6 +3158,7 @@ async fn relink(
     let share = share_of_legs(prices, today, &new_legs, other_eur).await;
 
     let mut tx = state.db.begin().await?;
+    swile::give_category_back(&mut tx, &old).await?;
     let removed: Vec<&Leg> = old_legs
         .iter()
         .filter(|leg| !wanted.contains(&leg.id))
@@ -3136,7 +3328,7 @@ async fn plan_correction(
     {
         return refuse("The bank transaction is in another currency than the expense");
     }
-    let paid: Decimal = legs.iter().map(|leg| leg.amount.abs()).sum();
+    let paid = legs.iter().map(|leg| leg.amount).sum::<Decimal>().abs();
     let bank_total = set_scale(paid, 2, HALF_UP);
     let diff = (entry.total_amount - bank_total).abs();
     if bank_total <= Decimal::ZERO || diff < Decimal::new(1, 2) {
@@ -3315,6 +3507,19 @@ async fn delete_connection(
     let now = state.clock.now();
     let mut tx = state.db.begin().await?;
     let conn_row = load_connection(&mut tx, id, auth.member_id).await?;
+
+    let entry_ids: HashSet<i64> =
+        db::query_scalar("SELECT id FROM tricount_entry WHERE connection_id = $1")
+            .bind(conn_row.id)
+            .fetch_all(&mut tx)
+            .await?
+            .into_iter()
+            .collect();
+    for (entry_id, linked) in links_of_member(&mut tx, auth.member_id).await? {
+        if entry_ids.contains(&entry_id) {
+            swile::give_category_back(&mut tx, &linked).await?;
+        }
+    }
 
     db::query("DELETE FROM tricount_connection WHERE id = $1 AND member_id = $2")
         .bind(conn_row.id)

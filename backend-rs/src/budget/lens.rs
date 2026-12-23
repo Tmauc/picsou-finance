@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::repo::{amount_in_eur, effective_share, weigh_eur};
 use crate::AppState;
+use crate::connectors::tricount::swile;
 use crate::db::Db;
 use crate::ledger::access;
 use crate::ledger::category_bridge::CategoryBridge;
@@ -92,6 +93,8 @@ pub(super) struct Perimeter {
     /// What the other payer really paid, by transaction id: the co-payer account stores only the
     /// member's part of it. Empty in the member's own view.
     co_payer_totals: HashMap<i64, (Decimal, String)>,
+    /// What a linked Swile complement really cost, by transaction id (see `tricount::swile`).
+    complements: HashMap<i64, Decimal>,
 }
 
 impl Perimeter {
@@ -135,7 +138,10 @@ impl Perimeter {
                 .map(|(id, total, currency)| (id, (total, currency)))
                 .collect();
         }
+        let ids: Vec<i64> = accounts.iter().map(|a| a.id).collect();
+        let complements = swile::budget_amounts(db, &ids).await?;
         Ok(Self {
+            complements,
             scope: lens.scope,
             accounts,
             shares,
@@ -166,6 +172,11 @@ impl Perimeter {
         }
     }
 
+    /// The amount a row counts with, in its own currency.
+    pub fn counted(&self, id: i64, amount: Decimal) -> Decimal {
+        self.complements.get(&id).copied().unwrap_or(amount)
+    }
+
     /// What a row counts for, in euros.
     pub async fn weigh(
         &self,
@@ -175,7 +186,7 @@ impl Perimeter {
     ) -> Decimal {
         let (amount, currency) = match self.co_payer_totals.get(&row.id) {
             Some((total, currency)) => (super::jdec::negate(*total), currency.as_str()),
-            None => (row.amount, row.currency),
+            None => (self.counted(row.id, row.amount), row.currency),
         };
         // Convert before aggregation. Rounding a whole currency subtotal can change cents.
         let eur = amount_in_eur(prices, today, amount, currency).await;

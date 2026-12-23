@@ -26,6 +26,8 @@ import { NativeSelect } from '@/components/shared/NativeSelect'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { ComplementDetail } from './TricountBankLabel'
+import { useBankLabel } from './use-bank-label'
 import {
   Dialog,
   DialogContent,
@@ -75,7 +77,7 @@ import type {
   TricountEntryDetail,
   TricountEntryStatusFilter,
   TricountGapTotals,
-  TricountMatchedTransaction,
+  TricountComplement,
   TricountMatchStatus,
   TricountHouseholdAvailable,
   TricountPreviewResponse,
@@ -360,19 +362,17 @@ function SettlementBreakdownDialog({
 /** A transaction of the entry, linked already or picked from the candidates. */
 interface ChosenTransaction {
   id: number
-  label: string
+  description: string
+  merchantLabel?: string | null
   date: string
   accountName: string
   amount: number
   currency: string
-}
-
-function chosenFromLinked(tx: TricountMatchedTransaction): ChosenTransaction {
-  return { ...tx, label: tx.merchantLabel || tx.description }
+  complement?: TricountComplement | null
 }
 
 function chosenFromCandidate(cand: TricountReviewCandidate): ChosenTransaction {
-  return { ...cand, id: cand.transactionId, label: cand.merchantLabel || cand.description }
+  return { ...cand, id: cand.transactionId }
 }
 
 /** A gap under five cents is a rounding, as for the server. */
@@ -390,8 +390,9 @@ function LinkDialog({
   busy: boolean
 }) {
   const { t } = useTranslation()
+  const bankLabel = useBankLabel()
   const [search, setSearch] = useState('')
-  const [chosen, setChosen] = useState(() => entry.matchedTransactions.map(chosenFromLinked))
+  const [chosen, setChosen] = useState<ChosenTransaction[]>(() => entry.matchedTransactions)
   const chosenCents = centsIn(entry.currency, chosen)
   const remaining =
     chosenCents == null ? undefined : (toCents(entry.totalAmount) - chosenCents) / 100
@@ -403,7 +404,12 @@ function LinkDialog({
   const candidates = data?.filter((cand) => !chosen.some((tx) => tx.id === cand.transactionId))
   const unchanged =
     chosen.length === entry.matchedTransactions.length &&
-    chosen.every((tx) => entry.matchedTransactions.some((linked) => linked.id === tx.id))
+    // A charge linked alone, then chosen again with its cancellation, is a change.
+    chosen.every((tx) =>
+      entry.matchedTransactions.some(
+        (linked) => linked.id === tx.id && !linked.complement === !tx.complement,
+      ),
+    )
 
   function completes(cand: TricountReviewCandidate) {
     if (chosen.length === 0 || remaining == null || cand.currency !== entry.currency) return false
@@ -456,7 +462,8 @@ function LinkDialog({
                 className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background px-3 py-2"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-foreground">{tx.label}</p>
+                  <p className={tx.complement ? 'text-sm font-medium text-foreground break-words' : 'truncate text-sm font-medium text-foreground'}>{bankLabel(tx)}</p>
+                  <ComplementDetail row={tx} />
                   <p className="text-xs text-muted-foreground">
                     {formatDate(tx.date)} · {tx.accountName}
                   </p>
@@ -472,7 +479,7 @@ function LinkDialog({
                   variant="ghost"
                   size="icon-sm"
                   disabled={busy}
-                  aria-label={t('sync.tricount.links.remove', { label: tx.label })}
+                  aria-label={t('sync.tricount.links.remove', { label: bankLabel(tx) })}
                   onClick={() => setChosen(chosen.filter((other) => other.id !== tx.id))}
                 >
                   <X className="size-3.5" aria-hidden="true" />
@@ -508,9 +515,10 @@ function LinkDialog({
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-foreground">
-                      {cand.merchantLabel || cand.description}
+                    <p className={cand.complement ? 'text-sm font-medium text-foreground break-words' : 'truncate text-sm font-medium text-foreground'}>
+                      {bankLabel(cand)}
                     </p>
+                    <ComplementDetail row={cand} />
                     <p className="text-xs text-muted-foreground">
                       {formatDate(cand.date)} · {cand.accountName} ·{' '}
                       {t('common.labelColon', { label: t('sync.tricount.review.resultingShare') })}{' '}
@@ -675,6 +683,7 @@ function EntriesInspector({
   onStatusFilterChange: (next: TricountEntryStatusFilter) => void
 }) {
   const { t } = useTranslation()
+  const bankLabel = useBankLabel()
   const [searchQuery, setSearchQuery] = useState('')
   const [editedEntry, setEditedEntry] = useState<TricountEntryDetail | null>(null)
   const [gapFilter, setGapFilter] = useState<GapFilter>('all')
@@ -928,8 +937,9 @@ function EntriesInspector({
                       {linked.map((tx) => (
                         <div key={tx.id} className="space-y-1">
                           <p className="text-sm font-medium break-words text-foreground">
-                            {tx.merchantLabel || tx.description}
+                            {bankLabel(tx)}
                           </p>
+                          <ComplementDetail row={tx} />
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                             <span>
                               {formatDate(tx.date)} · {tx.accountName}
@@ -948,7 +958,7 @@ function EntriesInspector({
                                   size="icon-sm"
                                   disabled={busy}
                                   aria-label={t('sync.tricount.links.remove', {
-                                    label: tx.merchantLabel || tx.description,
+                                    label: bankLabel(tx),
                                   })}
                                   onClick={() => void handleRemove(entry.id, tx.id)}
                                 >
@@ -1140,9 +1150,10 @@ function EntriesInspector({
                           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background px-3 py-2"
                         >
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium">
-                              {cand.merchantLabel || cand.description}
+                            <p className={cand.complement ? 'text-sm font-medium break-words' : 'truncate text-sm font-medium'}>
+                              {bankLabel(cand)}
                             </p>
+                            <ComplementDetail row={cand} />
                             <p className="text-xs text-muted-foreground">
                               {formatDate(cand.date)} · {cand.accountName} ·{' '}
                               {t('common.labelColon', {

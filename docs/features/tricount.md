@@ -1,6 +1,6 @@
 # Feature: Tricount connector
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -55,6 +55,32 @@ A purchase a merchant debits twice is found too: two bank debits within 4 days o
 to it within 0.05 EUR, both naming the merchant of the entry.
 
 The best pair must stand out from the next one; otherwise the entry stays in review.
+
+### The Swile complement
+
+When the voucher card cannot pay a whole purchase, Swile takes 50.00 from the linked bank card and
+cancels what it did not need 0 to 10 days later: `Transaction carte : Swile`, then `Annulation de la
+transaction carte du DD/MM/YYYY : Swile`. `tricount/swile.rs` pairs them when they are read: same
+account, one cancellation per charge, never larger than it, on the day the cancellation names (or a
+booking up to 3 days later, but before the cancellation). The ids are never used to order them. Two
+charges of that day with different amounts stay unpaired, as does a charge without a cancellation.
+The pairs are not stored, and the date, amount and label of the bank rows never change.
+
+- **Dialog and suggestions**: the pair is one candidate, under the charge's id, at its net, with both
+  amounts below it. A pair at zero is not offered and cannot be linked.
+- **Links**: linking or removing either row does the same to the other. Totals, the amount left, gaps,
+  shares and shared expenses use the net.
+- **Sync**: in pass 4, a voucher line and a complement that add up to the entry to the cent are linked
+  (`MATCHED_FUZZY`), unless an exact single transaction exists or several pairs fit.
+- **Budget**: a linked pair counts once, for its net, on the day of the charge (`Perimeter::counted`);
+  the cancellation counts for nothing. Unless the member chose its category, the charge takes that of
+  the other leg (the voucher purchase). The link keeps the category it replaced (`V9182`, SQLite
+  `V9028`) and unlinking puts it back. An unlinked pair is left as the bank shows it, so no total changes on its own.
+
+Limits: without a categorized voucher leg the charge keeps its category (a transfer: not counted). The
+transaction lists still show the bank amount of the charge. Analyses outside the Budget section read
+the bank rows as they are. A charge linked alone before this change keeps counting in full until the
+entry is edited and saved.
 
 ### Several transactions for one entry
 
@@ -174,5 +200,6 @@ either, and a new budget account no longer keeps it in `external_account_id`.
 ## Tests
 
 - `backend-rs/src/connectors/tricount/matching.rs`: the rules, pass by pass.
+- `backend-rs/src/connectors/tricount/swile.rs`: how charges and cancellations are paired.
 - `backend-rs/tests/integration/sync/tricount.rs`: the sync through the API, on a synthetic registry.
 - `frontend/src/pages/sync/TricountTab.test.tsx`: the tab.

@@ -2359,7 +2359,8 @@
         "save_other": "Link {{count}} transactions",
         "exactComplement": "Exact complement",
         "complementAction": "Complement",
-        "bankTotal": "Bank total"
+        "bankTotal": "Bank total",
+        "swileComplement": "Swile top-up: {{amount}}"
       },
       "household": {
         "title": "Household Tricounts available",

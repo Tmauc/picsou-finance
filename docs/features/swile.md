@@ -1,6 +1,6 @@
 # Feature: Swile connector
 
-> Last updated: 2026-12-15
+> Last updated: 2026-12-23
 
 ## Context
 
@@ -84,6 +84,11 @@ holder is kept.
   lower-case codes. It never holds another value.
 - The form speaks of an e-mail even if Swile reports another channel, such as an SMS.
 - Passkeys and anti-bot checks are not answered: the member pastes a session token or imports a file.
+
+### The complement taken from a bank card
+
+The charge and its cancellation on the bank account are not Swile operations: the Tricount connector
+pairs them, see [tricount.md](tricount.md#the-swile-complement).
 
 ## Tests
 

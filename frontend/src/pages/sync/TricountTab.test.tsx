@@ -859,4 +859,84 @@ describe('TricountTab', () => {
     expect(screen.getByText('Train tickets')).toBeInTheDocument()
     expect(screen.getByText(/PAIEMENT CB 0412 PICNIC/)).toBeInTheDocument()
   })
+
+  it('shows a Swile charge and its cancellation as one line, and links it under the charge', async () => {
+    const counts = {
+      all: 1, needsReview: 0, matched: 1, coPayerImported: 0, settlement: 0, ignored: 0, gaps: 0,
+    }
+    // Linked before the pair was read: the charge alone, for its full amount.
+    const entry: TricountEntryDetail = {
+      id: 77,
+      externalUuid: 'entry-swile',
+      entryDate: '2026-01-10',
+      entryType: 'NORMAL',
+      description: 'Dinner',
+      payerName: 'Alice',
+      totalAmount: 32,
+      currency: 'EUR',
+      selfShare: 16,
+      otherShare: 16,
+      matchStatus: 'MATCHED_MANUAL',
+      matchedTransactions: [
+        {
+          id: 301,
+          accountId: 2,
+          accountName: 'Bank',
+          date: '2026-01-10',
+          description: 'Transaction carte : Swile',
+          amount: -50,
+          currency: 'EUR',
+        },
+      ],
+      candidates: [],
+    }
+    mocks.candidates = [
+      {
+        transactionId: 301,
+        accountId: 2,
+        accountName: 'Bank',
+        date: '2026-01-10',
+        description: 'Transaction carte : Swile',
+        amount: -7,
+        currency: 'EUR',
+        score: 80,
+        complement: { chargeAmount: 50, refundAmount: 43 },
+        resultingPersonalSharePercent: 50,
+        resultingPersonalAmount: -3.5,
+      },
+    ]
+    mocks.connections = [
+      {
+        id: 7,
+        title: 'Shared Household',
+        currency: 'EUR',
+        selfAlias: 'Alice',
+        autoNeutralizeSettlements: true,
+        matchedCount: 1,
+        coPayerImportedCount: 0,
+        needsReviewCount: 0,
+        settlementCount: 0,
+        ignoredCount: 0,
+      },
+    ]
+    const gapSummary = { ...NONE, tricountAboveBank: NONE, bankAboveTricount: NONE }
+    mocks.entriesByStatus = { MATCHED: { counts, gapSummary, entries: [entry] } }
+    render(<TricountTab />)
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.toggle:1' }))
+    const matchedTab = screen.getByRole('tab', { name: 'sync.tricount.entries.tabMatched:1' })
+    fireEvent.mouseDown(matchedTab)
+    fireEvent.click(matchedTab)
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.remapAction' }))
+    const dialog = screen.getByRole('dialog')
+
+    // The charge is taken off, then offered again with its cancellation.
+    fireEvent.click(within(dialog).getByRole('button', { name: /sync.tricount.links.remove/ }))
+    expect(within(dialog).getByText(/sync\.tricount\.links\.swileComplement/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/50\.00.*−.*43\.00|50,00.*−.*43,00/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sync.tricount.links.add' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'sync.tricount.links.save:1' }))
+    await waitFor(() =>
+      expect(mocks.matchMutateAsync).toHaveBeenCalledWith({ entryId: 77, transactionIds: [301] }),
+    )
+  })
 })

@@ -1776,7 +1776,8 @@
         "save_other": "{{count}} Buchungen verknüpfen",
         "exactComplement": "Genauer Restbetrag",
         "complementAction": "Ergänzen",
-        "bankTotal": "Summe Bank"
+        "bankTotal": "Summe Bank",
+        "swileComplement": "Swile-Zuzahlung: {{amount}}"
       },
       "household": {
         "title": "Verfügbare Tricounts des Haushalts",

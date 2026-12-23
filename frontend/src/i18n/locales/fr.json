@@ -2359,7 +2359,8 @@
         "save_other": "Lier {{count}} transactions",
         "exactComplement": "Complément exact",
         "complementAction": "Complément",
-        "bankTotal": "Total banque"
+        "bankTotal": "Total banque",
+        "swileComplement": "Complément Swile : {{amount}}"
       },
       "household": {
         "title": "Tricounts du foyer disponibles",

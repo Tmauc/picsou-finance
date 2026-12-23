@@ -71,6 +71,8 @@ const V9026_EXCEPTIONAL_INCOME_PAYDAY_SNAP_AND_ANOMALIES: &str =
 
 const V9027_REAL_ESTATE_HOUSING_COSTS: &str =
     include_str!("migrations/V9027__real_estate_housing_costs.sql");
+const V9028_TRICOUNT_LINK_CATEGORY_BEFORE: &str =
+    include_str!("migrations/V9028__tricount_link_category_before.sql");
 
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
@@ -331,6 +333,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "real estate housing costs",
             sql: V9027_REAL_ESTATE_HOUSING_COSTS,
             checksum: sha256_checksum(V9027_REAL_ESTATE_HOUSING_COSTS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "9028",
+            description: "tricount link category before",
+            sql: V9028_TRICOUNT_LINK_CATEGORY_BEFORE,
+            checksum: sha256_checksum(V9028_TRICOUNT_LINK_CATEGORY_BEFORE),
             mode: MigrationMode::Transactional,
         },
     ]

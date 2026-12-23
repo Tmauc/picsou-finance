@@ -727,7 +727,8 @@ pub async fn list_for(
     let mut charges = Vec::with_capacity(rows.len());
     for tx in &rows {
         let prices = &*state.ledger.prices;
-        let amount = repo::amount_in_eur(prices, today, tx.amount, &tx.native_currency).await;
+        let counted = perimeter.counted(tx.id, tx.amount);
+        let amount = repo::amount_in_eur(prices, today, counted, &tx.native_currency).await;
         charges.push(Charge { tx, amount });
     }
 

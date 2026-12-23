@@ -1776,7 +1776,8 @@
         "save_other": "Vincular {{count}} transacciones",
         "exactComplement": "Complemento exacto",
         "complementAction": "Complemento",
-        "bankTotal": "Total banco"
+        "bankTotal": "Total banco",
+        "swileComplement": "Complemento Swile: {{amount}}"
       },
       "household": {
         "title": "Tricounts del hogar disponibles",
