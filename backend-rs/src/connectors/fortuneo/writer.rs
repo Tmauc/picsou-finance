@@ -2,11 +2,9 @@
 //! (DividendReceiptService.Recognition): a recognised dividend row the provider rewrites keeps its
 //! ticker, name and category, since the classifier only revisits recent rows.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashSet;
 
 use crate::db::DbHandle;
-use chrono::NaiveDate;
-use rust_decimal::Decimal;
 
 use crate::ledger::model::{NewTransaction, Transaction, TransactionType};
 use crate::ledger::sync_values::java_is_blank;
@@ -17,9 +15,6 @@ const DIVIDEND_CATEGORY_SLUG: &str = "revenus-capital";
 
 /// The fields a recognition reads and writes, on a stored row or one about to be inserted.
 pub trait RecognisedRow {
-    fn date(&self) -> NaiveDate;
-    fn amount(&self) -> Decimal;
-    fn description(&self) -> &str;
     fn tx_type(&self) -> Option<TransactionType>;
     fn set_tx_type(&mut self, value: Option<TransactionType>);
     fn ticker(&self) -> Option<&str>;
@@ -34,15 +29,6 @@ pub trait RecognisedRow {
 macro_rules! recognised_row {
     ($row:ty) => {
         impl RecognisedRow for $row {
-            fn date(&self) -> NaiveDate {
-                self.date
-            }
-            fn amount(&self) -> Decimal {
-                self.amount
-            }
-            fn description(&self) -> &str {
-                &self.description
-            }
             fn tx_type(&self) -> Option<TransactionType> {
                 self.tx_type
             }
@@ -151,80 +137,10 @@ impl Recognition {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct RowKey {
-    date: NaiveDate,
-    amount: Decimal,
-    description: String,
-}
-
-impl RowKey {
-    fn of(row: &impl RecognisedRow) -> Self {
-        Self {
-            date: row.date(),
-            amount: row.amount().normalize(),
-            description: row.description().to_owned(),
-        }
-    }
-}
-
-/// Recognitions carried by rows an import is about to delete. A re-imported copy has no id to
-/// match on, so it is found again by date, amount and label; each one restores once.
-#[derive(Debug, Default)]
-pub struct Recognitions {
-    by_row: HashMap<RowKey, VecDeque<Recognition>>,
-}
-
-impl Recognitions {
-    pub fn of<'a, R: RecognisedRow + 'a>(deleted: impl IntoIterator<Item = &'a R>) -> Self {
-        let mut recognitions = Self::default();
-        for row in deleted {
-            if let Some(recognition) = Recognition::of(row) {
-                recognitions
-                    .by_row
-                    .entry(RowKey::of(row))
-                    .or_default()
-                    .push_back(recognition);
-            }
-        }
-        recognitions
-    }
-
-    pub fn restore_on(
-        &mut self,
-        copy: &mut impl RecognisedRow,
-        dividend_categories: &HashSet<i64>,
-    ) {
-        if let Some(previous) = self
-            .by_row
-            .get_mut(&RowKey::of(copy))
-            .and_then(VecDeque::pop_front)
-        {
-            previous.restore_on(copy, dividend_categories);
-        }
-    }
-}
-
 /// One row of a full-history reconciliation: a stored row updated in place, or a new one.
 pub enum Upsert {
     Update(Box<Transaction>),
     Insert(Box<NewTransaction>),
-}
-
-/// replaceRecentTransactions: deletes the synced rows from `cutoff` on, then inserts their
-/// replacements, inside the caller's transaction.
-pub async fn replace_recent_transactions(
-    conn: &mut DbHandle<'_>,
-    account_id: i64,
-    cutoff: NaiveDate,
-    replacements: &[NewTransaction],
-    now: chrono::DateTime<chrono::Utc>,
-) -> sqlx::Result<()> {
-    transactions::delete_synced_by_account(&mut *conn, account_id, Some(cutoff)).await?;
-    for row in replacements {
-        transactions::insert(&mut *conn, row, now).await?;
-    }
-    Ok(())
 }
 
 /// reconcileHistory: drops the obsolete rows first, so a replaced row releases its

@@ -163,10 +163,17 @@ The provider response can extend beyond Picsou's former rolling window. Picsou
 therefore reconciles every returned entry. Stable provider IDs are stored as
 external IDs and make repeated imports idempotent.
 
+A provider ID is not stable for life: it changes when Fortuneo renames a fund.
+Before a stored row is dropped, it is matched with an unknown reported one, first
+by date, amount and label, then by date, amount, type, quantity and ticker when
+exactly one row on each side fits. A matched row is updated in place, so its id,
+category, budget flags, share and links stay. Two rows that could each be either
+are not guessed: they are replaced.
+
 When stable IDs are present, reconciliation removes only provider-owned rows in
-the response's observed date span before inserting the new response. Manual
-rows and other providers' rows are preserved. If a future response omits IDs,
-the compatibility path remains bounded to the same recent window for both
+the response's observed date span that match nothing reported. Manual rows and
+other providers' rows are preserved. If a response omits IDs, the compatibility
+path applies the same matching, bounded to the same recent window for both
 deletion and insertion.
 
 An empty response does not clear existing history because the endpoint exposes

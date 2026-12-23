@@ -14,7 +14,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::writer::{self, Recognition, Recognitions, Upsert};
+use super::writer::{self, Recognition, Upsert};
 use crate::AppState;
 use crate::connectors::sidecar::flow::{self, Login};
 use crate::connectors::sidecar::portfolio::{self, PortfolioAccount};
@@ -24,7 +24,9 @@ use crate::connectors::sidecar::{
     SyncJob, SyncStrategy, SyncTemplate,
 };
 use crate::error::{AppError, AppResult};
-use crate::ledger::model::{Account, AccountType, HoldingDraft, NewTransaction, TransactionType};
+use crate::ledger::model::{
+    Account, AccountType, HoldingDraft, NewTransaction, Transaction as StoredRow, TransactionType,
+};
 use crate::ledger::providers::FORTUNEO as PROVIDER;
 use crate::ledger::reconstruct;
 use crate::ledger::sidecar::{SidecarBank, SidecarErrorCode, SourceSyncResult};
@@ -728,9 +730,100 @@ fn new_row(account: &Account, tx: &PreparedTransaction) -> NewTransaction {
     row
 }
 
-/// Reconciles the reported history with the stored one by id. Deletion is bounded to the dates
-/// the response covers, from its oldest entry to today: the feed is authoritative up to now, so a
-/// newer stored row is one the provider stopped showing, while older history stays.
+/// The provider's fields on a stored row. What the member or Picsou added (category, budget flags,
+/// shares, links) stays; a recognised dividend keeps its recognition.
+fn refresh(row: &mut StoredRow, tx: &PreparedTransaction, dividend_categories: &HashSet<i64>) {
+    let recognition = Recognition::of(row);
+    row.external_id.clone_from(&tx.external_id);
+    row.date = tx.date;
+    row.description = description_of(tx);
+    row.amount = tx.amount;
+    row.category.clone_from(&tx.category);
+    row.kind.clone_from(&tx.kind);
+    row.tx_type = tx.tx_type;
+    row.ticker.clone_from(&tx.ticker);
+    row.name = instrument_name_of(tx);
+    row.quantity = tx.quantity;
+    row.price_per_unit = tx.unit_price;
+    row.fees = tx.fees;
+    if let Some(recognition) = recognition {
+        recognition.restore_on(row, dividend_categories);
+    }
+}
+
+/// Whether a stored row can be this reported operation under another label. A dividend Picsou
+/// recognised carries a type and a ticker the provider never sent.
+fn same_operation(row: &StoredRow, tx: &PreparedTransaction) -> bool {
+    let recognised = row.tx_type == Some(TransactionType::Dividend);
+    row.date == tx.date
+        && row.amount == tx.amount
+        && row.quantity == tx.quantity
+        && (row.tx_type == tx.tx_type
+            || (recognised && tx.tx_type == Some(TransactionType::Deposit)))
+        && (row.ticker == tx.ticker || (recognised && tx.ticker.is_none()))
+}
+
+/// Finds the stored row behind each reported operation that no id designates: first the same date,
+/// amount and label, then the only row that can be it under a new label. Each row is used once,
+/// and an ambiguous rename pairs nothing. Returns the rows left over.
+fn pair_rows(
+    mut stored: Vec<StoredRow>,
+    pending: &mut [(&PreparedTransaction, Option<StoredRow>)],
+) -> Vec<StoredRow> {
+    for (tx, found) in pending.iter_mut().filter(|(_, found)| found.is_none()) {
+        if let Some(at) = stored.iter().position(|row| {
+            row.date == tx.date
+                && row.amount == tx.amount
+                && row.description == description_of(tx)
+                && row.quantity == tx.quantity
+                && (row.ticker == tx.ticker || row.ticker.is_none() || tx.ticker.is_none())
+        }) {
+            *found = Some(stored.remove(at));
+        }
+    }
+    let renamed: Vec<(usize, i64)> = pending
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, found))| found.is_none())
+        .filter_map(|(index, (tx, _))| {
+            let mut rows = stored.iter().filter(|row| same_operation(row, tx));
+            let row = rows.next()?;
+            let rivals = pending
+                .iter()
+                .filter(|(other, found)| found.is_none() && same_operation(row, other))
+                .count();
+            (rows.next().is_none() && rivals == 1).then_some((index, row.id))
+        })
+        .collect();
+    for (index, id) in renamed {
+        if let Some(at) = stored.iter().position(|row| row.id == id) {
+            pending[index].1 = Some(stored.remove(at));
+        }
+    }
+    stored
+}
+
+fn upserts_of(
+    account: &Account,
+    pending: Vec<(&PreparedTransaction, Option<StoredRow>)>,
+    dividend_categories: &HashSet<i64>,
+) -> Vec<Upsert> {
+    pending
+        .into_iter()
+        .map(|(tx, found)| match found {
+            Some(mut row) => {
+                refresh(&mut row, tx, dividend_categories);
+                Upsert::Update(Box::new(row))
+            }
+            None => Upsert::Insert(Box::new(new_row(account, tx))),
+        })
+        .collect()
+}
+
+/// Reconciles the reported history with the stored one by id, then by content: an id changes when
+/// Fortuneo renames a fund. Deletion is bounded to the dates the response covers, from its oldest
+/// entry to today: the feed is authoritative up to now, so a newer stored row is one the provider
+/// stopped showing, while older history stays.
 async fn reconcile_full_history(
     conn: &mut DbHandle<'_>,
     account: &Account,
@@ -751,7 +844,7 @@ async fn reconcile_full_history(
     let from = rows.iter().map(|tx| tx.date).min().unwrap_or(today);
     let stored = transactions::find_synced_by_account(&mut *conn, account.id, None).await?;
     let mut stored_by_id = HashMap::new();
-    let mut obsolete = Vec::new();
+    let mut unknown = Vec::new();
     for row in stored {
         if let Some(id) = row.external_id.clone()
             && reported.contains_key(id.as_str())
@@ -760,40 +853,15 @@ async fn reconcile_full_history(
             continue;
         }
         if row.date >= from && row.date <= today {
-            obsolete.push(row);
+            unknown.push(row);
         }
     }
-    // An obsolete row is often the same payment re-sent with an id it lacked before.
-    let mut recognised = Recognitions::of(&obsolete);
-    let mut upserts = Vec::with_capacity(order.len());
-    for id in order {
-        let tx = reported[id];
-        match stored_by_id.remove(id) {
-            None => {
-                let mut row = new_row(account, tx);
-                recognised.restore_on(&mut row, dividend_categories);
-                upserts.push(Upsert::Insert(Box::new(row)));
-            }
-            Some(mut row) => {
-                let recognition = Recognition::of(&row);
-                row.date = tx.date;
-                row.description = description_of(tx);
-                row.amount = tx.amount;
-                row.category.clone_from(&tx.category);
-                row.kind.clone_from(&tx.kind);
-                row.tx_type = tx.tx_type;
-                row.ticker.clone_from(&tx.ticker);
-                row.name = instrument_name_of(tx);
-                row.quantity = tx.quantity;
-                row.price_per_unit = tx.unit_price;
-                row.fees = tx.fees;
-                if let Some(recognition) = recognition {
-                    recognition.restore_on(&mut row, dividend_categories);
-                }
-                upserts.push(Upsert::Update(Box::new(row)));
-            }
-        }
-    }
+    let mut pending: Vec<_> = order
+        .into_iter()
+        .map(|id| (reported[id], stored_by_id.remove(id)))
+        .collect();
+    let obsolete = pair_rows(unknown, &mut pending);
+    let upserts = upserts_of(account, pending, dividend_categories);
     writer::reconcile_history(conn, &obsolete, &upserts, now).await?;
     Ok(())
 }
@@ -809,17 +877,19 @@ async fn replace_recent_transactions(
     dividend_categories: &HashSet<i64>,
 ) -> JobResult<()> {
     let cutoff = today - Days::new(TRANSACTION_WINDOW_DAYS);
-    let replaced =
-        transactions::find_synced_by_account(&mut *conn, account.id, Some(cutoff)).await?;
-    let mut recognised = Recognitions::of(&replaced);
-    let mut to_insert = Vec::new();
-    for tx in rows.iter().filter(|tx| tx.date >= cutoff) {
-        let mut row = new_row(account, tx);
-        row.external_id = None;
-        recognised.restore_on(&mut row, dividend_categories);
-        to_insert.push(row);
-    }
-    writer::replace_recent_transactions(conn, account.id, cutoff, &to_insert, now).await?;
+    let stored = transactions::find_synced_by_account(&mut *conn, account.id, Some(cutoff)).await?;
+    let without_ids: Vec<PreparedTransaction> = rows
+        .iter()
+        .filter(|tx| tx.date >= cutoff)
+        .map(|tx| PreparedTransaction {
+            external_id: None,
+            ..tx.clone()
+        })
+        .collect();
+    let mut pending: Vec<_> = without_ids.iter().map(|tx| (tx, None)).collect();
+    let obsolete = pair_rows(stored, &mut pending);
+    let upserts = upserts_of(account, pending, dividend_categories);
+    writer::reconcile_history(conn, &obsolete, &upserts, now).await?;
     Ok(())
 }
 

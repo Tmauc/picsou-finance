@@ -1270,3 +1270,59 @@ async fn securities_reconstruction_ignores_an_exchange_cancelled_later() {
             .collect::<Vec<_>>()
     );
 }
+
+/// What the member set on the rows, with their ids, in date and id order.
+async fn kept(app: &TestApp) -> Vec<(i64, String, bool, bool, Option<Decimal>)> {
+    picsou::db::query_as(
+        "SELECT id, description, category_manual, budget_neutral, personal_share_percent \
+         FROM \"transaction\" ORDER BY date, id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_renamed_operation_keeps_its_row_and_an_ambiguous_one_does_not() {
+    for ids in [true, false] {
+        let s = Synced::new().await;
+        let today = s.today();
+        let row = |id: &str, ago: u64, label: &str, amount: &str| {
+            tx(ids.then_some(id), &day(today, ago), label, amount)
+        };
+        let first = vec![
+            row("h-old", 10, "FUND OLD NAME", "-100"),
+            row("h-a", 5, "TWIN A", "-7"),
+            row("h-b", 5, "TWIN B", "-7"),
+        ];
+        s.sync(json!([checking("100", first)])).await;
+        picsou::db::query(
+            "UPDATE \"transaction\" SET category_manual = true, budget_neutral = true, \
+             personal_share_percent = 40",
+        )
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+        let before = kept(&s.app).await;
+
+        let second = vec![
+            row("h-new", 10, "FUND NEW NAME", "-100"),
+            row("h-c", 5, "TWIN C", "-7"),
+            row("h-d", 5, "TWIN D", "-7"),
+        ];
+        assert_eq!(
+            s.sync(json!([checking("100", second)])).await["syncStatus"],
+            "SUCCESS"
+        );
+        let after = kept(&s.app).await;
+        assert_eq!(after.len(), 3, "{after:?}");
+        assert_eq!(after[0].0, before[0].0, "updated in place (ids: {ids})");
+        assert_eq!(after[0].1, "FUND NEW NAME");
+        assert!(after[0].2 && after[0].3);
+        assert_eq!(after[0].4.map(|d| d.normalize()), Some(Decimal::from(40)));
+        // Two rows that could each be either: neither is guessed.
+        for twin in &after[1..] {
+            assert!(!twin.2 && twin.4.is_none(), "{twin:?}");
+        }
+    }
+}
