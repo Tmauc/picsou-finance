@@ -288,6 +288,7 @@ async fn do_sync(
     }
     connection::mark_synced(&mut tx, stored.id, state.clock.now()).await?;
     tx.commit().await?;
+    crate::connectors::tricount::cash::reconcile_logged(state, member_id).await;
     tracing::info!(
         "SimpleFIN sync complete for member {member_id}: {} account(s) updated",
         responses.len()

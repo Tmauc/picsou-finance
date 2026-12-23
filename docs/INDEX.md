@@ -111,6 +111,7 @@
 | 2026-12-14 | [Share the scheduled import path for bank connectors](./decisions/2026-12-14-scheduled-sidecars.md) | Active |
 | 2026-12-14 | [Keep a Natixis renewal when plan collection fails](./decisions/2026-12-14-natixis-renewal.md) | Active |
 | 2026-12-16 | [Redesign the interface on Astryx, with Hubot Sans and Libre Franklin](./decisions/2026-12-16-astryx-redesign.md) | Active |
+| 2026-12-23 | [A cash wallet derived by reconciliation](./decisions/2026-12-23-cash-wallet.md) | Active |
 
 ## Feature notes
 
@@ -216,6 +217,7 @@
 | Bricks.co sidecar (`bricks-auth`, Camoufox) | 2026-12-02 | [bricks.md](./features/bricks.md) |
 | La Première Brique connector and sidecar (`premiere-brique-auth`, Camoufox) | 2026-12-14 | [la-premiere-brique.md](./features/la-premiere-brique.md) |
 | Swile connector (meal vouchers, e-mail login with a code) | 2026-12-15 | [swile.md](./features/swile.md) |
+| Cash wallet (withdrawals, cash expenses) | 2026-12-23 | [cash-wallet.md](./features/cash-wallet.md) |
 | Tricount connector (shared expenses, split voucher and card payments) | 2026-12-15 | [tricount.md](./features/tricount.md) |
 | Precious metals (gold bullion and coins) | 2026-11-06 | [precious-metals.md](./features/precious-metals.md) |
 | Ownership shares | 2026-08-10 | [account-ownership-shares.md](./features/account-ownership-shares.md) |

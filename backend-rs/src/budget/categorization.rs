@@ -301,6 +301,8 @@ pub async fn categorize(
         }
     }
     conn.commit().await?;
+    // A withdrawal given an expense category leaves the cash wallet.
+    crate::connectors::tricount::cash::reconcile_logged(&state, member_id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

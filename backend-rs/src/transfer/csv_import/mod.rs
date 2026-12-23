@@ -253,6 +253,7 @@ async fn execute(
     match import_rows(&state, &account, &entry.payload.content, &req).await {
         Ok(result) => {
             store.complete(&token, &entry);
+            crate::connectors::tricount::cash::reconcile_logged(&state, auth.member_id).await;
             Ok((StatusCode::CREATED, axum::Json(result)).into_response())
         }
         Err(e) => {

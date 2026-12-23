@@ -394,7 +394,13 @@
       "debitedOn": "Cargado el",
       "miles": "Millas ganadas este ciclo"
     },
-    "colorSwatch": "Color {{index}}"
+    "colorSwatch": "Color {{index}}",
+    "cashCount": {
+      "action": "Me quedan…",
+      "description": "Indique el efectivo que lleva encima. Una línea de hoy ajusta el saldo.",
+      "amount": "Importe restante (€)",
+      "done": "Saldo ajustado"
+    }
   },
   "analysis": {
     "title": "Análisis",
@@ -1785,6 +1791,15 @@
         "join": "Unirse",
         "joinNamed": "Unirse a {{title}}",
         "full": "Todos los participantes ya están asignados."
+      },
+      "cash": {
+        "paid": "Pagado en efectivo",
+        "received": "Recibido en efectivo",
+        "recorded": "Anotado en la hucha de efectivo",
+        "activate": "Activar la hucha de efectivo",
+        "activated": "La hucha de efectivo está activada",
+        "setupHint": "Siga su efectivo: las retiradas llenan la hucha y los gastos en efectivo salen de ella.",
+        "activateDescription": "Sus retiradas desde su primer gasto de Tricount entran en la hucha y lo que nada explica sale el mismo día: su saldo empieza en 0 €. No se puede deshacer."
       }
     },
     "swile": {

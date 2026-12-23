@@ -1,0 +1,1 @@
+- **A cash wallet.** Withdrawals fill a « Liquide » account, cash expenses leave it, typed by hand or from the Tricount tab (« Paid in cash », « Received in cash »), and « I have left… » adjusts its balance. Money received in a Tricount now shows as positive.

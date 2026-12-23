@@ -421,7 +421,13 @@
       "debitedOn": "Debited on",
       "miles": "Miles earned this cycle"
     },
-    "colorSwatch": "Colour {{index}}"
+    "colorSwatch": "Colour {{index}}",
+    "cashCount": {
+      "action": "I have left…",
+      "description": "Enter the cash you have on you. One line dated today adjusts the balance.",
+      "amount": "Amount left (€)",
+      "done": "Balance adjusted"
+    }
   },
   "analysis": {
     "title": "Analysis",
@@ -2368,6 +2374,15 @@
         "join": "Join",
         "joinNamed": "Join {{title}}",
         "full": "Every participant is already taken."
+      },
+      "cash": {
+        "paid": "Paid in cash",
+        "received": "Received in cash",
+        "recorded": "Recorded in the cash wallet",
+        "activate": "Open the cash wallet",
+        "activated": "The cash wallet is open",
+        "setupHint": "Follow your cash: withdrawals fill the wallet, cash expenses leave it.",
+        "activateDescription": "Your withdrawals since your first Tricount expense go into the wallet, and what nothing explains leaves it the same day: its balance starts at €0. This cannot be undone."
       }
     },
     "swile": {

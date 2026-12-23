@@ -52,6 +52,15 @@ const mocks = vi.hoisted(() => ({
   ignoreMutateAsync: vi.fn(),
   deleteMutateAsync: vi.fn(),
   correctMutateAsync: vi.fn(),
+  cashWallet: undefined as { id: number } | undefined,
+  payInCash: vi.fn(),
+  activateCashWallet: vi.fn(),
+}))
+
+vi.mock('@/features/tricount/cash', () => ({
+  useCashWallet: () => ({ wallet: mocks.cashWallet, isLoaded: true }),
+  usePayInCash: () => ({ mutateAsync: mocks.payInCash, isPending: false }),
+  useActivateCashWallet: () => ({ mutateAsync: mocks.activateCashWallet, isPending: false }),
 }))
 
 vi.mock('react-i18next', () => ({
@@ -162,6 +171,34 @@ describe('TricountTab', () => {
     mocks.unlinkMutateAsync.mockReset().mockResolvedValue(undefined)
     mocks.ignoreMutateAsync.mockReset().mockResolvedValue(undefined)
     mocks.deleteMutateAsync.mockReset().mockResolvedValue(undefined)
+    mocks.cashWallet = undefined
+    mocks.payInCash.mockReset().mockResolvedValue(undefined)
+    mocks.activateCashWallet.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('shows money received as positive and records it in the cash wallet', async () => {
+    mocks.cashWallet = { id: 9 }
+    mocks.connections = [{
+      id: 1, title: 'Home', currency: 'EUR', selfAlias: 'Alice', autoNeutralizeSettlements: true,
+      matchedCount: 0, coPayerImportedCount: 0, needsReviewCount: 1, settlementCount: 0, ignoredCount: 0,
+    }]
+    mocks.entriesByStatus.NEEDS_REVIEW = {
+      counts: { all: 1, needsReview: 1, matched: 0, coPayerImported: 0, settlement: 0, ignored: 0, gaps: 0 },
+      gapSummary: NO_GAPS,
+      entries: [{
+        id: 41, externalUuid: 'sale', entryDate: '2026-01-10', entryType: 'INCOME',
+        description: 'Sofa sold', payerName: 'Alice', totalAmount: 50, currency: 'EUR',
+        selfShare: 25, otherShare: 25, matchStatus: 'NEEDS_REVIEW', matchedTransactions: [],
+        candidates: [],
+      }],
+    }
+    render(<TricountTab />)
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.entries.toggle:1' }))
+
+    const amount = await screen.findByText((text) => text.includes('50'))
+    expect(amount.textContent).not.toMatch(/[-−]/)
+    fireEvent.click(screen.getByRole('button', { name: 'sync.tricount.cash.received' }))
+    await waitFor(() => expect(mocks.payInCash).toHaveBeenCalledWith(41))
   })
 
   it('joins a household Tricount under the chosen name, without any link', () => {

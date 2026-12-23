@@ -347,7 +347,7 @@ const REF_PREFIXES: &[&str] = &[
     "fr", "x", "n",
 ];
 
-fn ascii_tokens(input: &str) -> Vec<String> {
+pub(crate) fn ascii_tokens(input: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     for ch in input.nfd() {

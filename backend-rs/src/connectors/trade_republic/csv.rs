@@ -155,6 +155,7 @@ pub async fn import_transactions_csv(
     accounts::get_or_throw(&mut tx, account_id, member_id).await?;
     let result = import_transactions(state, &mut tx.as_handle(), csv, member_id).await?;
     tx.commit().await?;
+    crate::connectors::tricount::cash::reconcile_logged(state, member_id).await;
     Ok(result)
 }
 

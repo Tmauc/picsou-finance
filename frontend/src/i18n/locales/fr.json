@@ -421,7 +421,13 @@
       "debitedOn": "Prélevé le",
       "miles": "Miles gagnés ce cycle"
     },
-    "colorSwatch": "Couleur {{index}}"
+    "colorSwatch": "Couleur {{index}}",
+    "cashCount": {
+      "action": "Il me reste…",
+      "description": "Indiquez l’argent liquide que vous avez sur vous. Une ligne du jour ajuste le solde.",
+      "amount": "Montant restant (€)",
+      "done": "Solde ajusté"
+    }
   },
   "analysis": {
     "title": "Analyse",
@@ -2368,6 +2374,15 @@
         "join": "Rejoindre",
         "joinNamed": "Rejoindre {{title}}",
         "full": "Tous les participants sont déjà pris."
+      },
+      "cash": {
+        "paid": "Payé en liquide",
+        "received": "Reçu en liquide",
+        "recorded": "Noté dans la tirelire Liquide",
+        "activate": "Activer la tirelire Liquide",
+        "activated": "La tirelire Liquide est activée",
+        "setupHint": "Suivez votre argent liquide : vos retraits alimentent la tirelire, vos dépenses en liquide en sortent.",
+        "activateDescription": "Vos retraits depuis votre première dépense Tricount entrent dans la tirelire et ce que rien n’explique en ressort le même jour : son solde démarre à 0 €. Cette activation ne s’annule pas."
       }
     },
     "swile": {

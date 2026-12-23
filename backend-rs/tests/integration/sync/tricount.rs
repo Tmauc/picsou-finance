@@ -15,25 +15,25 @@ use crate::writer_free::{Slow, stays_writable_while};
 
 const PUBLIC_KEY: &str = "SyntheticKey12345";
 
-fn d(s: &str) -> Decimal {
+pub(super) fn d(s: &str) -> Decimal {
     s.parse().unwrap()
 }
 
-fn day(s: &str) -> NaiveDate {
+pub(super) fn day(s: &str) -> NaiveDate {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
 }
 
-fn epoch() -> DateTime<Utc> {
+pub(super) fn epoch() -> DateTime<Utc> {
     DateTime::from_timestamp(1_768_435_200, 0).unwrap()
 }
 
-fn num(v: &Value) -> String {
+pub(super) fn num(v: &Value) -> String {
     v.as_str()
         .map(str::to_owned)
         .unwrap_or_else(|| v.to_string())
 }
 
-async fn mount_tricount_mocks(server: &MockServer, registry_body: Value) {
+pub(super) async fn mount_tricount_mocks(server: &MockServer, registry_body: Value) {
     Mock::given(method("POST"))
         .and(path("/v1/session-registry-installation"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -1603,7 +1603,7 @@ async fn tricount_pass4_links_a_meal_voucher_and_its_bank_complement() {
 }
 
 /// One registry entry between Alice and Partner: who paid (or received) it, and each one's part.
-fn shared_entry(
+pub(super) fn shared_entry(
     [uuid, kind, payer, date]: [&str; 4],
     total: &str,
     [alice, partner]: [&str; 2],
@@ -1624,7 +1624,7 @@ fn shared_entry(
     } })
 }
 
-fn registry_of(entries: Vec<Value>) -> Value {
+pub(super) fn registry_of(entries: Vec<Value>) -> Value {
     json!({ "Response": [{ "Registry": {
         "title": "Flat",
         "currency": "EUR",
@@ -1634,7 +1634,7 @@ fn registry_of(entries: Vec<Value>) -> Value {
 }
 
 /// Alice's bank account with these transactions (date, label, amount).
-async fn insert_bank_account(
+pub(super) async fn insert_bank_account(
     app: &TestApp,
     alice_id: i64,
     rows: &[(&str, &str, &str)],

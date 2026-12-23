@@ -488,6 +488,7 @@ pub async fn confirm_sync(
         apply_post_sync_session_state(state, &mut tx.as_handle(), member_id, remembered).await?;
     }
     tx.commit().await?;
+    crate::connectors::tricount::cash::reconcile_logged(state, member_id).await;
     crate::ledger::transfers::after_import(
         &state.db,
         &*state.ledger.dividends,
@@ -1252,6 +1253,7 @@ async fn unattended_sync(state: &AppState, member_id: i64) -> Result<(), JobErro
     apply_post_sync_session_state(state, &mut tx.as_handle(), member_id, Some(&credentials))
         .await?;
     tx.commit().await?;
+    crate::connectors::tricount::cash::reconcile_logged(state, member_id).await;
     crate::ledger::transfers::after_import(
         &state.db,
         &*state.ledger.dividends,

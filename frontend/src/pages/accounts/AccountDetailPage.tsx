@@ -24,6 +24,8 @@ import { PositionsByProduct } from '@/components/shared/PositionsByProduct'
 import { RealizedPnlSection } from '@/components/shared/RealizedPnlSection'
 import { TransactionsList } from '@/components/shared/TransactionsList'
 import { AddTransactionModal } from '@/components/shared/AddTransactionModal'
+import { isCashWallet } from '@/lib/cash-wallet'
+import { CashCountButton } from './CashCountButton'
 import { AccountForm, type AccountFormData } from '@/components/shared/AccountForm'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { ImportTransactionsModal } from '@/components/shared/ImportTransactionsModal'
@@ -411,6 +413,7 @@ export function AccountDetailPage() {
                   {t('import.importCsv')}
                 </Button>
               )}
+              {account && isCashWallet(account) && <CashCountButton />}
               <Button size="sm" variant="outline" onClick={() => setShowAddTx(true)}>
                 + {t('common.add')}
               </Button>
@@ -718,6 +721,7 @@ export function AccountDetailPage() {
           onOpenChange={setShowAddTx}
           accountId={account.id}
           accountType={account.type}
+          defaultDirection={isCashWallet(account) ? 'withdrawal' : undefined}
           onSubmit={async (data) => { await addTxMutation.mutateAsync(data) }}
           isLoading={addTxMutation.isPending}
         />

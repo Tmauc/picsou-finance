@@ -27,6 +27,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ComplementDetail } from './TricountBankLabel'
+import { CashButton, CashWalletSetup } from './TricountCash'
 import { useBankLabel } from './use-bank-label'
 import {
   Dialog,
@@ -772,6 +773,7 @@ function EntriesInspector({
 
   return (
     <div className="space-y-3 pt-2">
+      <CashWalletSetup />
       {/* Filter tabs + search */}
       <div className="space-y-2.5">
         <ScrollStrip activeKey={statusFilter}>
@@ -877,7 +879,9 @@ function EntriesInspector({
               ? isOutgoingSettlement
                 ? -entry.totalAmount
                 : entry.totalAmount
-              : -entry.totalAmount
+              : entry.entryType === 'INCOME'
+                ? entry.totalAmount
+                : -entry.totalAmount
 
             if (isMatched) {
               const linked = entry.matchedTransactions
@@ -1004,6 +1008,7 @@ function EntriesInspector({
                         {t('sync.tricount.corrections.action')}
                       </Button>
                     )}
+                    <CashButton entry={entry} disabled={busy} />
                     <Button
                       type="button"
                       variant="outline"
@@ -1095,6 +1100,7 @@ function EntriesInspector({
                         {t('sync.tricount.breakdown.viewAction')}
                       </Button>
                     )}
+                    {isPending && <CashButton entry={entry} disabled={busy} />}
                     {isPending && (
                       <>
                         <Button

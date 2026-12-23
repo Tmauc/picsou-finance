@@ -240,7 +240,7 @@ async fn link_session(
     requisition.last_synced_at = Some(now);
     requisitions::save(&mut tx, &requisition, now).await?;
     tx.commit().await?;
-    detect_recurring(state, requisition.member_id).await;
+    after_upsert(state, requisition.member_id).await;
     tracing::info!(
         "Completed Enable Banking sync for {}: {} accounts linked",
         requisition.institution_name.as_deref().unwrap_or("null"),
@@ -331,7 +331,7 @@ async fn retry_sync_inner(
     req.last_synced_at = Some(now);
     requisitions::save(&mut tx, &req, now).await?;
     tx.commit().await?;
-    detect_recurring(state, member_id).await;
+    after_upsert(state, member_id).await;
     tracing::info!(
         "Retry sync OK for {}: {} accounts linked",
         req.institution_name.as_deref().unwrap_or("null"),
@@ -521,7 +521,7 @@ async fn resync_one_inner(state: &AppState, req: &mut Requisition) -> Result<usi
     req.last_synced_at = Some(now);
     requisitions::save(&mut tx, req, now).await?;
     tx.commit().await?;
-    detect_recurring(state, req.member_id).await;
+    after_upsert(state, req.member_id).await;
     tracing::info!(
         "Auto-resync OK for {}: {} accounts",
         req.institution_name.as_deref().unwrap_or("null"),
@@ -643,7 +643,7 @@ async fn resync_latest(
     req.last_synced_at = Some(now);
     requisitions::save(&mut tx, &req, now).await?;
     tx.commit().await?;
-    detect_recurring(state, member_id).await;
+    after_upsert(state, member_id).await;
     tracing::info!(
         "Refreshed {} accounts for {}",
         responses.accounts.len(),
@@ -674,7 +674,9 @@ fn mark_retryable_if_empty(req: &mut Requisition, data: &[AccountData], operatio
     true
 }
 
-async fn detect_recurring(state: &AppState, member_id: i64) {
+/// What follows every write of bank rows, a sync started by hand included.
+async fn after_upsert(state: &AppState, member_id: i64) {
+    crate::connectors::tricount::cash::reconcile_logged(state, member_id).await;
     let detection = &state.sync.enable_banking.recurring;
     if let Err(e) = detection
         .detect(state, member_id, state.clock.today())

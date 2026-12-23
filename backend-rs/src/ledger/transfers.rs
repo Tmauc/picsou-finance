@@ -22,6 +22,7 @@ use super::model::{Account, AccountType, CategoryKind, Transaction, TransactionT
 use super::transactions;
 use crate::budget::anomalies;
 use crate::connectors::swile;
+use crate::connectors::tricount::cash;
 use crate::db::{AsDbHandle, Db, DbExec};
 use crate::error::AppResult;
 
@@ -80,11 +81,14 @@ async fn pair_between(
         .filter(|a| a.provider.as_deref() == Some(swile::SOURCE))
         .map(|a| a.id)
         .collect();
+    // Neither the cash wallet nor a withdrawal it took in is half of a transfer.
+    let (wallet, withdrawn) = cash::converted(&mut tx.as_handle(), member_id).await?;
     // A loan repayment is budgeted as an expense, and peer loans book their own transfer.
     let owners: HashMap<i64, i64> = readable
         .into_iter()
         .filter(|a| {
             a.is_displayed()
+                && Some(a.id) != wallet
                 && (a.member_id == member_id || joint.contains_key(&a.id))
                 && !matches!(a.account_type, AccountType::Loan | AccountType::PeerLoan)
         })
@@ -99,7 +103,11 @@ async fn pair_between(
         transactions::find_by_accounts_between(&mut tx, &account_ids, from - gap, to + gap)
             .await?
             .into_iter()
-            .filter(|leg| is_candidate(leg) && !is_voucher_spending(leg, &vouchers))
+            .filter(|leg| {
+                is_candidate(leg)
+                    && !is_voucher_spending(leg, &vouchers)
+                    && !withdrawn.contains(&leg.id)
+            })
             .collect();
     let in_window = |leg: &Transaction| leg.date >= from && leg.date <= to;
     let mut paired: BTreeSet<usize> = unique_pairs(&legs)

@@ -8,6 +8,8 @@ A member who pays a shared expense sees the whole amount leave their account. Th
 reads a shared Tricount, finds the bank transaction behind each entry the member paid, and sets the
 part that is really theirs (`transaction.personal_share_percent`), so budgets count only that part.
 
+An expense paid in cash goes through the [cash wallet](./cash-wallet.md), which owns the row it links.
+
 ## How it works
 
 `backend-rs/src/connectors/tricount/`: `client.rs` reads the public registry and

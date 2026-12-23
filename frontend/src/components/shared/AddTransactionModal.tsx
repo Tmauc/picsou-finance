@@ -30,6 +30,8 @@ interface AddTransactionModalProps {
   onSubmit: (data: TransactionRequest) => Promise<void>
   isLoading?: boolean
   initialValues?: InitialValues
+  /** The side a new cash line starts on. */
+  defaultDirection?: 'deposit' | 'withdrawal'
 }
 
 export function AddTransactionModal({ open, onOpenChange, initialValues, ...rest }: AddTransactionModalProps) {
@@ -64,9 +66,10 @@ interface TransactionFormProps {
   onSubmit: (data: TransactionRequest) => Promise<void>
   isLoading?: boolean
   initialValues?: InitialValues
+  defaultDirection?: 'deposit' | 'withdrawal'
 }
 
-function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoading, initialValues }: TransactionFormProps) {
+function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoading, initialValues, defaultDirection = 'deposit' }: TransactionFormProps) {
   const { t, i18n } = useTranslation()
   const locale = localeFromLanguage(i18n.resolvedLanguage ?? i18n.language)
   const isInvestmentTx = initialValues?.txType === 'BUY' || initialValues?.txType === 'SELL'
@@ -89,7 +92,7 @@ function TransactionForm({ onOpenChange, accountId, accountType, onSubmit, isLoa
 
   // Cash fields
   const [txDirection, setTxDirection] = useState<'deposit' | 'withdrawal'>(() =>
-    !isInvestmentTx && initialValues?.amount != null && Number(initialValues.amount) < 0 ? 'withdrawal' : 'deposit'
+    !isInvestmentTx && initialValues?.amount != null && Number(initialValues.amount) < 0 ? 'withdrawal' : defaultDirection
   )
   const [cashAmount, setCashAmount] = useState(() =>
     !isInvestmentTx && initialValues?.amount != null ? String(Math.abs(Number(initialValues.amount))) : ''

@@ -1322,6 +1322,7 @@ pub async fn add_transaction(
     )
     .await?;
     tx.commit().await?;
+    crate::connectors::tricount::cash::reconcile_logged(&state, auth.member_id).await;
     Ok((StatusCode::CREATED, axum::Json(response)))
 }
 
@@ -1350,6 +1351,7 @@ pub async fn update_transaction(
     )
     .await?;
     tx.commit().await?;
+    crate::connectors::tricount::cash::reconcile_logged(&state, auth.member_id).await;
     Ok(axum::Json(response))
 }
 
@@ -1374,5 +1376,6 @@ pub async fn delete_transaction(
     )
     .await?;
     tx.commit().await?;
+    crate::connectors::tricount::cash::reconcile_logged(&state, auth.member_id).await;
     Ok(StatusCode::NO_CONTENT)
 }

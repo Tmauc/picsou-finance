@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::repo::{amount_in_eur, effective_share, weigh_eur};
 use crate::AppState;
-use crate::connectors::tricount::swile;
+use crate::connectors::tricount::{cash, swile};
 use crate::db::Db;
 use crate::ledger::access;
 use crate::ledger::category_bridge::CategoryBridge;
@@ -101,7 +101,11 @@ impl Perimeter {
     pub async fn load(db: &Db, member_id: i64, lens: Lens) -> sqlx::Result<Self> {
         let mut conn = db.pool_handle();
         let mut accounts = access::readable_accounts(&mut conn, member_id).await?;
-        accounts.retain(|a| a.is_displayed() && (lens.off_net_worth || !a.exclude_from_net_worth));
+        // The cash wallet counts whatever the switch says: its withdrawals left the bank.
+        accounts.retain(|a| {
+            a.is_displayed()
+                && (lens.off_net_worth || !a.exclude_from_net_worth || cash::is_wallet(a))
+        });
         let mut shares = access::shares_for(&mut conn, &accounts, member_id).await?;
         let mut co_payer_totals = HashMap::new();
         match lens.scope {

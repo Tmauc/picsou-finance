@@ -96,6 +96,8 @@ pub async fn resync_for_user(
 }
 
 async fn after_import(state: &AppState, member_id: i64) {
+    // Before the pairing: a withdrawal taken into the cash wallet is no transfer leg.
+    crate::connectors::tricount::cash::reconcile_logged(state, member_id).await;
     transfers::after_import(
         &state.db,
         &*state.ledger.dividends,

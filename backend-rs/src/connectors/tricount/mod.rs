@@ -1,6 +1,7 @@
 //! Native pure-HTTP Tricount connector: preview, connect, 4-pass bank matching,
 //! co-payer budget-only account sync, manual review queue, and settlement neutralization.
 
+pub mod cash;
 pub mod client;
 pub mod matching;
 pub mod swile;
@@ -69,6 +70,9 @@ pub fn register(routes: &mut Routes) {
             entry_candidates,
         )
         .post("/api/tricount/entries/{entryId}/match", manual_match_entry)
+        .post("/api/tricount/entries/{entryId}/cash", cash::pay_in_cash)
+        .post("/api/cash-wallet", cash::activate)
+        .post("/api/cash-wallet/count", cash::count)
         .post(
             "/api/tricount/entries/{entryId}/transactions",
             add_entry_transactions,
@@ -1232,6 +1236,7 @@ async fn load_eligible_candidates(
     let owned = accounts::find_visible_by_member(&mut *conn, member_id).await?;
     let shares = access::shares_for(&mut *conn, &owned, member_id).await?;
 
+    let (wallet, credited) = cash::converted(conn, member_id).await?;
     let mut account_names: HashMap<i64, String> = HashMap::new();
     let mut split_legs: HashMap<i64, SplitLeg> = HashMap::new();
     let mut eligible_account_ids: Vec<i64> = Vec::new();
@@ -1247,8 +1252,9 @@ async fn load_eligible_candidates(
         if share < Decimal::ONE_HUNDRED {
             continue;
         }
-        // Another Tricount's budget account holds what co-payers paid: no voucher there.
-        if acct.exclude_from_net_worth {
+        // Another Tricount's budget account holds what co-payers paid: no voucher there. The cash
+        // wallet is left out of the net worth without being one either.
+        if acct.exclude_from_net_worth && !cash::is_wallet(&acct) {
             if acct.provider.as_deref() != Some(TRICOUNT_PROVIDER) {
                 split_legs.insert(acct.id, SplitLeg::Voucher);
             }
@@ -1289,7 +1295,11 @@ async fn load_eligible_candidates(
         if tx.amount.is_zero() {
             continue;
         }
-        if already_linked_tx_ids.contains(&tx.id) {
+        if already_linked_tx_ids.contains(&tx.id) || credited.contains(&tx.id) {
+            continue;
+        }
+        // The wallet's computed rows are no payment: only what the member typed there is.
+        if Some(tx.account_id) == wallet && !tx.is_manual {
             continue;
         }
         // A pair is one candidate, under its charge, for what it really cost.
@@ -1347,7 +1357,7 @@ async fn load_settlement_candidates(
     let owned = accounts::find_visible_by_member(&mut *conn, member_id).await?;
     let acct_ids: Vec<i64> = owned
         .into_iter()
-        .filter(|a| Some(a.id) != exclude_account_id)
+        .filter(|a| Some(a.id) != exclude_account_id && !cash::is_wallet(a))
         .map(|a| a.id)
         .collect();
     if acct_ids.is_empty() {
@@ -1744,7 +1754,7 @@ async fn apply_registry_sync(
     let linked_tx_ids: HashSet<i64> = links.values().flatten().copied().collect();
     let rejected = rejections_of_member(&mut read_conn, conn_row.member_id).await?;
 
-    let candidates = load_eligible_candidates(
+    let mut candidates = load_eligible_candidates(
         &mut read_conn,
         prices,
         today,
@@ -1753,6 +1763,22 @@ async fn apply_registry_sync(
         &linked_tx_ids,
     )
     .await?;
+    // Nothing is linked to the cash wallet by itself.
+    let (wallet, _) = cash::converted(&mut read_conn, conn_row.member_id).await?;
+    candidates.retain(|c| Some(c.account_id) != wallet);
+    // An outflow left by a connection since removed: its entry takes it back.
+    let cash_outflows: HashMap<String, i64> = match wallet {
+        Some(wallet) => db::query_as::<(String, i64)>(
+            "SELECT external_id, id FROM \"transaction\" \
+             WHERE account_id = $1 AND external_id LIKE 'tri:%'",
+        )
+        .bind(wallet)
+        .fetch_all(&mut read_conn)
+        .await?
+        .into_iter()
+        .collect(),
+        None => HashMap::new(),
+    };
 
     // Load unlinked candidate bank transfers for settlement neutralization (both inflows and outflows).
     let settlement_candidates: Vec<SettlementCandidate> = if conn_row.auto_neutralize_settlements {
@@ -2065,6 +2091,24 @@ async fn apply_registry_sync(
             continue;
         }
 
+        let key = format!("tri:{}:{}", conn_row.public_key, entry.external_uuid);
+        if let Some(&outflow) = cash_outflows.get(&key)
+            && linked.is_empty()
+            && existing.is_none_or(|prev| prev.match_status != "IGNORED")
+        {
+            upsert_entry(
+                &mut tx,
+                conn_row.id,
+                entry,
+                "MATCHED_MANUAL",
+                &[outflow],
+                Some(100),
+                now,
+            )
+            .await?;
+            continue;
+        }
+
         // Preserve IGNORED, and a manual link whose transaction is gone, across re-syncs.
         if let Some(prev) = existing
             && (prev.match_status == "MATCHED_MANUAL" || prev.match_status == "IGNORED")
@@ -2265,6 +2309,7 @@ async fn apply_registry_sync(
     };
 
     tx.commit().await?;
+    cash::reconcile_logged(state, conn_row.member_id).await;
 
     Ok(SyncSummaryDto {
         connection: dto,
@@ -3196,6 +3241,7 @@ async fn relink(
         )));
     }
 
+    let (wallet, credited) = cash::converted(&mut conn, member_id).await?;
     for tx_id in wanted.iter().filter(|id| !old.contains(id)) {
         let bank_tx = transactions::find_by_id_and_member(&mut conn, *tx_id, member_id)
             .await?
@@ -3204,6 +3250,11 @@ async fn relink(
             return Err(AppError::BadRequest(
                 "Cannot link a self-paid Tricount entry to the Tricount co-payer account"
                     .to_owned(),
+            ));
+        }
+        if credited.contains(tx_id) || (Some(bank_tx.account_id) == wallet && !bank_tx.is_manual) {
+            return Err(AppError::BadRequest(
+                "This withdrawal is in the cash wallet: use « Paid in cash »".to_owned(),
             ));
         }
         let pair = pairs.iter().find(|p| p.holds(*tx_id));
@@ -3294,6 +3345,7 @@ async fn relink(
     .await?;
 
     tx.commit().await?;
+    cash::reconcile_logged(state, member_id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -3520,6 +3572,7 @@ async fn store_correction(
         set_link_share(&mut tx, leg.id, share).await?;
     }
     tx.commit().await?;
+    cash::reconcile_logged(state, connection.member_id).await;
 
     Ok(CorrectionDto {
         entry_id: entry.id,

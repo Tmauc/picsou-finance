@@ -15,6 +15,7 @@ use super::meta::detach_scpi_funds;
 use super::seams::{ConnectionKind, ConnectionRef, RemovalLock};
 use crate::AppState;
 use crate::auth::Auth;
+use crate::connectors::tricount::cash;
 use crate::db::{self, AsDbHandle, DbExec, DbHandle};
 use crate::error::{AppError, AppResult};
 use crate::http::json::Path;
@@ -307,6 +308,19 @@ pub async fn delete_account_with_impact(
             }
             break (tx, account, links, connection);
         };
+    if cash::is_wallet(&account)
+        && crate::db::query_scalar::<bool>(
+            "SELECT EXISTS(SELECT 1 FROM \"transaction\" WHERE account_id = $1)",
+        )
+        .bind(account.id)
+        .fetch_one(&mut tx)
+        .await?
+    {
+        return Err(AppError::status(
+            StatusCode::CONFLICT,
+            "The cash wallet still holds transactions: it cannot be deleted",
+        ));
+    }
     let locked = match connection.as_ref().map(|c| c.kind) {
         Some(ConnectionKind::Corum) => Some(LockedConnection::Corum),
         Some(ConnectionKind::Louve) => Some(LockedConnection::Louve),
@@ -371,6 +385,8 @@ pub async fn delete_account_with_impact(
     }
     tx.commit().await?;
     drop(removal_lock);
+    // The withdrawals of the account leave the cash wallet with it.
+    cash::reconcile_logged(state, member_id).await;
     if let Some(run) = after_commit {
         run();
     }
@@ -523,6 +539,7 @@ pub async fn restore_account(
     }
     let account = super::scale::fixed(accounts::get_or_throw(&mut tx, id, auth.member_id).await?);
     tx.commit().await?;
+    cash::reconcile_logged(&state, auth.member_id).await;
     let response = super::service::viewer_response(
         &state,
         &mut state.db.pool_handle(),

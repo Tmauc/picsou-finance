@@ -394,7 +394,13 @@
       "debitedOn": "Abgebucht am",
       "miles": "In diesem Zeitraum gesammelte Meilen"
     },
-    "colorSwatch": "Farbe {{index}}"
+    "colorSwatch": "Farbe {{index}}",
+    "cashCount": {
+      "action": "Mir bleiben …",
+      "description": "Geben Sie das Bargeld an, das Sie bei sich haben. Eine Zeile von heute passt den Saldo an.",
+      "amount": "Restbetrag (€)",
+      "done": "Saldo angepasst"
+    }
   },
   "analysis": {
     "title": "Analyse",
@@ -1785,6 +1791,15 @@
         "join": "Beitreten",
         "joinNamed": "{{title}} beitreten",
         "full": "Alle Teilnehmer sind bereits vergeben."
+      },
+      "cash": {
+        "paid": "Bar bezahlt",
+        "received": "Bar erhalten",
+        "recorded": "In der Bargeldkasse vermerkt",
+        "activate": "Bargeldkasse aktivieren",
+        "activated": "Die Bargeldkasse ist aktiv",
+        "setupHint": "Behalten Sie Ihr Bargeld im Blick: Abhebungen füllen die Kasse, Barausgaben leeren sie.",
+        "activateDescription": "Ihre Abhebungen seit Ihrer ersten Tricount-Ausgabe kommen in die Kasse, und was nichts erklärt, geht am selben Tag wieder hinaus: Der Saldo beginnt bei 0 €. Das lässt sich nicht rückgängig machen."
       }
     },
     "swile": {

@@ -655,6 +655,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                     self.strategy.describe(&prepared)
                 );
                 self.strategy.after_commit(state, &job, &prepared).await;
+                crate::connectors::tricount::cash::reconcile_logged(state, job.member_id).await;
                 crate::ledger::transfers::after_import(
                     &state.db,
                     &*state.ledger.dividends,
