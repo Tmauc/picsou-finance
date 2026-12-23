@@ -79,7 +79,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
   },
   {
     id: 'tricount',
-    upstream: [null, null, null, null, null, null, null, null, null, null],
+    upstream: [null, null, null, null, null, null, null, null, null, null, null],
     title: { fr: 'Tricount', en: 'Tricount', de: 'Tricount', es: 'Tricount' },
     items: {
       fr: [
@@ -93,6 +93,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Écarts de montant entre Tricount et la banque, triés entre ceux à vérifier et les achats partagés en partie.',
         'Un écart se corrige directement sur Tricount, un par un ou tous ceux sous un seuil, après un aperçu de ce qui change.',
         'Un Tricount déjà connecté par votre partenaire se rejoint en un clic : choisissez votre nom, sans recopier le lien.',
+        'Le complément Swile débité sur votre carte bancaire compte pour son coût réel : prélèvement et remboursement forment une seule ligne.',
       ],
       en: [
         'Connect with a sharing link, no password needed.',
@@ -105,6 +106,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Amount gaps between Tricount and the bank, sorted into those to check and purchases shared in part.',
         'A gap can be corrected right on Tricount, one at a time or all those under a limit, after a preview of what changes.',
         'Join in one click a Tricount your partner already connected: pick your name, no link to copy.',
+        'The Swile top-up taken from your bank card counts for what it cost: the charge and its cancellation are one line.',
       ],
       de: [
         'Verbindung über einen Freigabelink, ohne Passwort.',
@@ -117,6 +119,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Abweichungen zwischen Tricount und der Bank, getrennt nach zu prüfenden Beträgen und nur teilweise geteilten Einkäufen.',
         'Eine Abweichung lässt sich direkt auf Tricount korrigieren, einzeln oder alle unter einer Grenze, nach einer Vorschau der Änderungen.',
         'Einem Tricount, den Ihr Partner bereits verbunden hat, mit einem Klick beitreten: Namen wählen, ohne Link.',
+        'Die von Ihrer Bankkarte abgebuchte Swile-Zuzahlung zählt mit ihren tatsächlichen Kosten: Abbuchung und Storno sind eine Zeile.',
       ],
       es: [
         'Conexión con un enlace para compartir, sin contraseña.',
@@ -129,6 +132,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Diferencias entre Tricount y el banco, separadas entre las que hay que revisar y las compras compartidas en parte.',
         'Una diferencia se corrige directamente en Tricount, de una en una o todas las que no superen un límite, tras ver qué cambia.',
         'Unirse con un clic a un Tricount que su pareja ya conectó: elija su nombre, sin copiar el enlace.',
+        'El complemento Swile cargado a su tarjeta bancaria cuenta por su coste real: el cargo y su anulación son una sola línea.',
       ],
     },
   },
@@ -326,7 +330,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
   },
   {
     id: 'fixes',
-    upstream: [1280, 1268, 1058, 1272, 1284],
+    upstream: [1280, 1268, 1058, 1272, 1284, null],
     title: {
       fr: 'Corrections',
       en: 'Fixes',
@@ -340,6 +344,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'La période Tout montre l’historique entier des comptes et des objectifs.',
         'La barre de navigation reste collée en bas de l’écran sur iPhone.',
         'Un remboursement vient en déduction de sa catégorie de dépense.',
+        'Une opération Fortuneo renommée par la banque est mise à jour sur place : sa catégorie, sa part et ses liens restent.',
       ],
       en: [
         'Enable Banking transactions follow your category rules as soon as they are imported.',
@@ -347,6 +352,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'The All period shows the full history of accounts and goals.',
         'The navigation bar stays at the bottom of the screen on iPhone.',
         'A refund is deducted from its expense category.',
+        'A Fortuneo operation the bank renames is updated in place: its category, share and links stay.',
       ],
       de: [
         'Enable-Banking-Buchungen folgen Ihren Kategorieregeln schon beim Import.',
@@ -354,6 +360,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'Der Zeitraum Alles zeigt den ganzen Verlauf von Konten und Zielen.',
         'Die Navigationsleiste bleibt auf dem iPhone am unteren Bildschirmrand.',
         'Eine Erstattung wird von ihrer Ausgabenkategorie abgezogen.',
+        'Ein von Fortuneo umbenannter Vorgang wird an Ort und Stelle aktualisiert: Kategorie, Anteil und Verknüpfungen bleiben.',
       ],
       es: [
         'Las transacciones de Enable Banking siguen sus reglas de categorías desde la importación.',
@@ -361,6 +368,7 @@ export const FORK_THEMES: readonly ForkTheme[] = [
         'El periodo Todo muestra el historial completo de cuentas y objetivos.',
         'La barra de navegación se mantiene en la parte inferior de la pantalla en iPhone.',
         'Un reembolso se descuenta de su categoría de gasto.',
+        'Una operación de Fortuneo que el banco renombra se actualiza en su sitio: su categoría, parte y vínculos se conservan.',
       ],
     },
   },

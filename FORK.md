@@ -10,7 +10,7 @@ production database.
 | Upstream base of the fork | `bd84b83b`, release 1.3.13 and the three layout and font changes after it |
 | Delivered branch | `mauc` |
 | Images | `ghcr.io/tmauc/picsou-finance:mauc`, `ghcr.io/tmauc/picsou-finance/amundi-auth:mauc` |
-| Added migrations | PostgreSQL `V9171` to `V9181`, SQLite `V9018` to `V9027` |
+| Added migrations | PostgreSQL `V9171` to `V9182`, SQLite `V9018` to `V9028` |
 | New dependencies | none, neither Cargo nor npm |
 | Sent upstream | never: no push, no pull request |
 
@@ -92,6 +92,9 @@ Code: `backend-rs/src/connectors/tricount/`, `frontend/src/pages/sync/TricountTa
   rest of the entry is sent back untouched. Never an income, a reimbursement or a foreign currency.
 - **Join a Tricount of the household**: when a partner who shares an account connected one, the other
   picks their name and joins in one click. The sharing key stays on the server.
+- **Swile complement** (`tricount/swile.rs`, `V9182`): the charge on the bank card and its later
+  cancellation are one line at their net, linked and freed together, and a linked pair counts once
+  in the budget.
 - A share or a category chosen by hand is never overwritten.
 
 ## 3. Swile connector
@@ -239,7 +242,7 @@ but only to an image that knows every migration already applied.
 ### Migration inventory
 
 `V9171` to `V9180` are **deployed in production**, the first six under their former numbers `V171` to
-`V176`, and `V9181` ships with the next image: never change their content, not even a comment, because
+`V176`, and `V9181` and `V9182` ship with the next image: never change their content, not even a comment, because
 the checksum is verified at startup.
 
 | PostgreSQL | SQLite | Content | Flyway checksum |
@@ -255,6 +258,7 @@ the checksum is verified at startup.
 | `V9179__swile_wallets_and_envelope_kind` | `V9025` | `swile_connection.wallets_json`, `budget.kind`, `budget.rollover_enabled` | `987830529` |
 | `V9180__exceptional_income_payday_snap_and_anomalies` | `V9026` | `transaction.is_exceptional`, `budget_settings.payday_snap_days`, `budget_anomaly_dismissal` | `-270997068` |
 | `V9181__real_estate_housing_costs` | `V9027` | `real_estate_metadata.annual_property_tax`, `real_estate_metadata.monthly_charges` | `-659317523` |
+| `V9182__tricount_link_category_before` | `V9028` | `tricount_entry_transaction.category_taken`, `category_before` | `-699439117` |
 
 ### The V171 collision, solved
 
@@ -351,6 +355,8 @@ The app shows the same tracking in **Settings > Fork (mauc)**: `Fork-only` or `U
 | F35 | Global floating back-to-top button across all pages (400 px threshold, `prefers-reduced-motion`, iOS safe-area and toast-safe offset) | Fork-only | Low | none | Keep the fork's |
 | F36 | A pay cycle is named after the month it ends in, with its dates, in the period selector and the cashflow series labels | Fork-only | Low: upstream may touch `PeriodNavigator.tsx` | none | Keep the fork's |
 | F36 | Systematic effective personal share (`effectiveSharePercent`) and Tricount co-payer shared origin (`sharedTotalAmount` / `sharedSharePercent`), percentage badge and raw-amount caption on Budget transaction rows in `Me` scope (100% in `Joint`/`Household`, never double-dividing) | [`#1284`](https://github.com/Cloeille/picsou-finance/issues/1284) | Medium: upstream may add shared-expense row badges | none | Take upstream's version if it covers account ownership, per-tx override and co-payer entries without double division, else keep the fork's |
+| F37 | Swile complement on a bank card: charge and cancellation read as one net line, counted once | Fork-only | Low | `V9182` `tricount_entry_transaction.category_taken`, `category_before` | Keep the fork's |
+| F38 | A renamed Fortuneo operation is updated in place | Fork-only | Medium: upstream may fix `fortuneo/sync.rs` | none | Take upstream's version if it keeps the row id, else keep the fork's |
 
 Before each sync, read the state of the issues above and the release notes. Then:
 
